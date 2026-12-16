@@ -63,7 +63,35 @@
 
 ---
 
-## 6. Coding & Debugging Workflow Rules
+## 6. Coding, Tooling & Mandatory Completion Gate
 - **Before editing:** Briefly state files to create/modify and confirm schema/type alignment.
 - **After editing:** Run `npx tsc --noEmit` and lint; fix issues before finishing.
 - **Debugging:** Diagnose from real stack traces, logs, or SQL `EXPLAIN`. Never weaken RLS, disable TypeScript (`@ts-ignore`), or bypass Zod validation.
+
+### Installed MCP & Skill Routing
+- Use `serena` MCP for targeted symbol lookups/edits instead of reading entire large files.
+- Use `context7` MCP when checking Next.js, Drizzle, Supabase, or library APIs rather than guessing.
+- Use `ui-ux-pro-max` skill and `shadcn` MCP for Phase 2+ UI screens, dashboards, drawers, and forms.
+- Use `playwright` MCP after UI changes to verify rendered desktop (`1440px`) and mobile (`390px`) layouts and confirm zero browser console/hydration errors.
+
+### Mandatory 9-Question Completion Gate (Check -> Fix -> Re-Verify)
+Before declaring ANY code task, feature, or phase complete, evaluate all 9 questions against the actual diff with exact `file:line` references.
+
+**Fix-Before-Done Rule:** If answering ANY question exposes a real bug, missing validation, missing server-side auth/RBAC/`tenant_id` RLS check, exploitable attack path, unnecessary package, silent error swallow, untested critical path that CAN be tested locally, or high-impact structural flaw:
+1. Do NOT stop and report the problem to the user.
+2. Fix the root cause in code immediately.
+3. Re-run `npx tsc --noEmit`, `npm run lint`, and relevant tests (plus Playwright for UI).
+4. Re-answer the 9 questions and repeat until **0 blocking problems remain**.
+5. Never hide or fabricate facts to force a pass—if a limitation genuinely cannot be fixed yet (e.g., live third-party API credentials unavailable before Phase 4), mark it `KNOWN BOUNDARY` and state the exact mitigation (e.g., Sandbox mock + Zod boundary).
+
+End every completed coding response with a concise **9-Question Verification Report** using this exact list:
+1. **What did you assume that I never told you?** (Flag and remove or confirm any risky business/schema assumption.)
+2. **What packages did you add, and why each one?** (If none, state `None`. Remove any unused or redundant dependency.)
+3. **What happens if a user does the wrong thing here?** (Invalid input, empty states, double-clicks, stale tabs, negative stock/prices—cite exact Zod/UI/DB handling.)
+4. **Where exactly do you check that this user is allowed to see this?** (Cite exact `file:line` for verified session, RBAC role, and `tenant_id` RLS—never client-supplied `tenant_id`.)
+5. **What would an attacker try first on this page?** (IDOR, cross-tenant tampering, mass assignment, price/margin override, SQL/XSS, token guessing—cite the exact defense and verify it blocks the attack.)
+6. **Show me the 3 riskiest lines you wrote.** (Quote the 3 exact `file:line` snippets and verify each has a concrete guardrail; refactor first if any line is genuinely unsafe.)
+7. **What did you NOT test?** (List only truly untestable external dependencies or deferred phases; run any missing local type/lint/unit/Playwright check before finishing.)
+8. **If this breaks, where will the error show up?** (Exact server log/telemetry location, DB error behavior, and user-facing toast/error boundary—no silent `catch {}` blocks.)
+9. **What would a senior engineer change about this?** (Fix any Critical/High architectural, race-condition, or security item immediately; list only low-priority future polish if anything remains.)
+- **Final Gate Verdict:** `PASS — 0 blocking problems` (or list exact `KNOWN BOUNDARY` items if external credentials are pending).
