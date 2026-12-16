@@ -1,0 +1,65 @@
+# AGENTS.md — Omnichannel Hybrid ERP, CRM, Inventory, Invoicing, Logistics & AI SaaS
+
+## 1. Project Identity & Core Context
+- **Product:** Multi-tenant, global, All-in-One Omnichannel ERP + CRM SaaS (Zoho Inventory + Books + CRM style) for hybrid merchants selling across online marketplaces (Amazon, Flipkart, Shopify, WooCommerce, etc.), walk-in retail counters (B2C POS), direct/CRM sales (Leads -> Quotations -> Orders), and wholesale stores (B2B).
+- **Dogfooding Model:** The platform owner's business runs as **Tenant #1** on an internal `Founder/Internal` unlimited plan. External merchants in India and worldwide sign up self-serve under volume-tiered plans.
+- **Delivery Mode:** Build strictly one phase at a time according to `phases/` (Phases 1–9, with Phase 5 split into 5A Orders/POS/Invoicing and 5B CRM/Quotations). Do not scaffold future phases prematurely.
+
+---
+
+## 2. Tech Stack & Conventions
+- **Framework:** Next.js (App Router), React, TypeScript (`strict: true` — avoid `any`).
+- **Styling & UI:** Tailwind CSS, Shadcn/UI, Lucide Icons, Framer Motion (subtle micro-interactions only), `next-intl` (keep user-facing strings i18n-ready).
+- **Tables & Charts:** TanStack Table (sorting, multi-filter, bulk actions, column visibility, pagination) and Recharts.
+- **Database:** PostgreSQL (Supabase or Prisma ORM) with Row-Level Security (RLS).
+- **Async & Real-Time:** Background job queue (BullMQ / Trigger.dev / Inngest) for external API calls, retries, and webhooks; WebSockets or SSE for live merchant alerts; Cloud Object Storage for images, PDFs, quotations, and labels.
+- **Validation:** Zod on both client forms and server actions / API route handlers.
+
+---
+
+## 3. Non-Negotiable Architecture & Security Rules
+1. **Strict Multi-Tenancy (`tenant_id` + RLS):**
+   - Every operational table MUST include a non-null `tenant_id` foreign key, composite indexes starting with `tenant_id`, and PostgreSQL Row-Level Security (RLS).
+   - **Never trust `tenant_id` from client payloads, URL params, or request bodies.** Always derive active `tenant_id` and role from the verified server session and `tenant_memberships`.
+2. **Atomic Inventory Mutations:**
+   - Wrap all stock changes (Available, Reserved, Damaged, In-Transit) and `stock_ledger` writes inside an atomic PostgreSQL transaction with row-level locking (`SELECT ... FOR UPDATE`) or transactional balance checks.
+   - Never mutate or delete historical `stock_ledger` rows; use compensating adjustments.
+   - **Quotations never deduct stock on creation.** Optional soft reservation occurs only on acceptance; atomic deduction + marketplace sync happens only on idempotent conversion to Order / Tax Invoice.
+3. **Soft Deletes & Auditability:**
+   - Use soft deletes (`deleted_at TIMESTAMPTZ NULL`) on `products`, `orders`, `invoices`, `b2b_accounts`, `suppliers`, `users`, `crm_leads`, `crm_deals`, and `quotations`. Filter `deleted_at IS NULL` by default.
+   - Write immutable `audit_logs` for stock adjustments, margin overrides, subscription changes, and Super-Admin impersonation sessions.
+4. **Secrets, Public Links & Cost-Leak Prevention:**
+   - Encrypt all third-party credentials (marketplace, courier, billing, WhatsApp/SMS) at rest; never expose them to client components or logs.
+   - Public routes (`/track/[tenant-slug]/[awb]`, `/quote/[tenant-slug]/[token]`) must use unguessable tokens, check expiry/revocation, and **never** serialize internal fields (`cost_price`, `margin_pct`, internal notes) in API responses, React props, or buyer PDFs.
+5. **Async Offloading & Idempotency:**
+   - Offload marketplace, courier, invoice-fetch, and notification calls to background jobs with exponential backoff and idempotency keys.
+   - Deduplicate merchant alerts by `(tenant_id, event_type, external_order_id)`.
+6. **Plan Entitlements & RBAC:**
+   - Enforce RBAC (`Super Admin`, `Tenant Admin`, `Operations Manager`, `Warehouse Staff`, `Sales Rep`, `Viewer`) and subscription quotas (`plans`, `subscriptions`, `usage_counters`, `feature_flags`) on the server—never only in the UI.
+   - Restrict `Sales Rep` to assigned CRM leads/deals, quotations, and read-only stock availability (no company accounting or stock ledger edits). Enforce minimum-margin approval workflows server-side. Restrict `/admin` strictly to `super_admin`.
+
+---
+
+## 4. Pluggable Adapter & Domain Rules
+- **`MarketplaceAdapter`:** Tag connectors by region (`IN`, `US`, `UK`, `EU`, `AE`, `GLOBAL`). Align Amazon with SP-API Listings Items + Product Type Definitions + `JSON_LISTINGS_FEED` (no legacy XML feeds), Orders, Reports, Finances, and SQS/EventBridge `ORDER_CHANGE`. Align Flipkart with Seller API v3 (Listings, Shipments, `GET /v3/shipments/{shipmentIds}/invoices`, Order Notifications + polling fallback).
+- **`CourierAdapter`:** Support separate B2C Express and B2B Surface/LTL credential profiles (Shiprocket, Delhivery, Blue Dart, DTDC, ShipEngine/EasyPost/Shippo, Manual Local Transport). Route Marketplace-Managed shipping to marketplace labels; route Self-Ship/D2C/B2B to `CourierAdapter`.
+- **CRM, Price Lists & Quotations:** Re-use `TaxEngine` and locked multi-currency rates so quotation totals match eventual invoices. Auto-fill buyer prices from assigned `price_lists` / quantity breaks while permitting per-line Buyer Unit Price overrides. Support sequential numbering (`QT-...`), expiry dates, revisions (`v1 -> v2`), and one-click conversion to Sales Order / Delivery Challan / Tax Invoice.
+- **`TaxEngine` & Multi-Currency:** Resolve tax (India GST, UK/EU VAT, UAE/GCC VAT, US/Canada Sales Tax, Rest of World custom groups) from `tax_profiles`—never hardcode Indian GST or `₹`. Store money as integer minor units or `NUMERIC(14,4)` (never JS float arithmetic). Support `kg/cm` <-> `lb/in` conversion.
+- **`BillingAdapter`:** Abstract Razorpay Subscriptions (India/INR/UPI AutoPay) and Stripe / Merchant of Record (Global).
+- **`NotificationAdapter`:** Separate built-in channels (SSE/WS toast + chime, PWA Push, Email, Slack, Telegram) from metered channels (WhatsApp Business Cloud API, SMS). Respect Quiet Hours and Surge Batching; trigger alerts on quote acceptance/revision requests and overdue CRM follow-ups.
+- **`AiProviderAdapter` & Copilot Safety:** Never sum raw transaction tables in LLM prose. Query exclusively against read-only PostgreSQL views (`v_sku_profitability`, `v_channel_rto_metrics`, `v_inventory_velocity`, `v_b2b_receivables_aging`, `v_freight_variances`, `v_crm_quote_funnel`) via a read-only DB role with active `tenant_id` RLS, SELECT-only AST validation, 5s timeout, and row limits. Keep write actions human-in-the-loop.
+- **Full-Stack Sandbox Mode:** Every adapter must provide a working Sandbox Simulator path.
+
+---
+
+## 5. UI/UX & Frontend Standards
+- **Design Language:** Executive, low-clutter SaaS aesthetic (Linear, Stripe, Shopify Polaris). Neutral `slate`/`zinc` base, `1px` borders, customizable tenant accent color, Light/Dark mode.
+- **Typography:** Inter or Geist; apply `tabular-nums` to all prices, buyer unit prices, margins, quantities, SKUs, tax totals, quote/invoice numbers, and order IDs.
+- **Speed & Ergonomics:** Collapsible sidebar with workspace switcher, `Cmd/Ctrl + K` Command Palette, Notification Center (toggleable chime), live Channel Sync Status pill, and **slide-over drawers** (`Sheet`) for products, SKU mappings, orders, Customer 360 profiles, rate shopping, and AI Copilot. Provide skeleton loaders, barcode-ready inputs, and standardized channel/status badges.
+
+---
+
+## 6. Coding & Debugging Workflow Rules
+- **Before editing:** Briefly state files to create/modify and confirm schema/type alignment.
+- **After editing:** Run `npx tsc --noEmit` and lint; fix issues before finishing.
+- **Debugging:** Diagnose from real stack traces, logs, or SQL `EXPLAIN`. Never weaken RLS, disable TypeScript (`@ts-ignore`), or bypass Zod validation.

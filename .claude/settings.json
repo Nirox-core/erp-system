@@ -1,0 +1,15 @@
+{
+  "enableArtifact": false,
+  "permissions": {
+    "deny": [
+      "Read(./.next/**)",
+      "Read(./dist/**)",
+      "Read(./build/**)",
+      "Read(./coverage/**)",
+      "Read(./node_modules/**)",
+      "Read(./package-lock.json)",
+      "Read(./pnpm-lock.yaml)",
+      "Read(./.env*)"
+    ]
+  }
+}
