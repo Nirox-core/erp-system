@@ -8,10 +8,13 @@ The platform owner's own business will operate as **Tenant #1** on an internal u
 
 ### 1. Tech Stack
 - **Frontend:** Next.js (App Router), TypeScript (`strict: true`), Tailwind CSS, Shadcn/UI, Lucide Icons, Framer Motion (subtle micro-interactions only), `next-intl` (i18n-ready UI strings)
-- **Backend & Database:** PostgreSQL (Supabase or Prisma ORM) with Row-Level Security (RLS) and a background job queue (BullMQ / Trigger.dev / Inngest) for asynchronous API syncs, webhooks, and retries
-- **Real-Time & Storage:** WebSockets or Server-Sent Events (SSE) for live merchant alerts; Cloud Object Storage for product images, marketplace invoice PDFs, generated invoices/receipts, quotation PDFs, and shipping labels
+- **Backend & Database:** **Supabase** PostgreSQL with Row-Level Security (RLS), hosted in **`ap-south-1` (Mumbai)** for Tenant #1; versioned migrations in `supabase/migrations/` (local dev via Supabase CLI `supabase start`); `supabase/seed.sql` for Tenant #1 + Sandbox Mode
+- **Server Data Layer:** Operational reads/writes **only** in Next.js Server Actions / Route Handlers (no direct browser-to-`*.supabase.co` DB/PostgREST for core ERP paths). **Drizzle ORM** on a server-side Postgres pool and/or PostgreSQL RPC for atomic transactions (`stock_ledger` + `FOR UPDATE`, POS checkout, idempotent Quote → Order/Invoice)
+- **Auth:** Supabase Auth (`auth.users` → `public.users` + `tenant_memberships`); transaction-scoped `app.current_tenant_id` RLS helpers; multi-tenant RBAC (`Super Admin`, `Tenant Admin`, `Operations Manager`, `Warehouse Staff`, `Sales Rep`, `Viewer`)
+- **Storage:** Supabase Storage—private buckets; signed URLs (server-generated) for product images, marketplace invoice PDFs, quotation PDFs, shipping labels
+- **Real-Time & Jobs:** Supabase Realtime / SSE for Phase 7 merchant alerts; background queue (BullMQ / Trigger.dev / Inngest) for marketplace/courier/billing webhooks and retries
 - **Data & Visualization:** TanStack Table (sorting, multi-filter, bulk actions, column visibility, pagination) and Recharts
-- **Validation & Auth:** Zod (client + server), multi-tenant Role-Based Access Control (`Super Admin`, `Tenant Admin`, `Operations Manager`, `Warehouse Staff`, `Sales Rep`, `Viewer`)
+- **Validation:** Zod (client + server)
 
 ---
 
@@ -25,7 +28,7 @@ The platform owner's own business will operate as **Tenant #1** on an internal u
 ---
 
 ### 3. Global Multi-Tenant SaaS Foundation (Mandatory from Phase 1)
-1. **Multi-Tenancy & Strict Data Isolation:** `tenants`, `tenant_memberships`, non-null `tenant_id` FK + composite indexes + PostgreSQL RLS on every operational table, per-tenant white-label basics (logo, accent color, invoice/quote footer, `/track/[tenant-slug]/[awb]`, `/quote/[tenant-slug]/[token]`).
+1. **Multi-Tenancy & Strict Data Isolation (Supabase):** `tenants`, `tenant_memberships`, `public.users` keyed to `auth.users`, non-null `tenant_id` FK + composite indexes + RLS on every operational table; policies use session/`app.current_tenant_id` set server-side; per-tenant white-label basics (logo, accent color, invoice/quote footer, `/track/[tenant-slug]/[awb]`, `/quote/[tenant-slug]/[token]`).
 2. **Subscription Plans, Quotas & Dual Global Billing:** `plans`, `subscriptions`, `usage_counters` (`Founder/Internal`, `Starter`, `Growth`, `Scale`, `Enterprise`), server-side quota enforcement (SKUs, monthly orders, warehouses, channels, POS registers, staff/`Sales Rep` seats), metered AI & WhatsApp/SMS credits, pluggable `BillingAdapter` (Razorpay Subscriptions for India/INR/UPI AutoPay; Stripe / Merchant of Record for Global), self-serve Billing & Usage page.
 3. **4-Step Self-Serve Onboarding Wizard:** (1) Business Profile & Country, (2) Tax Profile, Base Currency & Units (`kg/cm` vs `lb/in`), (3) First Warehouse/Retail Store, (4) Connect Live Channel or Launch in Sandbox Mode.
 4. **Super-Admin Control Plane (`/admin`):** Restricted to `super_admin`; MRR/ARR/Churn KPIs, Tenant Directory with manual plan/quota overrides (Tenant #1 unlimited), job/webhook monitor, AI/messaging telemetry, feature flags, and Audited Support Impersonation.
@@ -48,7 +51,7 @@ The platform owner's own business will operate as **Tenant #1** on an internal u
 ---
 
 ### 5. Phased Delivery Plan (10 Milestones)
-1. **Phase 1 (`01-schema-and-architecture.md`):** Complete Multi-Tenant PostgreSQL Schema + RLS Policies (SaaS Core, ERP/Inventory/Orders/Invoicing, CRM/Price Lists/Quotations, Logistics, Alerting, AI tables & read-only views) + clean Next.js App Router project folder structure.
+1. **Phase 1 (`01-schema-and-architecture.md`):** Supabase migrations (`supabase/migrations/`) + `seed.sql`; complete multi-tenant PostgreSQL schema + RLS (SaaS Core, ERP/Inventory/Orders/Invoicing, CRM/Price Lists/Quotations, Logistics, Alerting, AI tables); dedicated read-only role + grants on 6 analytics views; Storage bucket policies (schema-level); clean Next.js App Router skeleton + server-side Drizzle/RPC conventions (no feature app code).
 2. **Phase 2 (`02-saas-core-and-dashboard.md`):** Auth, workspace switcher, RBAC middleware (including `Sales Rep`), 4-Step Onboarding Wizard, BillingAdapter & Entitlements, Design System, Shell, Command Palette, Light/Dark mode, Executive Dashboard with Tenant #1 seeded data.
 3. **Phase 3 (`03-catalog-inventory-ledger.md`):** Product Catalog, variants/bundles, metric/imperial units, Multi-Warehouse Stock Buckets, atomic `stock_ledger`, low-stock alerts, slide-over drawers.
 4. **Phase 4 (`04-marketplaces-cross-listing.md`):** Region-aware `MarketplaceAdapter` + Sandbox Simulator, Integrations Hub, Unified Listing Wizard with Channel Overrides & Compliance Mapper, Master SKU Mapping, automated stock sync queue.

@@ -11,16 +11,20 @@
 - **Framework:** Next.js (App Router), React, TypeScript (`strict: true` — avoid `any`).
 - **Styling & UI:** Tailwind CSS, Shadcn/UI, Lucide Icons, Framer Motion (subtle micro-interactions only), `next-intl` (keep user-facing strings i18n-ready).
 - **Tables & Charts:** TanStack Table (sorting, multi-filter, bulk actions, column visibility, pagination) and Recharts.
-- **Database:** PostgreSQL (Supabase or Prisma ORM) with Row-Level Security (RLS).
-- **Async & Real-Time:** Background job queue (BullMQ / Trigger.dev / Inngest) for external API calls, retries, and webhooks; WebSockets or SSE for live merchant alerts; Cloud Object Storage for images, PDFs, quotations, and labels.
+- **Database & Backend Platform:** **Supabase** (PostgreSQL with RLS). Production target region **`ap-south-1` (Mumbai)** for Tenant #1. Versioned SQL in `supabase/migrations/` (Supabase CLI: `supabase start` locally). Seed data in `supabase/seed.sql` for Tenant #1 and Sandbox Mode.
+- **Server-Side Data Access:** All operational DB reads/writes run **only** in Next.js Server Actions and Route Handlers—**no** direct browser-to-`*.supabase.co` PostgREST/DB access (India network resilience). Use **Drizzle ORM** over a server-side Postgres connection pool and/or PostgreSQL RPC functions for multi-step atomic work (`SELECT ... FOR UPDATE` on `stock_ledger`, POS checkout, idempotent Quote → Order/Invoice conversion).
+- **Supabase Auth:** `auth.users` linked to `public.users` and `tenant_memberships`. RLS helpers set transaction-scoped `app.current_tenant_id` (and role) from the verified server session before queries.
+- **Supabase Storage:** Private buckets; serve marketplace invoice PDFs, quotation PDFs, shipping labels, and product images via **signed URLs** generated server-side only.
+- **Real-Time:** Supabase Realtime and/or SSE for Phase 7 live merchant alerts (toast/chime); client subscriptions must not bypass tenant RLS—prefer server-filtered channels or server-pushed events.
+- **Async Jobs:** Background job queue (BullMQ / Trigger.dev / Inngest) for external API calls, retries, and webhooks (marketplace, courier, billing).
 - **Validation:** Zod on both client forms and server actions / API route handlers.
 
 ---
 
 ## 3. Non-Negotiable Architecture & Security Rules
 1. **Strict Multi-Tenancy (`tenant_id` + RLS):**
-   - Every operational table MUST include a non-null `tenant_id` foreign key, composite indexes starting with `tenant_id`, and PostgreSQL Row-Level Security (RLS).
-   - **Never trust `tenant_id` from client payloads, URL params, or request bodies.** Always derive active `tenant_id` and role from the verified server session and `tenant_memberships`.
+   - Every operational table MUST include a non-null `tenant_id` foreign key, composite indexes starting with `tenant_id`, and PostgreSQL Row-Level Security (RLS) on Supabase.
+   - **Never trust `tenant_id` from client payloads, URL params, or request bodies.** Always derive active `tenant_id` and role from the verified server session and `tenant_memberships`. Set `app.current_tenant_id` (and related JWT/session claims) inside the server request transaction before Drizzle/RPC calls so RLS policies enforce isolation.
 2. **Atomic Inventory Mutations:**
    - Wrap all stock changes (Available, Reserved, Damaged, In-Transit) and `stock_ledger` writes inside an atomic PostgreSQL transaction with row-level locking (`SELECT ... FOR UPDATE`) or transactional balance checks.
    - Never mutate or delete historical `stock_ledger` rows; use compensating adjustments.
