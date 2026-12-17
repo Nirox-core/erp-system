@@ -1,9 +1,12 @@
 "use client";
 
 import { AlertTriangle, CheckCircle2, CircleDashed, FlaskConical, RefreshCw } from "lucide-react";
+import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
+import { channelLabelKey } from "@/lib/marketplace/display";
+import type { SyncHealthDTO } from "@/lib/marketplace/dto";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatRelative } from "@/lib/format";
 import type { ChannelStatus } from "@/lib/tenant/queries";
@@ -11,24 +14,32 @@ import { cn } from "@/lib/utils";
 
 const POLL_MS = 60_000;
 const HEALTHY = new Set(["connected", "sandbox"]);
-const KNOWN_CHANNELS = new Set(["amazon", "flipkart", "shopify", "woocommerce", "pos", "b2b", "sandbox_simulator"]);
-const KNOWN_STATUS = new Set(["connected", "sandbox", "error", "syncing", "disconnected"]);
+const KNOWN_STATUS = new Set(["connected", "sandbox", "error", "syncing", "disconnected", "pending"]);
+
+type PollBody = { channels: ChannelStatus[]; syncHealth: SyncHealthDTO | null; now: number };
 
 /**
  * Live Channel Sync Status: server-rendered first, then polled from a tenant-scoped route
  * (RLS on the server; no browser connection to the database or Realtime in Phase 2).
  */
-export function SyncStatusPill({ initial, nowMs }: { initial: ChannelStatus[]; nowMs: number }) {
+export function SyncStatusPill({
+  initial,
+  initialHealth,
+  nowMs,
+}: {
+  initial: ChannelStatus[];
+  initialHealth: SyncHealthDTO | null;
+  nowMs: number;
+}) {
   const t = useTranslations("shell");
   const tc = useTranslations("channels");
   const [channels, setChannels] = useState(initial);
+  const [syncHealth, setSyncHealth] = useState(initialHealth);
   const [now, setNow] = useState(nowMs);
 
   useEffect(() => {
     let cancelled = false;
     const timer = window.setInterval(async () => {
-      // Hidden tabs don't poll; signed-out / removed sessions stop polling for good (a stale
-      // tab must not keep generating access-denied audit rows).
       if (document.visibilityState !== "visible") return;
       try {
         const res = await fetch("/api/channel-status", { cache: "no-store" });
@@ -41,9 +52,10 @@ export function SyncStatusPill({ initial, nowMs }: { initial: ChannelStatus[]; n
           console.warn("[sync-pill] status refresh failed", res.status);
           return;
         }
-        const body = (await res.json()) as { channels: ChannelStatus[]; now: number };
+        const body = (await res.json()) as PollBody;
         if (!cancelled) {
           setChannels(body.channels);
+          setSyncHealth(body.syncHealth);
           setNow(body.now);
         }
       } catch (err) {
@@ -56,15 +68,23 @@ export function SyncStatusPill({ initial, nowMs }: { initial: ChannelStatus[]; n
     };
   }, []);
 
+  const queueProblems =
+    syncHealth !== null && (syncHealth.failed > 0 || syncHealth.dead > 0 || syncHealth.queued + syncHealth.running > 0);
   const unhealthy = channels.filter((c) => !HEALTHY.has(c.status));
   const allSandbox = channels.length > 0 && channels.every((c) => c.sandbox);
   const tone =
-    channels.length === 0 ? "idle" : unhealthy.length > 0 ? "warn" : allSandbox ? "sandbox" : "ok";
+    channels.length === 0
+      ? "idle"
+      : unhealthy.length > 0 || (queueProblems && syncHealth && (syncHealth.failed > 0 || syncHealth.dead > 0))
+        ? "warn"
+        : allSandbox
+          ? "sandbox"
+          : "ok";
   const label =
     tone === "idle"
       ? t("syncNone")
       : tone === "warn"
-        ? t("syncAttention", { count: unhealthy.length })
+        ? t("syncAttention", { count: Math.max(unhealthy.length, syncHealth?.failed ?? 0, 1) })
         : tone === "sandbox"
           ? t("syncSandbox")
           : t("syncAllHealthy");
@@ -78,7 +98,6 @@ export function SyncStatusPill({ initial, nowMs }: { initial: ChannelStatus[]; n
         className="inline-flex min-h-11 lg:min-h-9 cursor-pointer items-center gap-2 rounded-full border px-3 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         aria-label={`${t("syncTitle")}: ${label}`}
       >
-        {/* Distinct icon shapes per state, so status never relies on color alone. */}
         <ToneIcon
           aria-hidden="true"
           className={cn(
@@ -96,6 +115,32 @@ export function SyncStatusPill({ initial, nowMs }: { initial: ChannelStatus[]; n
           <RefreshCw className="size-4 text-muted-foreground" aria-hidden="true" />
           {t("syncTitle")}
         </div>
+        {syncHealth ? (
+          <div className="border-b px-4 py-3 text-xs text-muted-foreground">
+            <p className="font-medium text-foreground">{t("syncQueueTitle")}</p>
+            <dl className="mt-2 grid grid-cols-2 gap-2 tabular-nums">
+              <div>
+                <dt>{t("syncQueued")}</dt>
+                <dd className="font-medium text-foreground">{syncHealth.queued}</dd>
+              </div>
+              <div>
+                <dt>{t("syncRunning")}</dt>
+                <dd className="font-medium text-foreground">{syncHealth.running}</dd>
+              </div>
+              <div>
+                <dt>{t("syncFailed")}</dt>
+                <dd className="font-medium text-foreground">{syncHealth.failed}</dd>
+              </div>
+              <div>
+                <dt>{t("syncDead")}</dt>
+                <dd className="font-medium text-foreground">{syncHealth.dead}</dd>
+              </div>
+            </dl>
+            <Link href="/integrations/sync" className="mt-2 inline-block text-xs font-medium text-primary underline-offset-2 hover:underline">
+              {t("syncViewJobs")}
+            </Link>
+          </div>
+        ) : null}
         {channels.length === 0 ? (
           <p className="px-4 py-4 text-sm text-muted-foreground">{t("syncConnectLater")}</p>
         ) : (
@@ -104,7 +149,7 @@ export function SyncStatusPill({ initial, nowMs }: { initial: ChannelStatus[]; n
               <li key={c.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
                 <span className="min-w-0">
                   <span className="block truncate font-medium">
-                    {tc(KNOWN_CHANNELS.has(c.channel) ? (c.channel as "amazon") : "other")}
+                    {tc(channelLabelKey(c.channel, c.region) as "amazon")}
                     <span className="ml-1 text-xs text-muted-foreground tabular-nums">{c.region}</span>
                   </span>
                   <span className="block text-xs text-muted-foreground tabular-nums">

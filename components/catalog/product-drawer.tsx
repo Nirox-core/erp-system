@@ -44,6 +44,7 @@ export function ProductDrawer({
   taxProfiles,
   pickerProducts,
   historySlot,
+  channelsSlot,
   onClose,
 }: {
   open: boolean;
@@ -57,6 +58,7 @@ export function ProductDrawer({
   taxProfiles: TaxOption[];
   pickerProducts: PickerProduct[];
   historySlot: React.ReactNode;
+  channelsSlot: React.ReactNode | null;
   onClose: () => void;
 }) {
   const t = useTranslations("catalog");
@@ -66,7 +68,8 @@ export function ProductDrawer({
   const message = useActionMessage();
   const locale = useLocale();
   const router = useRouter();
-  const [tab, setTab] = useState<"details" | "inventory" | "history">("details");
+  const [tab, setTab] = useState<"details" | "inventory" | "channels" | "history">("details");
+  const showChannels = channelsSlot !== null && mode === "edit";
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -237,7 +240,7 @@ export function ProductDrawer({
         </SheetHeader>
 
         <div className="flex shrink-0 gap-1 border-b px-4 py-2" role="tablist" aria-label={t("productTabs")}>
-          {(["details", "inventory", "history"] as const).map((id) => (
+          {(["details", "inventory", ...(showChannels ? (["channels"] as const) : []), "history"] as const).map((id) => (
             <button
               key={id}
               type="button"
@@ -576,6 +579,7 @@ export function ProductDrawer({
             </div>
           ) : null}
 
+          {tab === "channels" ? channelsSlot : null}
           {tab === "history" ? historySlot ?? <p className="text-sm text-muted-foreground">{t("historyAfterSave")}</p> : null}
         </div>
       </SheetContent>

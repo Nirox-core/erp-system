@@ -1,0 +1,415 @@
+"use client";
+
+import { Loader2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
+import { useMemo, useState, useTransition } from "react";
+
+import { publishListingAction, saveListingDraftAction } from "@/app/(dashboard)/integrations/actions";
+import { useActionMessage } from "@/components/settings/use-action-message";
+import { ChannelLabel } from "@/components/integrations/channel-label";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { CONNECTORS } from "@/adapters/marketplace/registry";
+import type { ConnectionDTO, ConnectorCatalogEntry } from "@/lib/marketplace/dto";
+
+type ProductPick = { id: string; sku: string; name: string; sellingPrice: string | null; currency: string | null };
+
+type OverrideDraft = {
+  title: string;
+  sellingPrice: string;
+  mrp: string;
+  shippingFee: string;
+  bufferStock: string;
+  maxListingQty: string;
+  attributes: Record<string, string>;
+};
+
+function idempotencyKey(): string {
+  return crypto.randomUUID().replace(/-/g, "");
+}
+
+function emptyOverride(p: ProductPick): OverrideDraft {
+  return {
+    title: p.name,
+    sellingPrice: p.sellingPrice ?? "",
+    mrp: "",
+    shippingFee: "",
+    bufferStock: "0",
+    maxListingQty: "",
+    attributes: {},
+  };
+}
+
+export function CrossListingWizard({
+  open,
+  onOpenChange,
+  connections,
+  catalog,
+  products,
+  initialProductId,
+  defaultCurrency,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  connections: ConnectionDTO[];
+  catalog: ConnectorCatalogEntry[];
+  products: ProductPick[];
+  initialProductId?: string | null;
+  defaultCurrency: string | null;
+}) {
+  const t = useTranslations("integrations");
+  const tCommon = useTranslations("common");
+  const message = useActionMessage();
+  const router = useRouter();
+  const [step, setStep] = useState(0);
+  const [productId, setProductId] = useState(initialProductId ?? "");
+  const [selectedConnections, setSelectedConnections] = useState<string[]>([]);
+  const [overrides, setOverrides] = useState<Record<string, OverrideDraft>>({});
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [results, setResults] = useState<{ connectionId: string; ok: boolean; listingId?: string; error?: string }[]>([]);
+
+  const syncable = useMemo(
+    () => connections.filter((c) => c.syncable && (c.status === "connected" || c.status === "sandbox")),
+    [connections]
+  );
+  const product = products.find((p) => p.id === productId) ?? null;
+
+  const catalogByConnector = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
+
+  function reset() {
+    setStep(0);
+    setProductId(initialProductId ?? "");
+    setSelectedConnections([]);
+    setOverrides({});
+    setError(null);
+    setResults([]);
+  }
+
+  function toggleConnection(id: string) {
+    setSelectedConnections((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      if (product) {
+        const copy = { ...overrides };
+        for (const cid of next) {
+          if (!copy[cid]) copy[cid] = emptyOverride(product);
+        }
+        setOverrides(copy);
+      }
+      return next;
+    });
+  }
+
+  function buildAttributes(connection: ConnectionDTO, draft: OverrideDraft): Record<string, string | number | boolean | null> {
+    const connectorId = connection.connectorId;
+    if (!connectorId) return {};
+    const def = CONNECTORS[connectorId];
+    const attrs: Record<string, string | number | boolean | null> = {};
+    for (const field of def.attributes) {
+      const raw = draft.attributes[field.key];
+      if (raw !== undefined && raw !== "") {
+        if (field.kind === "integer") attrs[field.key] = Number.parseInt(raw, 10);
+        else if (field.kind === "boolean") attrs[field.key] = raw === "true";
+        else attrs[field.key] = raw;
+      }
+    }
+    if (draft.shippingFee && connectorId === "flipkart") {
+      attrs.shippingFeeLocal = draft.shippingFee;
+      attrs.shippingFeeZonal = draft.shippingFee;
+      attrs.shippingFeeNational = draft.shippingFee;
+    }
+    return attrs;
+  }
+
+  function runPublish(saveOnly: boolean) {
+    if (!product) return;
+    setError(null);
+    setResults([]);
+    startTransition(async () => {
+      const out: typeof results = [];
+      for (const connectionId of selectedConnections) {
+        const connection = syncable.find((c) => c.id === connectionId);
+        if (!connection) continue;
+        const draft = overrides[connectionId] ?? emptyOverride(product);
+        const res = await saveListingDraftAction({
+          connectionId,
+          productId: product.id,
+          externalSku: product.sku,
+          title: draft.title || null,
+          sellingPrice: draft.sellingPrice || null,
+          mrp: draft.mrp || null,
+          currency: defaultCurrency,
+          bufferStock: draft.bufferStock ? Number(draft.bufferStock) : null,
+          maxListingQty: draft.maxListingQty ? Number(draft.maxListingQty) : null,
+          attributes: buildAttributes(connection, draft),
+        });
+        if (!res.ok) {
+          out.push({ connectionId, ok: false, error: message(res) });
+          continue;
+        }
+        if (saveOnly) {
+          out.push({ connectionId, ok: true, listingId: res.data.listingId });
+          continue;
+        }
+        const pub = await publishListingAction({ listingId: res.data.listingId, idempotencyKey: idempotencyKey() });
+        out.push({
+          connectionId,
+          ok: pub.ok,
+          listingId: res.data.listingId,
+          error: pub.ok ? undefined : message(pub),
+        });
+      }
+      setResults(out);
+      router.refresh();
+      if (out.every((r) => r.ok)) {
+        setStep(4);
+      } else if (out.some((r) => r.ok)) {
+        setError(t("wizardPartialFailure"));
+      } else if (out[0]?.error) {
+        setError(out[0].error);
+      }
+    });
+  }
+
+  const steps = [t("wizardStepSku"), t("wizardStepChannels"), t("wizardStepOverrides"), t("wizardStepCompliance"), t("wizardStepDone")];
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) reset();
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+        <div className="space-y-1">
+          <DialogTitle>{t("wizardTitle")}</DialogTitle>
+          <DialogDescription>{t("wizardSubtitle")}</DialogDescription>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {t("wizardStepOf", { current: step + 1, total: steps.length })} — {steps[step]}
+        </p>
+        {error ? <Alert variant="destructive">{error}</Alert> : null}
+
+        {step === 0 ? (
+          <div className="space-y-3">
+            <Label htmlFor="wiz-product">{t("wizardPickSku")}</Label>
+            <NativeSelect
+              id="wiz-product"
+              className="min-h-11 w-full font-mono"
+              value={productId}
+              onChange={(e) => {
+                setProductId(e.target.value);
+                setOverrides({});
+                setSelectedConnections([]);
+              }}
+            >
+              <option value="">{t("wizardSelectProduct")}</option>
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.sku} — {p.name}
+                </option>
+              ))}
+            </NativeSelect>
+            <Button type="button" className="min-h-11 w-full" disabled={!productId} onClick={() => setStep(1)}>
+              {tCommon("continue")}
+            </Button>
+          </div>
+        ) : null}
+
+        {step === 1 && product ? (
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">{t("wizardChannelsHint")}</p>
+            <ul className="max-h-48 space-y-2 overflow-y-auto">
+              {syncable.map((c) => (
+                <li key={c.id}>
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3 text-sm">
+                    <input
+                      type="checkbox"
+                      className="size-4"
+                      checked={selectedConnections.includes(c.id)}
+                      onChange={() => toggleConnection(c.id)}
+                    />
+                    <ChannelLabel channel={c.channel} region={c.region} connectorId={c.connectorId} />
+                  </label>
+                </li>
+              ))}
+            </ul>
+            <WizardStepFooter step={step} setStep={setStep} canNext={selectedConnections.length > 0} />
+          </div>
+        ) : null}
+
+        {step === 2 && product ? (
+          <div className="space-y-4 max-h-[50vh] overflow-y-auto pr-1">
+            {selectedConnections.map((cid) => {
+              const connection = syncable.find((c) => c.id === cid);
+              if (!connection) return null;
+              const draft = overrides[cid] ?? emptyOverride(product);
+              return (
+                <fieldset key={cid} className="space-y-2 rounded-md border p-3">
+                  <legend className="px-1 text-sm font-medium">
+                    <ChannelLabel channel={connection.channel} region={connection.region} connectorId={connection.connectorId} />
+                  </legend>
+                  <div className="space-y-1.5">
+                    <Label>{t("fieldTitle")}</Label>
+                    <Input
+                      className="min-h-11"
+                      value={draft.title}
+                      onChange={(e) => setOverrides((o) => ({ ...o, [cid]: { ...draft, title: e.target.value } }))}
+                    />
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label>{t("fieldSellingPrice")}</Label>
+                      <Input
+                        className="min-h-11 tabular-nums font-mono"
+                        inputMode="decimal"
+                        value={draft.sellingPrice}
+                        onChange={(e) => setOverrides((o) => ({ ...o, [cid]: { ...draft, sellingPrice: e.target.value } }))}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t("fieldMrp")}</Label>
+                      <Input
+                        className="min-h-11 tabular-nums font-mono"
+                        inputMode="decimal"
+                        value={draft.mrp}
+                        onChange={(e) => setOverrides((o) => ({ ...o, [cid]: { ...draft, mrp: e.target.value } }))}
+                      />
+                    </div>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <div className="space-y-1.5">
+                      <Label>{t("fieldShippingFee")}</Label>
+                      <Input
+                        className="min-h-11 tabular-nums font-mono"
+                        inputMode="decimal"
+                        value={draft.shippingFee}
+                        onChange={(e) => setOverrides((o) => ({ ...o, [cid]: { ...draft, shippingFee: e.target.value } }))}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t("fieldBufferStock")}</Label>
+                      <Input
+                        className="min-h-11 tabular-nums"
+                        type="number"
+                        min={0}
+                        value={draft.bufferStock}
+                        onChange={(e) => setOverrides((o) => ({ ...o, [cid]: { ...draft, bufferStock: e.target.value } }))}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t("fieldMaxListingQty")}</Label>
+                      <Input
+                        className="min-h-11 tabular-nums"
+                        type="number"
+                        min={1}
+                        value={draft.maxListingQty}
+                        onChange={(e) => setOverrides((o) => ({ ...o, [cid]: { ...draft, maxListingQty: e.target.value } }))}
+                      />
+                    </div>
+                  </div>
+                </fieldset>
+              );
+            })}
+            <WizardStepFooter step={step} setStep={setStep} canNext />
+          </div>
+        ) : null}
+
+        {step === 3 && product ? (
+          <div className="space-y-4 max-h-[50vh] overflow-y-auto pr-1">
+            {selectedConnections.map((cid) => {
+              const connection = syncable.find((c) => c.id === cid);
+              const entry = connection?.connectorId ? catalogByConnector.get(connection.connectorId) : null;
+              const draft = overrides[cid] ?? emptyOverride(product);
+              if (!connection || !entry) return null;
+              return (
+                <fieldset key={cid} className="space-y-2 rounded-md border p-3">
+                  <legend className="px-1 text-sm font-medium">
+                    <ChannelLabel channel={connection.channel} region={connection.region} connectorId={connection.connectorId} />
+                  </legend>
+                  {entry.attributes.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">{t("wizardNoCompliance")}</p>
+                  ) : (
+                    entry.attributes.map((field) => (
+                      <div key={field.key} className="space-y-1.5">
+                        <Label>
+                          {field.key}
+                          {field.required ? " *" : ""}
+                        </Label>
+                        <Input
+                          className="min-h-11 font-mono text-sm"
+                          required={field.required}
+                          value={draft.attributes[field.key] ?? ""}
+                          onChange={(e) =>
+                            setOverrides((o) => ({
+                              ...o,
+                              [cid]: {
+                                ...draft,
+                                attributes: { ...draft.attributes, [field.key]: e.target.value },
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                    ))
+                  )}
+                </fieldset>
+              );
+            })}
+            <WizardStepFooter step={step} setStep={setStep} canNext />
+            <div className="flex flex-col gap-2 pt-2">
+              <Button type="button" variant="outline" className="min-h-11" disabled={pending} onClick={() => runPublish(true)}>
+                {pending ? <Loader2 className="size-4 animate-spin" /> : null}
+                {t("saveDraft")}
+              </Button>
+              <Button type="button" className="min-h-11" disabled={pending} onClick={() => runPublish(false)}>
+                {pending ? <Loader2 className="size-4 animate-spin" /> : null}
+                {t("publishListing")}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {step === 4 ? (
+          <div className="space-y-3">
+            <p className="text-sm">{t("wizardDone")}</p>
+            <ul className="text-sm">
+              {results.map((r) => {
+                const c = syncable.find((x) => x.id === r.connectionId);
+                return (
+                  <li key={r.connectionId} className="flex justify-between gap-2 border-b py-2">
+                    {c ? <ChannelLabel channel={c.channel} region={c.region} connectorId={c.connectorId} /> : r.connectionId}
+                    <span className={r.ok ? "text-emerald-600" : "text-amber-600"}>{r.ok ? t("wizardSuccess") : r.error ?? t("wizardFailed")}</span>
+                  </li>
+                );
+              })}
+            </ul>
+            <Button type="button" className="min-h-11 w-full" onClick={() => onOpenChange(false)}>
+              {tCommon("close")}
+            </Button>
+          </div>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function WizardStepFooter({ step, setStep, canNext }: { step: number; setStep: (n: number) => void; canNext?: boolean }) {
+  const tCommon = useTranslations("common");
+  return (
+    <div className="flex gap-2 pt-2">
+      <Button type="button" variant="outline" className="min-h-11 flex-1" onClick={() => setStep(step - 1)}>
+        {tCommon("back")}
+      </Button>
+      <Button type="button" className="min-h-11 flex-1" disabled={!canNext} onClick={() => setStep(step + 1)}>
+        {tCommon("continue")}
+      </Button>
+    </div>
+  );
+}

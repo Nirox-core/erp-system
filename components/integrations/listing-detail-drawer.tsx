@@ -1,0 +1,275 @@
+"use client";
+
+import { Loader2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
+import { useState, useTransition } from "react";
+
+import {
+  deactivateListingAction,
+  pushListingInventoryAction,
+  queueListingUpdateAction,
+  saveSkuMappingAction,
+  updateListingAction,
+} from "@/app/(dashboard)/integrations/actions";
+import { useActionMessage } from "@/components/settings/use-action-message";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import type { ConnectorCatalogEntry, ListingDTO } from "@/lib/marketplace/dto";
+
+import { ChannelLabel } from "./channel-label";
+import { ListingStatusBadge } from "./listing-status-badge";
+
+function idempotencyKey(): string {
+  return crypto.randomUUID().replace(/-/g, "");
+}
+
+export function ListingDetailDrawer({
+  listing,
+  catalogEntry,
+  canManage,
+  historySlot,
+  onClose,
+  onShowErrors,
+}: {
+  listing: ListingDTO | null;
+  catalogEntry: ConnectorCatalogEntry | null;
+  canManage: boolean;
+  historySlot: React.ReactNode;
+  onClose: () => void;
+  onShowErrors?: () => void;
+}) {
+  const t = useTranslations("integrations");
+  const tCommon = useTranslations("common");
+  const message = useActionMessage();
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [tab, setTab] = useState<"details" | "history">("details");
+
+  const queued = listing?.status === "queued";
+  const readOnly = !canManage || queued;
+
+  function onSave(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!listing || readOnly) return;
+    const fd = new FormData(e.currentTarget);
+    setError(null);
+    startTransition(async () => {
+      const attrs: Record<string, string | number | boolean | null> = {};
+      for (const [key, val] of Object.entries(listing.attributes)) {
+        if (typeof val === "string" || typeof val === "number" || typeof val === "boolean" || val === null) {
+          attrs[key] = val;
+        }
+      }
+      if (catalogEntry) {
+        for (const field of catalogEntry.attributes) {
+          const raw = fd.get(`attr_${field.key}`);
+          if (typeof raw === "string" && raw.trim() !== "") {
+            if (field.kind === "integer") attrs[field.key] = Number.parseInt(raw, 10);
+            else if (field.kind === "boolean") attrs[field.key] = raw === "true";
+            else attrs[field.key] = raw.trim();
+          }
+        }
+      }
+      const listingRes = await updateListingAction({
+        listingId: listing.id,
+        title: String(fd.get("title") ?? "").trim() || null,
+        sellingPrice: String(fd.get("sellingPrice") ?? "").trim() || null,
+        mrp: String(fd.get("mrp") ?? "").trim() || null,
+        currency: listing.currency,
+        attributes: attrs,
+        expectedUpdatedAt: listing.updatedAt,
+      });
+      if (!listingRes.ok) {
+        setError(message(listingRes));
+        return;
+      }
+      const mapRes = await saveSkuMappingAction({
+        mappingId: listing.skuMappingId,
+        connectionId: listing.connectionId,
+        productId: listing.productId,
+        externalSku: String(fd.get("externalSku") ?? listing.externalSku),
+        externalListingId: String(fd.get("externalListingId") ?? "").trim() || null,
+        bufferStock: fd.get("bufferStock") ? Number(fd.get("bufferStock")) : null,
+        maxListingQty: fd.get("maxListingQty") ? Number(fd.get("maxListingQty")) : null,
+        inventorySyncEnabled: fd.get("inventorySyncEnabled") === "on",
+      });
+      if (!mapRes.ok) {
+        setError(message(mapRes));
+        return;
+      }
+      setSuccess(tCommon("saved"));
+      router.refresh();
+    });
+  }
+
+  function runOp(op: "queue" | "deactivate" | "push") {
+    if (!listing || !canManage || queued) return;
+    setError(null);
+    startTransition(async () => {
+      const key = idempotencyKey();
+      const res =
+        op === "queue"
+          ? await queueListingUpdateAction({ listingId: listing.id, idempotencyKey: key })
+          : op === "deactivate"
+            ? await deactivateListingAction({ listingId: listing.id, idempotencyKey: key })
+            : await pushListingInventoryAction({ listingId: listing.id, idempotencyKey: key });
+      if (!res.ok) setError(message(res));
+      else {
+        setSuccess(t("operationQueued"));
+        router.refresh();
+      }
+    });
+  }
+
+  return (
+    <Sheet open={listing !== null} onOpenChange={(next) => !next && onClose()}>
+      <SheetContent key={listing?.id ?? "closed"} className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+        <SheetHeader className="shrink-0 border-b px-6 py-4 pr-14">
+          <SheetTitle className="pr-8 font-mono tabular-nums">{listing?.productSku}</SheetTitle>
+          <SheetDescription className="pr-8">{listing?.productName}</SheetDescription>
+          {listing ? <ListingHeaderStatus listing={listing} onShowErrors={onShowErrors} /> : null}
+        </SheetHeader>
+
+        <div className="flex shrink-0 gap-1 border-b px-4 py-2" role="tablist">
+          {(["details", "history"] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              className={`min-h-11 flex-1 rounded-md border px-2 text-sm font-medium ${tab === id ? "border-border bg-muted" : "border-transparent text-muted-foreground"}`}
+              onClick={() => setTab(id)}
+            >
+              {t(`listingTab_${id}`)}
+            </button>
+          ))}
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+          {error ? <Alert variant="destructive" className="mb-3">{error}</Alert> : null}
+          {success ? <Alert variant="success" className="mb-3">{success}</Alert> : null}
+          {queued ? <Alert className="mb-3">{t("listingQueuedReadOnly")}</Alert> : null}
+
+          {tab === "history" ? historySlot : null}
+
+          {tab === "details" && listing ? (
+            <>
+              {listing.validationErrors.length > 0 ? (
+                <div className="mb-4 space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm dark:border-amber-900 dark:bg-amber-950">
+                  <p className="font-medium">{t("validationErrors")}</p>
+                  <ul className="list-disc pl-4">
+                    {listing.validationErrors.map((v, i) => (
+                      <li key={`${v.code}-${i}`}>
+                        {v.field ? `${v.field}: ` : ""}
+                        {v.message || v.code}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              <form onSubmit={onSave} className="space-y-4">
+                <fieldset disabled={readOnly || pending} className="space-y-4">
+                  <ChannelLabel channel={listing.channel} region={listing.region} connectorId={listing.connectorId} />
+                  <div className="space-y-1.5">
+                    <Label htmlFor="externalSku">{t("fieldExternalSku")}</Label>
+                    <Input id="externalSku" name="externalSku" defaultValue={listing.externalSku} className="min-h-11 font-mono" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="externalListingId">{t("fieldExternalListingId")}</Label>
+                    <Input
+                      id="externalListingId"
+                      name="externalListingId"
+                      defaultValue={listing.externalListingId ?? ""}
+                      className="min-h-11 font-mono tabular-nums"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="title">{t("fieldTitle")}</Label>
+                    <Input id="title" name="title" defaultValue={listing.title ?? ""} className="min-h-11" />
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="sellingPrice">{t("fieldSellingPrice")}</Label>
+                      <Input
+                        id="sellingPrice"
+                        name="sellingPrice"
+                        defaultValue={listing.sellingPrice ?? ""}
+                        className="min-h-11 tabular-nums font-mono"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="mrp">{t("fieldMrp")}</Label>
+                      <Input id="mrp" name="mrp" defaultValue={listing.mrp ?? ""} className="min-h-11 tabular-nums font-mono" />
+                    </div>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="bufferStock">{t("fieldBufferStock")}</Label>
+                      <Input id="bufferStock" name="bufferStock" type="number" min={0} className="min-h-11 tabular-nums" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="maxListingQty">{t("fieldMaxListingQty")}</Label>
+                      <Input id="maxListingQty" name="maxListingQty" type="number" min={1} className="min-h-11 tabular-nums" />
+                    </div>
+                  </div>
+                  <label className="flex min-h-11 items-center gap-2 text-sm">
+                    <input type="checkbox" name="inventorySyncEnabled" defaultChecked className="size-4" />
+                    {t("fieldInventorySync")}
+                  </label>
+                  {catalogEntry?.attributes.map((field) => (
+                    <div key={field.key} className="space-y-1.5">
+                      <Label htmlFor={`attr-${field.key}`}>{field.key}</Label>
+                      <Input
+                        id={`attr-${field.key}`}
+                        name={`attr_${field.key}`}
+                        defaultValue={String(listing.attributes[field.key] ?? "")}
+                        className="min-h-11 font-mono text-sm"
+                      />
+                    </div>
+                  ))}
+                  {canManage && !readOnly ? (
+                    <Button type="submit" className="min-h-11 w-full">
+                      {pending ? <Loader2 className="size-4 animate-spin" /> : null}
+                      {tCommon("save")}
+                    </Button>
+                  ) : null}
+                </fieldset>
+              </form>
+
+              {canManage && !readOnly ? (
+                <div className="mt-4 flex flex-col gap-2 border-t pt-4">
+                  <Button type="button" variant="outline" className="min-h-11" disabled={pending} onClick={() => runOp("queue")}>
+                    {t("queueUpdate")}
+                  </Button>
+                  <Button type="button" variant="outline" className="min-h-11" disabled={pending} onClick={() => runOp("push")}>
+                    {t("pushInventory")}
+                  </Button>
+                  <Button type="button" variant="destructive" className="min-h-11" disabled={pending} onClick={() => runOp("deactivate")}>
+                    {t("deactivateListing")}
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function ListingHeaderStatus({ listing, onShowErrors }: { listing: ListingDTO; onShowErrors?: () => void }) {
+  return (
+    <ListingStatusBadge
+      status={listing.status}
+      onActionRequired={
+        listing.status === "rejected" || listing.status === "error" ? onShowErrors : undefined
+      }
+    />
+  );
+}

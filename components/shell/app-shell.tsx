@@ -11,6 +11,7 @@ import {
   ScrollText,
   Settings,
   Users,
+  Unplug,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -19,6 +20,7 @@ import { useState } from "react";
 
 import { Toaster } from "@/components/ui/toaster";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import type { SyncHealthDTO } from "@/lib/marketplace/dto";
 import type { ChannelStatus, NotificationItem } from "@/lib/tenant/queries";
 import { cn } from "@/lib/utils";
 
@@ -33,6 +35,7 @@ const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   dashboard: LayoutDashboard,
   catalog: Package,
   inventory: Boxes,
+  integrations: Unplug,
   workspace: Settings,
   team: Users,
   billing: CreditCard,
@@ -52,6 +55,7 @@ export type ShellProps = {
   sandbox: boolean;
   user: { email: string; fullName: string | null; roleLabel: string };
   channels: ChannelStatus[];
+  syncHealth: SyncHealthDTO | null;
   notifications: NotificationItem[];
   unreadCount: number;
   nowMs: number;
@@ -200,7 +204,7 @@ export function AppShell(props: ShellProps) {
               {tShell("sandboxBadge")}
             </span>
           ) : null}
-          <SyncStatusPill initial={props.channels} nowMs={props.nowMs} />
+          <SyncStatusPill initial={props.channels} initialHealth={props.syncHealth} nowMs={props.nowMs} />
           <NotificationCenter items={props.notifications} unreadCount={props.unreadCount} nowMs={props.nowMs} />
           <UserMenu email={props.user.email} fullName={props.user.fullName} roleLabel={props.user.roleLabel} />
         </header>

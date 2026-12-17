@@ -8,6 +8,7 @@ import { can } from "@/lib/auth/rbac";
 import { getServerSessionContext, hasTenantSession } from "@/lib/auth/server";
 import { accentStyle } from "@/lib/color";
 import { signBrandingUrl } from "@/lib/supabase/storage";
+import { MarketplaceForbiddenError, getSyncHealth } from "@/lib/marketplace/queries";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +25,17 @@ export default async function DashboardLayout({ children }: { children: React.Re
   ]);
   const logoUrl = await signBrandingUrl(session.tenantId, shell.tenant.logoPath);
 
+  let syncHealth: Awaited<ReturnType<typeof getSyncHealth>> | null = null;
+  if (can(session.role, "channels.sync_logs")) {
+    try {
+      syncHealth = await getSyncHealth();
+    } catch (err) {
+      if (!(err instanceof MarketplaceForbiddenError)) {
+        console.error("[layout] sync health read failed", err);
+      }
+    }
+  }
+
   return (
     <AppShell
       accentVars={accentStyle(shell.tenant.accentColor)}
@@ -35,6 +47,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       sandbox={shell.tenant.sandboxMode}
       user={{ email: session.email ?? "", fullName: session.fullName, roleLabel: tRoles(session.role) }}
       channels={shell.channels}
+      syncHealth={syncHealth}
       notifications={shell.notifications}
       unreadCount={shell.unreadCount}
       nowMs={Date.now()}

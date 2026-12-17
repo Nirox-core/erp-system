@@ -5,12 +5,14 @@ import { ZodError } from "zod";
 
 import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
 import { CatalogWorkbench } from "@/components/catalog/catalog-workbench";
+import { ProductChannelsTab } from "@/components/integrations/product-channels-tab";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CatalogForbiddenError, getProductDetail, listCatalogFacets, listProducts, listTaxProfileOptions } from "@/lib/catalog/queries";
 import { productListFiltersSchema } from "@/lib/catalog/schemas";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
+import { MarketplaceForbiddenError, listProductChannelListings } from "@/lib/marketplace/queries";
 
 export const dynamic = "force-dynamic";
 
@@ -91,6 +93,18 @@ export default async function CatalogPage({ searchParams }: PageProps) {
       </Suspense>
     ) : null;
 
+  let channelsSlot: React.ReactNode | null = null;
+  if (productId && detail) {
+    try {
+      const listings = await listProductChannelListings(productId);
+      channelsSlot = <ProductChannelsTab listings={listings} canManage={can(session.role, "listings.manage")} />;
+    } catch (err) {
+      if (!(err instanceof MarketplaceForbiddenError)) {
+        console.error("[catalog] product channel listings failed", err);
+      }
+    }
+  }
+
   return (
     <div className="mx-auto w-full max-w-7xl space-y-4">
       <CatalogWorkbench
@@ -107,6 +121,7 @@ export default async function CatalogPage({ searchParams }: PageProps) {
         taxProfiles={taxProfiles}
         pickerProducts={pickerProducts}
         historySlot={historySlot}
+        channelsSlot={channelsSlot}
       />
     </div>
   );

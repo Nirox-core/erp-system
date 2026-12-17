@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { guardTenantAction } from "@/lib/auth/guards";
+import { getSyncHealth } from "@/lib/marketplace/queries";
 import { getChannelStatuses } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
@@ -15,5 +16,7 @@ export async function GET(): Promise<Response> {
     return NextResponse.json({ error: guard.failure.error }, { status, headers: NO_STORE });
   }
   const channels = await getChannelStatuses();
-  return NextResponse.json({ channels, now: Date.now() }, { headers: NO_STORE });
+  const syncGuard = await guardTenantAction("channels.sync_logs", "api.channel_status.sync_health");
+  const syncHealth = syncGuard.ok ? await getSyncHealth() : null;
+  return NextResponse.json({ channels, syncHealth, now: Date.now() }, { headers: NO_STORE });
 }

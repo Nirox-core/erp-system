@@ -12,6 +12,7 @@ import {
   ScrollText,
   Search,
   Settings,
+  Unplug,
   Users,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -31,6 +32,7 @@ const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   dashboard: LayoutDashboard,
   catalog: Package,
   inventory: Boxes,
+  integrations: Unplug,
   workspace: Settings,
   team: Users,
   billing: CreditCard,

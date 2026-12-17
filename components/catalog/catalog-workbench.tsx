@@ -56,6 +56,7 @@ export function CatalogWorkbench({
   taxProfiles,
   pickerProducts,
   historySlot,
+  channelsSlot,
 }: {
   list: ProductListResult;
   facets: Facets;
@@ -70,6 +71,7 @@ export function CatalogWorkbench({
   taxProfiles: TaxOption[];
   pickerProducts: PickerProduct[];
   historySlot: React.ReactNode;
+  channelsSlot: React.ReactNode | null;
 }) {
   const t = useTranslations("catalog");
   const tCommon = useTranslations("common");
@@ -501,6 +503,7 @@ export function CatalogWorkbench({
         taxProfiles={taxProfiles}
         pickerProducts={pickerProducts}
         historySlot={historySlot}
+        channelsSlot={channelsSlot}
         onClose={closeDrawer}
       />
     </div>

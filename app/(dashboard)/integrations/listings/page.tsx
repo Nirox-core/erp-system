@@ -1,0 +1,100 @@
+import { forbidden } from "next/navigation";
+import { getTranslations } from "next-intl/server";
+import { Suspense } from "react";
+import { ZodError } from "zod";
+
+import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
+import { ListingsWorkbench } from "@/components/integrations/listings-workbench";
+import { Alert } from "@/components/ui/alert";
+import { Skeleton } from "@/components/ui/skeleton";
+import { requirePagePermission } from "@/lib/auth/guards";
+import { can } from "@/lib/auth/rbac";
+import { listProducts } from "@/lib/catalog/queries";
+import {
+  MarketplaceForbiddenError,
+  getChannelListing,
+  getConnectorCatalog,
+  listChannelConnections,
+  listChannelListings,
+} from "@/lib/marketplace/queries";
+import { listingFiltersSchema } from "@/lib/marketplace/schemas";
+import { getShellData } from "@/lib/tenant/queries";
+
+export const dynamic = "force-dynamic";
+
+type PageProps = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+function pickOne(value: string | string[] | undefined): string | undefined {
+  if (Array.isArray(value)) return value[0];
+  return value;
+}
+
+export default async function IntegrationsListingsPage({ searchParams }: PageProps) {
+  const session = await requirePagePermission("channels.view", "/integrations/listings");
+  const t = await getTranslations("integrations");
+  const raw = await searchParams;
+  const listingId = pickOne(raw.listingId);
+
+  let filters;
+  let list;
+  try {
+    filters = listingFiltersSchema.parse({
+      connectionId: pickOne(raw.connectionId),
+      status: pickOne(raw.status),
+      q: pickOne(raw.q),
+      page: pickOne(raw.page),
+      pageSize: pickOne(raw.pageSize),
+    });
+    list = await listChannelListings(filters);
+  } catch (err) {
+    if (err instanceof MarketplaceForbiddenError) forbidden();
+    if (err instanceof ZodError) {
+      return <Alert variant="destructive">{t("invalidFilters")}</Alert>;
+    }
+    throw err;
+  }
+
+  const canManage = can(session.role, "listings.manage");
+  const [connections, catalog, shell, detail] = await Promise.all([
+    listChannelConnections(),
+    Promise.resolve(getConnectorCatalog()),
+    getShellData(),
+    listingId ? getChannelListing(listingId) : null,
+  ]);
+
+  const catalogByConnector = new Map(catalog.map((c) => [c.id, c]));
+
+  const products = canManage
+    ? await listProducts({ page: 1, pageSize: 100, kind: "simple" }).then((r) =>
+        r.rows.map((p) => ({
+          id: p.id,
+          sku: p.sku,
+          name: p.name,
+          sellingPrice: p.sellingPrice,
+          currency: r.meta.currency,
+        }))
+      )
+    : [];
+
+  const historySlot =
+    listingId && detail ? (
+      <Suspense fallback={<Skeleton className="h-16 w-full" />}>
+        <EntityHistoryTab entityType="channel_listing" entityId={listingId} />
+      </Suspense>
+    ) : null;
+
+  return (
+    <ListingsWorkbench
+      list={list}
+      filters={filters}
+      connections={connections}
+      catalog={catalog}
+      products={products}
+      defaultCurrency={shell.tenant.baseCurrency}
+      canManage={canManage}
+      detail={detail}
+      catalogByConnector={catalogByConnector}
+      historySlot={historySlot}
+    />
+  );
+}
