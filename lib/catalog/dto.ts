@@ -1,0 +1,320 @@
+/**
+ * Phase 3 read DTOs. Money and quantities are NUMERIC text (never JS floats). Cost price and
+ * margin exist only on `ProductStaffDTO` (tenant_admin / operations_manager): for every other
+ * role the SQL selects NULL for those columns and the mapper omits the keys entirely, so the
+ * values never reach React props, JSON, or CSV.
+ */
+import type { DbTimestamp } from "../db/timestamps.ts";
+import { toIso } from "../db/timestamps.ts";
+import type { BarcodeType } from "./barcode";
+import type { DimensionUnit, WeightUnit } from "./units";
+
+export type StockTotals = {
+  available: string;
+  reserved: string;
+  damaged: string;
+  inTransit: string;
+};
+
+type ProductCommon = {
+  id: string;
+  sku: string;
+  name: string;
+  description: string | null;
+  brand: string | null;
+  category: string | null;
+  barcode: string | null;
+  barcodeType: BarcodeType | null;
+  uom: string;
+  mrp: string | null;
+  sellingPrice: string | null;
+  /** Canonical units; convert for display with lib/catalog/units (fromKg / fromCm). */
+  weightKg: string | null;
+  lengthCm: string | null;
+  widthCm: string | null;
+  heightCm: string | null;
+  hsnSac: string | null;
+  taxCode: string | null;
+  taxProfileId: string | null;
+  reorderPoint: number;
+  variantOf: string | null;
+  variantAttributes: Record<string, string>;
+  isBundle: boolean;
+  trackInventory: boolean;
+  /** Totals across warehouses (bundles: derived buildable quantity in `available`). */
+  stock: StockTotals;
+  /** Open low-stock / out-of-stock alerts across warehouses. */
+  openAlerts: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ProductStaffDTO = ProductCommon & {
+  costVisible: true;
+  costPrice: string | null;
+  /** (selling - cost) / selling * 100, 2 dp; null when either price is missing. */
+  marginPct: string | null;
+};
+
+export type ProductRestrictedDTO = ProductCommon & { costVisible: false };
+
+export type ProductDTO = ProductStaffDTO | ProductRestrictedDTO;
+
+export type CatalogMeta = {
+  /** Tenant base currency (ISO 4217) for all prices; never assumed. */
+  currency: string | null;
+  weightUnit: WeightUnit;
+  dimensionUnit: DimensionUnit;
+  costVisible: boolean;
+};
+
+export type ProductListResult = {
+  rows: ProductDTO[];
+  total: number;
+  page: number;
+  pageSize: number;
+  meta: CatalogMeta;
+};
+
+export type ProductImageDTO = {
+  id: string;
+  /** Short-lived signed URL (10 min) or null if signing failed. */
+  url: string | null;
+  contentType: string;
+  byteSize: number;
+  sortOrder: number;
+};
+
+export type BundleComponentDTO = {
+  componentProductId: string;
+  sku: string;
+  name: string;
+  quantity: string;
+  available: string;
+};
+
+export type VariantSummaryDTO = {
+  id: string;
+  sku: string;
+  name: string;
+  variantAttributes: Record<string, string>;
+  available: string;
+};
+
+export type StockLevelDTO = {
+  warehouseId: string;
+  warehouseCode: string;
+  warehouseName: string;
+  isRetailStore: boolean;
+  productId: string;
+  sku: string;
+  name: string;
+  available: string;
+  reserved: string;
+  damaged: string;
+  inTransit: string;
+  /** Effective threshold: per-warehouse override, else the product default. */
+  reorderPoint: string;
+  reorderPointOverride: string | null;
+  reorderQty: string | null;
+  binId: string | null;
+  binCode: string | null;
+  lowStock: boolean;
+  alertType: "low_stock" | "out_of_stock" | null;
+  lastMovementAt: string | null;
+};
+
+export type ProductDetailDTO = {
+  product: ProductDTO;
+  meta: CatalogMeta;
+  stockByWarehouse: StockLevelDTO[];
+  variants: VariantSummaryDTO[];
+  bundleItems: BundleComponentDTO[];
+  images: ProductImageDTO[];
+};
+
+export type StockLevelListResult = {
+  rows: StockLevelDTO[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
+export type LedgerEntryDTO = {
+  id: string;
+  /** Monotonic insertion order (string: bigint). Use as the keyset cursor. */
+  seq: string;
+  createdAt: string;
+  warehouseId: string;
+  warehouseCode: string;
+  productId: string;
+  sku: string;
+  bucket: "available" | "reserved" | "damaged" | "in_transit";
+  quantityDelta: string;
+  balanceAfter: string;
+  movementType: string;
+  reason: string | null;
+  notes: string | null;
+  referenceType: string | null;
+  referenceId: string | null;
+  channel: string | null;
+  actorUserId: string | null;
+  actorName: string | null;
+  operationId: string | null;
+  transferId: string | null;
+};
+
+export type TransferDTO = {
+  id: string;
+  status: "in_transit" | "received" | "cancelled";
+  fromWarehouseId: string;
+  fromWarehouseCode: string;
+  toWarehouseId: string;
+  toWarehouseCode: string;
+  productId: string;
+  sku: string;
+  name: string;
+  quantity: string;
+  receivedQuantity: string | null;
+  damagedQuantity: string | null;
+  notes: string | null;
+  createdAt: string;
+  receivedAt: string | null;
+  cancelledAt: string | null;
+};
+
+export type StockAlertDTO = {
+  id: string;
+  warehouseId: string;
+  warehouseCode: string;
+  productId: string;
+  sku: string;
+  name: string;
+  alertType: "low_stock" | "out_of_stock";
+  status: "open" | "resolved";
+  threshold: string;
+  availableAtOpen: string;
+  availableNow: string;
+  openedAt: string;
+  resolvedAt: string | null;
+};
+
+export type WarehouseDTO = {
+  id: string;
+  code: string;
+  name: string;
+  isRetailStore: boolean;
+  address: Record<string, string | null>;
+  binCount: number;
+  createdAt: string;
+};
+
+export type BinDTO = {
+  id: string;
+  warehouseId: string;
+  code: string;
+  name: string | null;
+  isActive: boolean;
+};
+
+/** Returned by every stock mutation action. `replayed` = idempotent retry, nothing new written. */
+export type StockMutationResult = {
+  operationId: string;
+  transferId: string | null;
+  replayed: boolean;
+};
+
+// ---------------------------------------------------------------------------
+// Row -> DTO mappers (explicit field lists; never spread raw rows)
+// ---------------------------------------------------------------------------
+export type ProductRow = {
+  id: string;
+  sku: string;
+  name: string;
+  description: string | null;
+  brand: string | null;
+  category: string | null;
+  barcode: string | null;
+  barcode_type: string | null;
+  uom: string;
+  cost_price: string | null;
+  margin_pct: string | null;
+  mrp: string | null;
+  selling_price: string | null;
+  weight_kg: string | null;
+  length_cm: string | null;
+  width_cm: string | null;
+  height_cm: string | null;
+  hsn_sac: string | null;
+  tax_code: string | null;
+  tax_profile_id: string | null;
+  reorder_point: number | null;
+  variant_of: string | null;
+  variant_attributes: Record<string, unknown> | null;
+  is_bundle: boolean;
+  track_inventory: boolean;
+  available: string;
+  reserved: string;
+  damaged: string;
+  in_transit: string;
+  open_alerts: number;
+  created_at: DbTimestamp;
+  updated_at: DbTimestamp;
+};
+
+export function stringRecord(value: Record<string, unknown> | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!value) return out;
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === "string") out[key] = entry;
+  }
+  return out;
+}
+
+export function nullableRecord(value: Record<string, unknown> | null | undefined): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  if (!value) return out;
+  for (const [key, entry] of Object.entries(value)) {
+    out[key] = typeof entry === "string" ? entry : null;
+  }
+  return out;
+}
+
+export function toProductDTO(row: ProductRow, costVisible: boolean): ProductDTO {
+  const common: ProductCommon = {
+    id: row.id,
+    sku: row.sku,
+    name: row.name,
+    description: row.description,
+    brand: row.brand,
+    category: row.category,
+    barcode: row.barcode,
+    barcodeType: row.barcode_type as BarcodeType | null,
+    uom: row.uom,
+    mrp: row.mrp,
+    sellingPrice: row.selling_price,
+    weightKg: row.weight_kg,
+    lengthCm: row.length_cm,
+    widthCm: row.width_cm,
+    heightCm: row.height_cm,
+    hsnSac: row.hsn_sac,
+    taxCode: row.tax_code,
+    taxProfileId: row.tax_profile_id,
+    reorderPoint: row.reorder_point ?? 0,
+    variantOf: row.variant_of,
+    variantAttributes: stringRecord(row.variant_attributes),
+    isBundle: row.is_bundle,
+    trackInventory: row.track_inventory,
+    stock: {
+      available: row.available,
+      reserved: row.reserved,
+      damaged: row.damaged,
+      inTransit: row.in_transit,
+    },
+    openAlerts: Number(row.open_alerts),
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
+  };
+  if (!costVisible) return { ...common, costVisible: false };
+  return { ...common, costVisible: true, costPrice: row.cost_price, marginPct: row.margin_pct };
+}

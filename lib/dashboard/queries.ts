@@ -151,16 +151,16 @@ export async function getDashboardData(includeFinancials: boolean): Promise<Dash
       on_hand: string;
       reorder_point: number;
     }>(sql`
+      -- Snapshot read (stock_balances), never a stock_ledger SUM.
       select p.sku, p.name,
-             coalesce(sum(sl.quantity_delta) filter (where sl.bucket = 'available'), 0)::text as on_hand,
+             coalesce(sum(b.available), 0)::text as on_hand,
              coalesce(p.reorder_point, 0) as reorder_point
       from public.products p
-      left join public.stock_ledger sl on sl.product_id = p.id and sl.tenant_id = p.tenant_id
-      where p.deleted_at is null
+      left join public.stock_balances b on b.product_id = p.id and b.tenant_id = p.tenant_id
+      where p.deleted_at is null and p.track_inventory
       group by p.id
-      having coalesce(sum(sl.quantity_delta) filter (where sl.bucket = 'available'), 0) < coalesce(p.reorder_point, 0)
-      order by coalesce(sum(sl.quantity_delta) filter (where sl.bucket = 'available'), 0)
-             / greatest(coalesce(p.reorder_point, 0), 1)
+      having coalesce(sum(b.available), 0) < coalesce(p.reorder_point, 0)
+      order by coalesce(sum(b.available), 0) / greatest(coalesce(p.reorder_point, 0), 1)
       limit 6
     `);
 

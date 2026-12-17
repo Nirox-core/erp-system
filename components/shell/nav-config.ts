@@ -1,6 +1,6 @@
 import type { Permission } from "@/lib/auth/rbac";
 
-export type NavKey = "dashboard" | "workspace" | "team" | "billing" | "auditLog";
+export type NavKey = "dashboard" | "catalog" | "inventory" | "workspace" | "team" | "billing" | "auditLog";
 
 export type NavItem = {
   key: NavKey;
@@ -12,6 +12,8 @@ export type NavItem = {
 /** Visibility is cosmetic; every destination re-checks the permission on the server. */
 export const NAV_ITEMS: NavItem[] = [
   { key: "dashboard", href: "/dashboard", permission: "dashboard.view", group: "main" },
+  { key: "catalog", href: "/catalog", permission: "catalog.view", group: "main" },
+  { key: "inventory", href: "/inventory", permission: "inventory.view", group: "main" },
   { key: "workspace", href: "/settings", permission: "settings.view", group: "settings" },
   { key: "team", href: "/settings/team", permission: "members.view", group: "settings" },
   { key: "billing", href: "/settings/billing", permission: "billing.manage", group: "settings" },

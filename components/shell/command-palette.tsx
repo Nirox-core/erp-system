@@ -2,11 +2,13 @@
 
 import { Command } from "cmdk";
 import {
+  Boxes,
   Building2,
   CreditCard,
   LayoutDashboard,
   LogOut,
   Moon,
+  Package,
   ScrollText,
   Search,
   Settings,
@@ -27,6 +29,8 @@ import type { WorkspaceOption } from "./workspace-switcher";
 
 const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   dashboard: LayoutDashboard,
+  catalog: Package,
+  inventory: Boxes,
   workspace: Settings,
   team: Users,
   billing: CreditCard,

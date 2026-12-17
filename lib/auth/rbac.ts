@@ -17,6 +17,17 @@ export const PERMISSIONS = {
   "billing.manage": ["tenant_admin"],
   "audit.read": ["tenant_admin", "operations_manager"],
   "audit.export": ["tenant_admin"],
+  // Phase 3 catalog / inventory. Cost price and margin are visible to admins and operations
+  // managers only; every other role receives cost-stripped DTOs and CSV rows.
+  "catalog.view": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
+  "catalog.view_cost": ["tenant_admin", "operations_manager"],
+  "catalog.manage": ["tenant_admin", "operations_manager"],
+  "catalog.export": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
+  "inventory.view": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
+  "inventory.ledger": ["tenant_admin", "operations_manager", "warehouse_staff"],
+  "inventory.adjust": ["tenant_admin", "operations_manager", "warehouse_staff"],
+  "inventory.settings": ["tenant_admin", "operations_manager"],
+  "inventory.export": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
 } as const satisfies Record<string, readonly MembershipRole[]>;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -27,8 +38,10 @@ export function can(role: MembershipRole | null | undefined, permission: Permiss
 }
 
 export class ForbiddenError extends Error {
-  constructor(readonly permission: Permission) {
+  readonly permission: Permission;
+  constructor(permission: Permission) {
     super(`Missing permission: ${permission}`);
+    this.permission = permission;
     this.name = "ForbiddenError";
   }
 }

@@ -1,0 +1,508 @@
+"use client";
+
+import {
+  flexRender,
+  getCoreRowModel,
+  useReactTable,
+  type ColumnDef,
+  type VisibilityState,
+} from "@tanstack/react-table";
+import { Download, PackagePlus, Trash2 } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useLocale, useTranslations } from "next-intl";
+import { useCallback, useMemo, useState, useTransition } from "react";
+
+import { deleteProductAction } from "@/app/(dashboard)/catalog/actions";
+import { useActionMessage } from "@/components/settings/use-action-message";
+import { StatusBadge } from "@/components/status-badge";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import type { ProductDTO, ProductListResult } from "@/lib/catalog/dto";
+import type { ProductListFilters } from "@/lib/catalog/schemas";
+import { formatMoney, formatNumber } from "@/lib/format";
+
+import { ProductDrawer } from "./product-drawer";
+
+type Facets = { categories: string[]; brands: string[] };
+
+type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean };
+
+type PickerProduct = { id: string; sku: string; name: string };
+
+export function CatalogWorkbench({
+  list,
+  facets,
+  filters,
+  canManage,
+  canAdjust,
+  canExport,
+  canViewCost,
+  detail,
+  openProductId,
+  openNew,
+  taxProfiles,
+  pickerProducts,
+  historySlot,
+}: {
+  list: ProductListResult;
+  facets: Facets;
+  filters: ProductListFilters;
+  canManage: boolean;
+  canAdjust: boolean;
+  canExport: boolean;
+  canViewCost: boolean;
+  detail: Awaited<ReturnType<typeof import("@/lib/catalog/queries").getProductDetail>> | null;
+  openProductId: string | null;
+  openNew: boolean;
+  taxProfiles: TaxOption[];
+  pickerProducts: PickerProduct[];
+  historySlot: React.ReactNode;
+}) {
+  const t = useTranslations("catalog");
+  const tCommon = useTranslations("common");
+  const tErrors = useActionMessage();
+  const locale = useLocale();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [pending, startTransition] = useTransition();
+  const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
+  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const currency = list.meta.currency;
+
+  const pushFilters = useCallback(
+    (patch: Record<string, string | undefined>) => {
+      const next = new URLSearchParams(searchParams.toString());
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === undefined || v === "") next.delete(k);
+        else next.set(k, v);
+      }
+      router.push(`/catalog?${next.toString()}`);
+    },
+    [router, searchParams]
+  );
+
+  const columns = useMemo<ColumnDef<ProductDTO>[]>(() => {
+    const cols: ColumnDef<ProductDTO>[] = [
+      {
+        id: "select",
+        header: ({ table }) => (
+          <input
+            type="checkbox"
+            className="size-4 cursor-pointer"
+            checked={table.getIsAllPageRowsSelected()}
+            onChange={table.getToggleAllPageRowsSelectedHandler()}
+            aria-label={t("selectAllOnPage")}
+          />
+        ),
+        cell: ({ row }) => (
+          <input
+            type="checkbox"
+            className="size-4 cursor-pointer"
+            checked={row.getIsSelected()}
+            onChange={row.getToggleSelectedHandler()}
+            aria-label={t("selectRow", { sku: row.original.sku })}
+          />
+        ),
+        enableSorting: false,
+        enableHiding: false,
+      },
+      {
+        accessorKey: "sku",
+        header: t("colSku"),
+        cell: ({ row }) => (
+          <button
+            type="button"
+            className="min-h-11 cursor-pointer text-left font-mono text-sm tabular-nums underline-offset-2 hover:underline"
+            onClick={() => pushFilters({ productId: row.original.id, new: undefined })}
+          >
+            {row.original.sku}
+          </button>
+        ),
+      },
+      { accessorKey: "name", header: t("colName"), cell: ({ row }) => <span className="line-clamp-2">{row.original.name}</span> },
+      {
+        id: "kind",
+        header: t("colKind"),
+        cell: ({ row }) => {
+          const p = row.original;
+          if (p.isBundle) return <StatusBadge tone="info">{t("kindBundle")}</StatusBadge>;
+          if (p.variantOf) return <StatusBadge tone="neutral">{t("kindVariant")}</StatusBadge>;
+          return <StatusBadge tone="neutral">{t("kindSimple")}</StatusBadge>;
+        },
+      },
+      {
+        id: "available",
+        header: t("colAvailable"),
+        cell: ({ row }) => (
+          <span className="tabular-nums">{formatNumber(row.original.stock.available, locale)}</span>
+        ),
+      },
+      {
+        id: "alerts",
+        header: t("colAlerts"),
+        cell: ({ row }) =>
+          row.original.openAlerts > 0 ? (
+            <Badge variant="destructive" className="tabular-nums">
+              {row.original.openAlerts}
+            </Badge>
+          ) : (
+            <span className="text-muted-foreground">{tCommon("notAvailable")}</span>
+          ),
+      },
+      {
+        accessorKey: "sellingPrice",
+        header: t("colSell"),
+        cell: ({ row }) => (
+          <span className="tabular-nums">{formatMoney(row.original.sellingPrice, currency, locale)}</span>
+        ),
+      },
+    ];
+    if (canViewCost) {
+      cols.push(
+        {
+          id: "cost",
+          header: t("colCost"),
+          cell: ({ row }) =>
+            row.original.costVisible ? (
+              <span className="tabular-nums">{formatMoney(row.original.costPrice, currency, locale)}</span>
+            ) : (
+              tCommon("notAvailable")
+            ),
+        },
+        {
+          id: "margin",
+          header: t("colMargin"),
+          cell: ({ row }) =>
+            row.original.costVisible && row.original.marginPct ? (
+              <span className="tabular-nums">{row.original.marginPct}%</span>
+            ) : (
+              tCommon("notAvailable")
+            ),
+        }
+      );
+    }
+    cols.push({
+      accessorKey: "barcode",
+      header: t("colBarcode"),
+      cell: ({ row }) => (
+        <span className="font-mono text-xs tabular-nums">{row.original.barcode ?? tCommon("notAvailable")}</span>
+      ),
+    });
+    return cols;
+  }, [canViewCost, currency, locale, pushFilters, t, tCommon]);
+
+  const table = useReactTable({
+    data: list.rows,
+    columns,
+    state: { rowSelection, columnVisibility },
+    onRowSelectionChange: setRowSelection,
+    onColumnVisibilityChange: setColumnVisibility,
+    getCoreRowModel: getCoreRowModel(),
+    getRowId: (row) => row.id,
+    enableRowSelection: true,
+  });
+
+  const selectedIds = table.getSelectedRowModel().rows.map((r) => r.original.id);
+  const exportQs = searchParams.toString();
+  const totalPages = Math.max(1, Math.ceil(list.total / list.pageSize));
+
+  function onBulkDelete() {
+    if (!canManage || selectedIds.length === 0) return;
+    if (!window.confirm(t("bulkDeleteConfirm", { count: selectedIds.length }))) return;
+    setActionError(null);
+    startTransition(async () => {
+      try {
+        for (const productId of selectedIds) {
+          const res = await deleteProductAction({ productId });
+          if (!res.ok) {
+            setActionError(tErrors(res));
+            return;
+          }
+        }
+      } finally {
+        // Earlier deletes may already have committed: always re-read the list and clear selection.
+        setRowSelection({});
+        router.refresh();
+      }
+    });
+  }
+
+  const drawerOpen = openNew || Boolean(openProductId);
+
+  function closeDrawer() {
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete("productId");
+    next.delete("new");
+    router.push(`/catalog?${next.toString()}`);
+  }
+
+  return (
+    <div className="space-y-4">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="text-base font-semibold">{t("catalogTitle")}</h1>
+          <p className="text-sm text-muted-foreground">{t("catalogSubtitle")}</p>
+        </div>
+        {canManage ? (
+          <Button
+            type="button"
+            className="min-h-11 cursor-pointer"
+            onClick={() => pushFilters({ new: "1", productId: undefined })}
+          >
+            <PackagePlus className="size-4" aria-hidden="true" />
+            {t("newProduct")}
+          </Button>
+        ) : null}
+      </header>
+
+      <form
+        className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-2 lg:grid-cols-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const fd = new FormData(e.currentTarget);
+          pushFilters({
+            q: String(fd.get("q") ?? ""),
+            category: String(fd.get("category") ?? ""),
+            brand: String(fd.get("brand") ?? ""),
+            kind: String(fd.get("kind") ?? "all"),
+            lowStockOnly: fd.get("lowStockOnly") === "on" ? "true" : undefined,
+            sort: String(fd.get("sort") ?? "sku"),
+            dir: String(fd.get("dir") ?? "asc"),
+            page: "1",
+            pageSize: String(fd.get("pageSize") ?? String(filters.pageSize)),
+          });
+        }}
+      >
+        <div className="space-y-1.5 sm:col-span-2">
+          <Label htmlFor="cat-q">{t("filterSearch")}</Label>
+          <Input
+            id="cat-q"
+            name="q"
+            defaultValue={filters.q ?? ""}
+            placeholder={t("filterSearchHint")}
+            className="min-h-11 font-mono tabular-nums"
+            autoComplete="off"
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="cat-kind">{t("filterKind")}</Label>
+          <NativeSelect id="cat-kind" name="kind" defaultValue={filters.kind} className="min-h-11">
+            <option value="all">{t("kindAll")}</option>
+            <option value="simple">{t("kindSimple")}</option>
+            <option value="parent">{t("kindParent")}</option>
+            <option value="variant">{t("kindVariant")}</option>
+            <option value="bundle">{t("kindBundle")}</option>
+          </NativeSelect>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="cat-sort">{t("filterSort")}</Label>
+          <NativeSelect id="cat-sort" name="sort" defaultValue={filters.sort} className="min-h-11">
+            <option value="sku">{t("colSku")}</option>
+            <option value="name">{t("colName")}</option>
+            <option value="updatedAt">{t("sortUpdated")}</option>
+            <option value="available">{t("colAvailable")}</option>
+          </NativeSelect>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="cat-category">{t("filterCategory")}</Label>
+          <NativeSelect id="cat-category" name="category" defaultValue={filters.category ?? ""} className="min-h-11">
+            <option value="">{t("filterAny")}</option>
+            {facets.categories.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </NativeSelect>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="cat-brand">{t("filterBrand")}</Label>
+          <NativeSelect id="cat-brand" name="brand" defaultValue={filters.brand ?? ""} className="min-h-11">
+            <option value="">{t("filterAny")}</option>
+            {facets.brands.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </NativeSelect>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="cat-dir">{t("filterDirection")}</Label>
+          <NativeSelect id="cat-dir" name="dir" defaultValue={filters.dir} className="min-h-11">
+            <option value="asc">{t("dirAsc")}</option>
+            <option value="desc">{t("dirDesc")}</option>
+          </NativeSelect>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="cat-page-size">{t("pageSize")}</Label>
+          <NativeSelect id="cat-page-size" name="pageSize" defaultValue={String(filters.pageSize)} className="min-h-11">
+            {[25, 50, 100].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </NativeSelect>
+        </div>
+        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm sm:col-span-2">
+          <input name="lowStockOnly" type="checkbox" className="size-4" defaultChecked={filters.lowStockOnly} />
+          {t("filterLowStock")}
+        </label>
+        <div className="flex flex-wrap items-end gap-2 sm:col-span-2">
+          <Button type="submit" className="min-h-11 cursor-pointer">
+            {t("applyFilters")}
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="outline" className="min-h-11 cursor-pointer">
+                {t("columns")}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {table
+                .getAllColumns()
+                .filter((c) => c.getCanHide())
+                .map((column) => (
+                  <DropdownMenuItem
+                    key={column.id}
+                    className="capitalize"
+                    onSelect={(e) => {
+                      e.preventDefault();
+                      column.toggleVisibility(!column.getIsVisible());
+                    }}
+                  >
+                    {column.getIsVisible() ? "✓ " : ""}
+                    {column.id}
+                  </DropdownMenuItem>
+                ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {canExport ? (
+            <Button type="button" variant="outline" className="min-h-11 cursor-pointer" asChild>
+              <a href={`/catalog/export?${exportQs}`}>
+                <Download className="size-4" aria-hidden="true" />
+                {t("exportCsv")}
+              </a>
+            </Button>
+          ) : null}
+        </div>
+      </form>
+
+      {selectedIds.length > 0 ? (
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2"
+          role="status"
+        >
+          <span className="text-sm tabular-nums">{t("selectedCount", { count: selectedIds.length })}</span>
+          {canManage ? (
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              className="min-h-11 cursor-pointer"
+              disabled={pending}
+              onClick={onBulkDelete}
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+              {t("bulkDelete")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {actionError ? <Alert variant="destructive">{actionError}</Alert> : null}
+
+      <p className="text-sm text-muted-foreground tabular-nums">
+        {t("resultCount", { from: list.total === 0 ? 0 : (list.page - 1) * list.pageSize + 1, to: Math.min(list.page * list.pageSize, list.total), total: list.total })}
+      </p>
+
+      <div className="overflow-x-auto rounded-md border border-border">
+        <Table>
+          <TableHeader>
+            {table.getHeaderGroups().map((group) => (
+              <TableRow key={group.id}>
+                {group.headers.map((header) => (
+                  <TableHead key={header.id}>
+                    {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                  </TableHead>
+                ))}
+              </TableRow>
+            ))}
+          </TableHeader>
+          <TableBody>
+            {table.getRowModel().rows.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={columns.length} className="text-muted-foreground">
+                  {t("emptyCatalog")}
+                </TableCell>
+              </TableRow>
+            ) : (
+              table.getRowModel().rows.map((row) => (
+                <TableRow key={row.id} data-state={row.getIsSelected() ? "selected" : undefined}>
+                  {row.getVisibleCells().map((cell) => (
+                    <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
+                  ))}
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm text-muted-foreground tabular-nums">
+          {t("pageOf", { page: list.page, total: totalPages })}
+        </span>
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11 cursor-pointer"
+            disabled={list.page <= 1}
+            onClick={() => pushFilters({ page: String(list.page - 1) })}
+          >
+            {t("prevPage")}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11 cursor-pointer"
+            disabled={list.page >= totalPages}
+            onClick={() => pushFilters({ page: String(list.page + 1) })}
+          >
+            {t("nextPage")}
+          </Button>
+        </div>
+      </div>
+
+      {/* Keyed by target: the drawer's form state (bundle lines, units, alerts) is seeded from `detail`. */}
+      <ProductDrawer
+        key={openNew ? "new" : (openProductId ?? "closed")}
+        open={drawerOpen}
+        mode={openNew ? "create" : openProductId ? "edit" : "closed"}
+        meta={list.meta}
+        detail={detail}
+        canManage={canManage}
+        canAdjust={canAdjust}
+        canViewCost={canViewCost}
+        taxProfiles={taxProfiles}
+        pickerProducts={pickerProducts}
+        historySlot={historySlot}
+        onClose={closeDrawer}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,678 @@
+"use client";
+
+import { Loader2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useLocale, useTranslations } from "next-intl";
+import { useMemo, useRef, useState, useTransition } from "react";
+
+import {
+  createProductAction,
+  removeProductImageAction,
+  updateProductAction,
+  uploadProductImageAction,
+} from "@/app/(dashboard)/catalog/actions";
+import { FieldError } from "@/components/catalog/field-hint";
+import { useActionMessage } from "@/components/settings/use-action-message";
+import { StatusBadge } from "@/components/status-badge";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Textarea } from "@/components/ui/textarea";
+import { BARCODE_TYPES, type BarcodeType } from "@/lib/catalog/barcode";
+import { StockAdjustSheet } from "@/components/inventory/stock-adjust-sheet";
+import type { CatalogMeta, ProductDetailDTO, StockLevelDTO } from "@/lib/catalog/dto";
+import { fromCm, fromKg, toCm, toKg } from "@/lib/catalog/units";
+import { formatNumber } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean };
+type PickerProduct = { id: string; sku: string; name: string };
+
+type BundleLine = { componentProductId: string; quantity: string };
+
+export function ProductDrawer({
+  open,
+  mode,
+  meta,
+  detail,
+  canManage,
+  canAdjust,
+  canViewCost,
+  taxProfiles,
+  pickerProducts,
+  historySlot,
+  onClose,
+}: {
+  open: boolean;
+  mode: "create" | "edit" | "closed";
+  meta: CatalogMeta;
+  detail: ProductDetailDTO | null;
+  canManage: boolean;
+  /** inventory.adjust: shows per-location Adjust on the Inventory tab (first stock for a new SKU). */
+  canAdjust: boolean;
+  canViewCost: boolean;
+  taxProfiles: TaxOption[];
+  pickerProducts: PickerProduct[];
+  historySlot: React.ReactNode;
+  onClose: () => void;
+}) {
+  const t = useTranslations("catalog");
+  const tCommon = useTranslations("common");
+  const tOnb = useTranslations("onboarding");
+  const tErrors = useTranslations("errors");
+  const message = useActionMessage();
+  const locale = useLocale();
+  const router = useRouter();
+  const [tab, setTab] = useState<"details" | "inventory" | "history">("details");
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const [displayWeightUnit, setDisplayWeightUnit] = useState<"kg" | "lb">(meta.weightUnit);
+  const [displayDimUnit, setDisplayDimUnit] = useState<"cm" | "in">(meta.dimensionUnit);
+  const [isBundle, setIsBundle] = useState(detail?.product.isBundle ?? false);
+  const [bundleItems, setBundleItems] = useState<BundleLine[]>(
+    detail?.bundleItems.map((b) => ({ componentProductId: b.componentProductId, quantity: b.quantity })) ?? []
+  );
+  const [adjustRow, setAdjustRow] = useState<StockLevelDTO | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const product = detail?.product;
+
+  const weightDisplay = useMemo(() => {
+    if (!product?.weightKg) return "";
+    return fromKg(product.weightKg, displayWeightUnit);
+  }, [product?.weightKg, displayWeightUnit]);
+
+  const dim = (v: string | null | undefined) => (v ? fromCm(v, displayDimUnit) : "");
+
+  /** Convert what the user already typed so a toggle never relabels a number in the wrong unit. */
+  function convertField(id: string, convert: (v: string) => string) {
+    const el = document.getElementById(id) as HTMLInputElement | null;
+    if (!el || el.value.trim() === "") return;
+    try {
+      el.value = convert(el.value.trim());
+    } catch {
+      el.value = ""; // unparsable text cannot be converted safely; make the user re-enter it
+    }
+  }
+
+  function toggleUnits() {
+    const nextWeight = displayWeightUnit === "kg" ? "lb" : "kg";
+    const nextDim = displayDimUnit === "cm" ? "in" : "cm";
+    convertField("pf-weight", (v) => fromKg(toKg(v, displayWeightUnit), nextWeight));
+    for (const id of ["pf-length", "pf-width", "pf-height"]) {
+      convertField(id, (v) => fromCm(toCm(v, displayDimUnit), nextDim));
+    }
+    setDisplayWeightUnit((u) => (u === "kg" ? "lb" : "kg"));
+    setDisplayDimUnit((u) => (u === "cm" ? "in" : "cm"));
+  }
+
+  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!canManage) return;
+    const form = e.currentTarget;
+    const fd = new FormData(form);
+    setError(null);
+    setSuccess(null);
+    setFieldErrors({});
+
+    const barcodeTypeRaw = String(fd.get("barcodeType") ?? "");
+    const barcodeType =
+      barcodeTypeRaw && (BARCODE_TYPES as readonly string[]).includes(barcodeTypeRaw)
+        ? (barcodeTypeRaw as BarcodeType)
+        : null;
+
+    const payload = {
+      sku: String(fd.get("sku") ?? ""),
+      name: String(fd.get("name") ?? ""),
+      description: String(fd.get("description") ?? "") || null,
+      brand: String(fd.get("brand") ?? "") || null,
+      category: String(fd.get("category") ?? "") || null,
+      barcode: String(fd.get("barcode") ?? "") || null,
+      barcodeType,
+      uom: String(fd.get("uom") ?? "ea"),
+      costPrice: canViewCost ? String(fd.get("costPrice") ?? "") || null : null,
+      mrp: String(fd.get("mrp") ?? "") || null,
+      sellingPrice: String(fd.get("sellingPrice") ?? "") || null,
+      weight: String(fd.get("weight") ?? "") || null,
+      weightUnit: displayWeightUnit,
+      length: String(fd.get("length") ?? "") || null,
+      width: String(fd.get("width") ?? "") || null,
+      height: String(fd.get("height") ?? "") || null,
+      dimensionUnit: displayDimUnit,
+      hsnSac: String(fd.get("hsnSac") ?? "") || null,
+      taxCode: String(fd.get("taxCode") ?? "") || null,
+      taxProfileId: String(fd.get("taxProfileId") ?? "") || null,
+      reorderPoint: Number(fd.get("reorderPoint") ?? 0),
+      variantOf: String(fd.get("variantOf") ?? "") || null,
+      trackInventory: fd.get("trackInventory") === "on",
+      isBundle,
+      bundleItems: isBundle ? bundleItems : [],
+    };
+
+    startTransition(async () => {
+      const result =
+        mode === "create"
+          ? await createProductAction(payload)
+          : product
+            ? await updateProductAction({
+                ...payload,
+                productId: product.id,
+                expectedUpdatedAt: product.updatedAt,
+                variantAttributes: product.variantAttributes,
+              })
+            : { ok: false as const, error: "not_found" as const };
+
+      if (result.ok) {
+        setSuccess(tCommon("saved"));
+        router.refresh();
+        if (mode === "create" && "data" in result && result.data?.productId) {
+          onClose();
+        }
+        return;
+      }
+      if (result.fieldErrors) {
+        const next: Record<string, string[]> = {};
+        for (const [key, val] of Object.entries(result.fieldErrors)) {
+          if (val?.length) next[key] = val;
+        }
+        setFieldErrors(next);
+      }
+      setError(message(result));
+    });
+  }
+
+  function onUploadImage() {
+    const file = fileRef.current?.files?.[0];
+    if (!file || !product) return;
+    const fd = new FormData();
+    fd.set("productId", product.id);
+    fd.set("image", file);
+    setError(null);
+    startTransition(async () => {
+      try {
+        const res = await uploadProductImageAction(fd);
+        if (!res.ok) {
+          setError(message(res));
+          return;
+        }
+        if (fileRef.current) fileRef.current.value = "";
+        router.refresh();
+      } catch (err) {
+        // Framework-level rejection (e.g. body over the Server Action limit) never reaches the action.
+        console.error("[catalog] image upload failed", err);
+        setError(tErrors("unexpected"));
+      }
+    });
+  }
+
+  function onRemoveImage(imageId: string) {
+    if (!product) return;
+    setError(null);
+    startTransition(async () => {
+      const res = await removeProductImageAction({ productId: product.id, imageId });
+      if (!res.ok) setError(message(res));
+      else router.refresh();
+    });
+  }
+
+  const readOnly = !canManage || mode === "closed";
+
+  const canAdjustHere = canAdjust && Boolean(product) && !product?.isBundle && product?.trackInventory === true;
+
+  return (
+    <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
+      <SheetContent className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+        <SheetHeader className="shrink-0 border-b px-6 py-4 pr-14">
+          <SheetTitle className="font-mono tabular-nums">
+            {mode === "create" ? t("newProduct") : product?.sku ?? t("product")}
+          </SheetTitle>
+          <SheetDescription>
+            {mode === "create" ? t("createProductHint") : product?.name}
+          </SheetDescription>
+        </SheetHeader>
+
+        <div className="flex shrink-0 gap-1 border-b px-4 py-2" role="tablist" aria-label={t("productTabs")}>
+          {(["details", "inventory", "history"] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={cn(
+                "min-h-11 flex-1 cursor-pointer rounded-md border px-2 text-sm font-medium",
+                tab === id ? "border-border bg-muted" : "border-transparent text-muted-foreground"
+              )}
+              onClick={() => setTab(id)}
+            >
+              {t(`tab_${id}`)}
+            </button>
+          ))}
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+          {error ? <Alert variant="destructive" className="mb-3">{error}</Alert> : null}
+          {success ? <Alert variant="success" className="mb-3">{success}</Alert> : null}
+
+          {tab === "details" ? (
+            <form onSubmit={onSubmit} className="space-y-4" noValidate>
+              <fieldset disabled={readOnly || pending} className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pf-sku">{t("fieldSku")}</Label>
+                    <Input
+                      id="pf-sku"
+                      name="sku"
+                      required
+                      defaultValue={product?.sku}
+                      className="min-h-11 font-mono tabular-nums"
+                      autoComplete="off"
+                      aria-invalid={Boolean(fieldErrors.sku) || undefined}
+                      aria-describedby={fieldErrors.sku ? "pf-sku-error" : undefined}
+                    />
+                    <FieldError id="pf-sku-error" messages={fieldErrors.sku} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pf-uom">{t("fieldUom")}</Label>
+                    <Input id="pf-uom" name="uom" defaultValue={product?.uom ?? "ea"} className="min-h-11" />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pf-name">{t("fieldName")}</Label>
+                  <Input id="pf-name" name="name" required defaultValue={product?.name} className="min-h-11" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pf-desc">{t("fieldDescription")}</Label>
+                  <Textarea id="pf-desc" name="description" rows={3} defaultValue={product?.description ?? ""} />
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pf-brand">{t("fieldBrand")}</Label>
+                    <Input id="pf-brand" name="brand" defaultValue={product?.brand ?? ""} className="min-h-11" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pf-category">{t("fieldCategory")}</Label>
+                    <Input id="pf-category" name="category" defaultValue={product?.category ?? ""} className="min-h-11" />
+                  </div>
+                </div>
+
+                <FormSection label={t("sectionBarcode")} />
+                <div className="grid gap-3 sm:grid-cols-[1fr_9rem]">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pf-barcode">{t("fieldBarcode")}</Label>
+                    <Input
+                      id="pf-barcode"
+                      name="barcode"
+                      defaultValue={product?.barcode ?? ""}
+                      className="min-h-11 font-mono tabular-nums"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      data-1p-ignore
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pf-barcode-type">{t("fieldBarcodeType")}</Label>
+                    <NativeSelect id="pf-barcode-type" name="barcodeType" defaultValue={product?.barcodeType ?? ""} className="min-h-11">
+                      <option value="">{tCommon("optional")}</option>
+                      {BARCODE_TYPES.map((bt) => (
+                        <option key={bt} value={bt}>
+                          {bt}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">{t("barcodeScannerHint")}</p>
+
+                <FormSection label={t("sectionPricing")} />
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {canViewCost ? (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="pf-cost">{t("fieldCost")}</Label>
+                      <Input
+                        id="pf-cost"
+                        name="costPrice"
+                        inputMode="decimal"
+                        defaultValue={product && product.costVisible ? product.costPrice ?? "" : ""}
+                        className="min-h-11 tabular-nums"
+                      />
+                    </div>
+                  ) : null}
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pf-mrp">{t("fieldMrp")}</Label>
+                    <Input id="pf-mrp" name="mrp" inputMode="decimal" defaultValue={product?.mrp ?? ""} className="min-h-11 tabular-nums" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pf-sell">{t("fieldSell")}</Label>
+                    <Input
+                      id="pf-sell"
+                      name="sellingPrice"
+                      inputMode="decimal"
+                      defaultValue={product?.sellingPrice ?? ""}
+                      className="min-h-11 tabular-nums"
+                    />
+                  </div>
+                </div>
+                {product && canViewCost && product.costVisible && product.marginPct ? (
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    {t("marginPreview", { value: product.marginPct })}
+                  </p>
+                ) : null}
+
+                <FormSection label={t("sectionDimensions")} />
+                <CardRow>
+                  <Button type="button" variant="outline" size="sm" className="min-h-11 cursor-pointer" onClick={toggleUnits}>
+                    {displayWeightUnit === "kg" ? tOnb("unitsMetric") : t("unitsImperial")}
+                  </Button>
+                </CardRow>
+                <div className="grid gap-3 sm:grid-cols-4">
+                  <DimField id="pf-weight" name="weight" label={t("fieldWeight", { unit: displayWeightUnit })} defaultValue={weightDisplay} />
+                  <DimField id="pf-length" name="length" label={t("fieldLength", { unit: displayDimUnit })} defaultValue={dim(product?.lengthCm)} />
+                  <DimField id="pf-width" name="width" label={t("fieldWidth", { unit: displayDimUnit })} defaultValue={dim(product?.widthCm)} />
+                  <DimField id="pf-height" name="height" label={t("fieldHeight", { unit: displayDimUnit })} defaultValue={dim(product?.heightCm)} />
+                </div>
+
+                <FormSection label={t("sectionTax")} />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pf-hsn">{t("fieldHsnSac")}</Label>
+                    <Input id="pf-hsn" name="hsnSac" defaultValue={product?.hsnSac ?? ""} className="min-h-11 font-mono tabular-nums" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pf-tax-code">{t("fieldTaxCode")}</Label>
+                    <Input id="pf-tax-code" name="taxCode" defaultValue={product?.taxCode ?? ""} className="min-h-11" />
+                  </div>
+                  {taxProfiles.length > 0 ? (
+                    <div className="space-y-1.5 sm:col-span-2">
+                      <Label htmlFor="pf-tax-profile">{t("fieldTaxProfile")}</Label>
+                      <NativeSelect id="pf-tax-profile" name="taxProfileId" defaultValue={product?.taxProfileId ?? ""} className="min-h-11">
+                        <option value="">{tCommon("optional")}</option>
+                        {taxProfiles.map((tp) => (
+                          <option key={tp.id} value={tp.id}>
+                            {tp.name} ({tp.taxRegime})
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </div>
+                  ) : null}
+                </div>
+
+                <FormSection label={t("sectionVariantsBundles")} />
+                {mode === "create" ? (
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+                    <input type="checkbox" checked={isBundle} onChange={(e) => setIsBundle(e.target.checked)} className="size-4" />
+                    {t("fieldIsBundle")}
+                  </label>
+                ) : product?.isBundle ? (
+                  <StatusBadge tone="info">{t("kindBundle")}</StatusBadge>
+                ) : null}
+                {isBundle && mode === "create" ? (
+                  <BundleEditor
+                    lines={bundleItems}
+                    products={pickerProducts}
+                    onChange={setBundleItems}
+                    fieldErrors={fieldErrors.bundleItems}
+                  />
+                ) : null}
+                {detail && detail.bundleItems.length > 0 ? (
+                  <ul className="divide-y rounded-md border text-sm">
+                    {detail.bundleItems.map((b) => (
+                      <li key={b.componentProductId} className="flex justify-between gap-2 px-3 py-2 tabular-nums">
+                        <span>
+                          <span className="font-mono">{b.sku}</span> · {b.name}
+                        </span>
+                        <span>
+                          ×{b.quantity} ({formatNumber(b.available, locale)} {t("availableShort")})
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {detail && detail.variants.length > 0 ? (
+                  <ul className="divide-y rounded-md border text-sm">
+                    {detail.variants.map((v) => (
+                      <li key={v.id} className="flex justify-between px-3 py-2 tabular-nums">
+                        <span className="font-mono">{v.sku}</span>
+                        <span>{formatNumber(v.available, locale)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+
+                <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+                  <input
+                    name="trackInventory"
+                    type="checkbox"
+                    defaultChecked={product?.trackInventory ?? true}
+                    disabled={isBundle}
+                    className="size-4"
+                  />
+                  {t("fieldTrackInventory")}
+                </label>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pf-reorder">{t("fieldReorderPoint")}</Label>
+                  <Input
+                    id="pf-reorder"
+                    name="reorderPoint"
+                    type="number"
+                    min={0}
+                    defaultValue={product?.reorderPoint ?? 0}
+                    className="min-h-11 tabular-nums"
+                  />
+                </div>
+
+                {product && detail?.images ? (
+                  <>
+                    <FormSection label={t("sectionImages")} />
+                    <div className="flex flex-wrap gap-2">
+                      {detail.images.map((img) => (
+                        <div key={img.id} className="relative size-20 overflow-hidden rounded-md border">
+                          {img.url ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={img.url} alt="" className="size-full object-cover" />
+                          ) : (
+                            <span className="flex size-full items-center justify-center text-[10px] text-muted-foreground">?</span>
+                          )}
+                          {canManage ? (
+                            <button
+                              type="button"
+                              className="absolute inset-x-0 bottom-0 min-h-8 cursor-pointer bg-background/90 text-xs"
+                              onClick={() => onRemoveImage(img.id)}
+                            >
+                              {tCommon("remove")}
+                            </button>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                    {canManage ? (
+                      <div className="flex flex-wrap items-end gap-2">
+                        <Input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="min-h-11 max-w-xs" />
+                        <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={onUploadImage} disabled={pending}>
+                          {t("uploadImage")}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </>
+                ) : null}
+              </fieldset>
+
+              {canManage ? (
+                <div className="sticky bottom-0 -mx-6 flex justify-end gap-2 border-t bg-background px-6 py-3">
+                  <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={onClose}>
+                    {tCommon("cancel")}
+                  </Button>
+                  <Button type="submit" className="min-h-11 cursor-pointer" disabled={pending}>
+                    {pending ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+                    {pending ? tCommon("saving") : tCommon("save")}
+                  </Button>
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">{t("readOnlyProduct")}</p>
+              )}
+            </form>
+          ) : null}
+
+          {tab === "inventory" && product ? (
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">{t("stockByWarehouseHint")}</p>
+              <div className="overflow-x-auto rounded-md border">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b text-left text-xs text-muted-foreground">
+                      <th className="p-2">{t("colWarehouse")}</th>
+                      <th className="p-2 tabular-nums">{t("bucketAvailable")}</th>
+                      <th className="p-2 tabular-nums">{t("bucketReserved")}</th>
+                      <th className="p-2 tabular-nums">{t("bucketDamaged")}</th>
+                      <th className="p-2 tabular-nums">{t("bucketInTransit")}</th>
+                      {canAdjustHere ? <th className="p-2">{t("colActions")}</th> : null}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {detail?.stockByWarehouse.map((row) => (
+                      <tr key={row.warehouseId} className="border-b">
+                        <td className="p-2">
+                          <span className="font-mono tabular-nums">{row.warehouseCode}</span>
+                          {row.lowStock ? (
+                            <StatusBadge tone="warning" className="ml-2">
+                              {row.alertType === "out_of_stock" ? t("alertOut") : t("alertLow")}
+                            </StatusBadge>
+                          ) : null}
+                        </td>
+                        <td className="p-2 tabular-nums">{formatNumber(row.available, locale)}</td>
+                        <td className="p-2 tabular-nums">{formatNumber(row.reserved, locale)}</td>
+                        <td className="p-2 tabular-nums">{formatNumber(row.damaged, locale)}</td>
+                        <td className="p-2 tabular-nums">{formatNumber(row.inTransit, locale)}</td>
+                        {canAdjustHere ? (
+                          <td className="p-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="min-h-11 cursor-pointer"
+                              aria-label={`${t("adjustStock")} ${row.warehouseCode}`}
+                              onClick={() => setAdjustRow(row)}
+                            >
+                              {t("adjustStock")}
+                            </Button>
+                          </td>
+                        ) : null}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {t("stockTotals")}{" "}
+                <span className="tabular-nums">
+                  {formatNumber(product.stock.available, locale)} / {formatNumber(product.stock.reserved, locale)} /{" "}
+                  {formatNumber(product.stock.damaged, locale)} / {formatNumber(product.stock.inTransit, locale)}
+                </span>
+              </p>
+            </div>
+          ) : null}
+
+          {tab === "history" ? historySlot ?? <p className="text-sm text-muted-foreground">{t("historyAfterSave")}</p> : null}
+        </div>
+      </SheetContent>
+      <StockAdjustSheet open={adjustRow !== null} row={adjustRow} onClose={() => setAdjustRow(null)} />
+    </Sheet>
+  );
+}
+
+function FormSection({ label }: { label: string }) {
+  return <h3 className="border-t pt-3 text-sm font-medium first:border-t-0 first:pt-0">{label}</h3>;
+}
+
+function CardRow({ children }: { children: React.ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-2">{children}</div>;
+}
+
+function DimField({
+  id,
+  name,
+  label,
+  defaultValue,
+}: {
+  id: string;
+  name: string;
+  label: string;
+  defaultValue: string;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Input id={id} name={name} inputMode="decimal" defaultValue={defaultValue} className="min-h-11 tabular-nums" />
+    </div>
+  );
+}
+
+function BundleEditor({
+  lines,
+  products,
+  onChange,
+  fieldErrors,
+}: {
+  lines: BundleLine[];
+  products: PickerProduct[];
+  onChange: (lines: BundleLine[]) => void;
+  fieldErrors?: string[];
+}) {
+  const t = useTranslations("catalog");
+  return (
+    <div className="space-y-2 rounded-md border p-3">
+      {lines.map((line, idx) => (
+        <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_6rem_auto]">
+          <NativeSelect
+            value={line.componentProductId}
+            className="min-h-11"
+            onChange={(e) => {
+              const next = [...lines];
+              next[idx] = { ...line, componentProductId: e.target.value };
+              onChange(next);
+            }}
+          >
+            <option value="">{t("pickComponent")}</option>
+            {products.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.sku} — {p.name}
+              </option>
+            ))}
+          </NativeSelect>
+          <Input
+            value={line.quantity}
+            inputMode="decimal"
+            className="min-h-11 tabular-nums"
+            onChange={(e) => {
+              const next = [...lines];
+              next[idx] = { ...line, quantity: e.target.value };
+              onChange(next);
+            }}
+            placeholder={t("qty")}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11 cursor-pointer"
+            onClick={() => onChange(lines.filter((_, i) => i !== idx))}
+          >
+            ×
+          </Button>
+        </div>
+      ))}
+      <Button
+        type="button"
+        variant="outline"
+        className="min-h-11 cursor-pointer"
+        onClick={() => onChange([...lines, { componentProductId: "", quantity: "1" }])}
+      >
+        {t("addBundleLine")}
+      </Button>
+      <FieldError id="bundle-errors" messages={fieldErrors} />
+    </div>
+  );
+}

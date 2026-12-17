@@ -1,0 +1,344 @@
+/**
+ * Zod schemas for Phase 3 catalog / inventory forms and server actions. Client-safe: the same
+ * schema validates the form in the browser and the payload again on the server.
+ * Money / quantities are decimal strings (NUMERIC(14,4)); numbers are accepted only if their
+ * string form is a plain decimal, so float artefacts like 0.30000000000000004 are rejected.
+ */
+import { z } from "zod";
+
+import { BARCODE_TYPES, isValidGtin } from "./barcode";
+import { DIMENSION_UNITS, WEIGHT_UNITS } from "./units";
+
+const decimal = (pattern: RegExp) =>
+  z
+    .union([z.string(), z.number()])
+    .transform((value) => (typeof value === "number" ? String(value) : value.trim()))
+    .pipe(z.string().regex(pattern, "invalid_decimal"));
+
+/** NUMERIC(14,4), non-negative. */
+export const moneySchema = decimal(/^\d{1,10}(\.\d{1,4})?$/);
+/** Weight / dimension input in the user's unit; small enough to stay inside NUMERIC(12,4) as kg/cm. */
+export const measurementSchema = decimal(/^\d{1,6}(\.\d{1,4})?$/);
+/** Positive quantity. */
+export const quantitySchema = decimal(/^\d{1,10}(\.\d{1,4})?$/).refine((v) => !/^0+(\.0+)?$/.test(v), "zero");
+/** Signed, non-zero quantity delta (manual adjustments). */
+export const quantityDeltaSchema = decimal(/^-?\d{1,10}(\.\d{1,4})?$/).refine(
+  (v) => !/^-?0+(\.0+)?$/.test(v),
+  "zero"
+);
+/** Non-negative quantity (reorder points, damaged-on-arrival). */
+export const nonNegativeQuantitySchema = decimal(/^\d{1,10}(\.\d{1,4})?$/);
+
+/** Client-generated per-submission key: a double-click or retry replays instead of duplicating. */
+export const idempotencyKeySchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{7,119}$/);
+
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .optional()
+    .nullable()
+    .transform((v) => (v ? v : null));
+
+const emptyToNull = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((v) => (v === "" || v === undefined ? null : v), schema.nullable());
+
+export const skuSchema = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/, "invalid_sku");
+
+const variantAttributesSchema = z
+  .record(z.string().trim().min(1).max(40), z.string().trim().min(1).max(80))
+  .refine((attrs) => Object.keys(attrs).length <= 10, "too_many_attributes")
+  .default({});
+
+const bundleItemSchema = z.object({
+  componentProductId: z.string().uuid(),
+  quantity: quantitySchema,
+});
+
+const productFields = {
+  sku: skuSchema,
+  name: z.string().trim().min(1).max(200),
+  description: optionalText(5000),
+  brand: optionalText(120),
+  category: optionalText(120),
+  barcode: emptyToNull(z.string().trim().regex(/^[\x20-\x7E]{1,128}$/, "invalid_barcode")),
+  barcodeType: emptyToNull(z.enum(BARCODE_TYPES)),
+  uom: z.string().trim().toLowerCase().regex(/^[a-z]{1,10}$/).default("ea"),
+  costPrice: emptyToNull(moneySchema),
+  mrp: emptyToNull(moneySchema),
+  sellingPrice: emptyToNull(moneySchema),
+  weight: emptyToNull(measurementSchema),
+  weightUnit: z.enum(WEIGHT_UNITS).default("kg"),
+  length: emptyToNull(measurementSchema),
+  width: emptyToNull(measurementSchema),
+  height: emptyToNull(measurementSchema),
+  dimensionUnit: z.enum(DIMENSION_UNITS).default("cm"),
+  hsnSac: emptyToNull(z.string().trim().regex(/^[0-9]{2,8}$/, "invalid_hsn_sac")),
+  taxCode: emptyToNull(z.string().trim().regex(/^[A-Za-z0-9._ -]{1,40}$/)),
+  taxProfileId: emptyToNull(z.string().uuid()),
+  reorderPoint: z.coerce.number().int().min(0).max(1_000_000_000).default(0),
+  variantOf: emptyToNull(z.string().uuid()),
+  variantAttributes: variantAttributesSchema,
+  trackInventory: z.boolean().default(true),
+};
+
+type BarcodeFields = { barcode: string | null; barcodeType: (typeof BARCODE_TYPES)[number] | null };
+
+function checkBarcode(value: BarcodeFields, ctx: z.RefinementCtx): void {
+  if (value.barcodeType && !value.barcode) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["barcode"], message: "required" });
+  }
+  if (value.barcode && value.barcodeType && !isValidGtin(value.barcode, value.barcodeType)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["barcode"], message: "invalid_check_digit" });
+  }
+}
+
+export const productCreateSchema = z
+  .object({
+    ...productFields,
+    isBundle: z.boolean().default(false),
+    bundleItems: z.array(bundleItemSchema).max(50).default([]),
+  })
+  .superRefine((value, ctx) => {
+    checkBarcode(value, ctx);
+    if (value.isBundle && value.bundleItems.length === 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bundleItems"], message: "required" });
+    }
+    if (!value.isBundle && value.bundleItems.length > 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bundleItems"], message: "not_a_bundle" });
+    }
+    const ids = value.bundleItems.map((i) => i.componentProductId);
+    if (new Set(ids).size !== ids.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bundleItems"], message: "duplicate_component" });
+    }
+    if (value.isBundle && value.variantOf) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["variantOf"], message: "bundle_cannot_be_variant" });
+    }
+  })
+  // Bundles are virtual: availability is derived from components.
+  .transform((value) => ({ ...value, trackInventory: value.isBundle ? false : value.trackInventory }));
+
+export const productUpdateSchema = z
+  .object({
+    productId: z.string().uuid(),
+    /** updated_at the form was loaded with; a mismatch returns `stale` instead of overwriting. */
+    expectedUpdatedAt: z.string().datetime({ offset: true }).optional(),
+    ...productFields,
+  })
+  .superRefine(checkBarcode);
+
+export const productDeleteSchema = z.object({
+  productId: z.string().uuid(),
+  expectedUpdatedAt: z.string().datetime({ offset: true }).optional(),
+});
+
+export const bundleItemsSchema = z
+  .object({
+    bundleProductId: z.string().uuid(),
+    items: z.array(bundleItemSchema).min(1).max(50),
+  })
+  .superRefine((value, ctx) => {
+    const ids = value.items.map((i) => i.componentProductId);
+    if (new Set(ids).size !== ids.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["items"], message: "duplicate_component" });
+    }
+    if (ids.includes(value.bundleProductId)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["items"], message: "self_reference" });
+    }
+  });
+
+export const productImageRemoveSchema = z.object({
+  productId: z.string().uuid(),
+  imageId: z.string().uuid(),
+});
+
+export const productImageOrderSchema = z.object({
+  productId: z.string().uuid(),
+  imageIds: z.array(z.string().uuid()).min(1).max(8),
+});
+
+// ---------------------------------------------------------------------------
+// Locations
+// ---------------------------------------------------------------------------
+const addressSchema = z
+  .object({
+    line1: optionalText(200),
+    city: optionalText(100),
+    region: optionalText(100),
+    postalCode: optionalText(20),
+    countryCode: emptyToNull(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/)),
+  })
+  .default({});
+
+export const warehouseCreateSchema = z.object({
+  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9-]{1,19}$/),
+  name: z.string().trim().min(2).max(80),
+  isRetailStore: z.boolean().default(false),
+  address: addressSchema,
+});
+
+export const warehouseUpdateSchema = z.object({
+  warehouseId: z.string().uuid(),
+  name: z.string().trim().min(2).max(80),
+  isRetailStore: z.boolean(),
+  address: addressSchema,
+});
+
+export const binCreateSchema = z.object({
+  warehouseId: z.string().uuid(),
+  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9._-]{0,31}$/),
+  name: optionalText(80),
+});
+
+export const binUpdateSchema = z.object({
+  binId: z.string().uuid(),
+  name: optionalText(80),
+  isActive: z.boolean(),
+});
+
+// ---------------------------------------------------------------------------
+// Stock movements
+// ---------------------------------------------------------------------------
+const reasonSchema = z.string().trim().min(1).max(200);
+const notesSchema = optionalText(1000);
+
+export const stockAdjustSchema = z
+  .object({
+    warehouseId: z.string().uuid(),
+    productId: z.string().uuid(),
+    bucket: z.enum(["available", "damaged"]).default("available"),
+    movementType: z.enum(["opening", "receipt", "adjustment"]),
+    quantityDelta: quantityDeltaSchema,
+    reason: optionalText(200),
+    notes: notesSchema,
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .superRefine((value, ctx) => {
+    if (value.movementType !== "adjustment") {
+      if (value.quantityDelta.startsWith("-")) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["quantityDelta"], message: "must_be_positive" });
+      }
+      if (value.bucket !== "available") {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bucket"], message: "receipts_are_available" });
+      }
+    } else if (!value.reason) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["reason"], message: "required" });
+    }
+  });
+
+export const stockMoveBucketSchema = z
+  .object({
+    warehouseId: z.string().uuid(),
+    productId: z.string().uuid(),
+    fromBucket: z.enum(["available", "damaged"]),
+    toBucket: z.enum(["available", "damaged"]),
+    quantity: quantitySchema,
+    reason: reasonSchema,
+    notes: notesSchema,
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .refine((v) => v.fromBucket !== v.toBucket, { path: ["toBucket"], message: "same_bucket" });
+
+export const stockTransferDispatchSchema = z
+  .object({
+    fromWarehouseId: z.string().uuid(),
+    toWarehouseId: z.string().uuid(),
+    productId: z.string().uuid(),
+    quantity: quantitySchema,
+    notes: notesSchema,
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .refine((v) => v.fromWarehouseId !== v.toWarehouseId, { path: ["toWarehouseId"], message: "same_warehouse" });
+
+export const stockTransferReceiveSchema = z.object({
+  transferId: z.string().uuid(),
+  damagedQuantity: nonNegativeQuantitySchema.default("0"),
+  notes: notesSchema,
+  idempotencyKey: idempotencyKeySchema,
+});
+
+export const stockTransferCancelSchema = z.object({
+  transferId: z.string().uuid(),
+  reason: reasonSchema,
+  idempotencyKey: idempotencyKeySchema,
+});
+
+export const stockReturnSchema = z.object({
+  warehouseId: z.string().uuid(),
+  productId: z.string().uuid(),
+  quantity: quantitySchema,
+  condition: z.enum(["resellable", "damaged"]),
+  referenceType: emptyToNull(z.string().trim().regex(/^[a-z0-9_]{1,40}$/)),
+  referenceId: emptyToNull(z.string().trim().min(1).max(120)),
+  channel: emptyToNull(z.string().trim().regex(/^[a-z0-9_]{1,40}$/)),
+  reason: optionalText(200),
+  notes: notesSchema,
+  idempotencyKey: idempotencyKeySchema,
+});
+
+export const stockReorderSchema = z.object({
+  warehouseId: z.string().uuid(),
+  productId: z.string().uuid(),
+  /** null = fall back to the product's default reorder point. */
+  reorderPoint: emptyToNull(nonNegativeQuantitySchema),
+  reorderQty: emptyToNull(quantitySchema),
+  binId: emptyToNull(z.string().uuid()),
+});
+
+// ---------------------------------------------------------------------------
+// Read filters (URL search params)
+// ---------------------------------------------------------------------------
+/** URL flag: only "true" / "1" are on (z.coerce.boolean would turn "false" into true). */
+const flagSchema = z.preprocess((v) => v === true || v === "true" || v === "1", z.boolean());
+
+export const PRODUCT_SORTS = ["sku", "name", "updatedAt", "available"] as const;
+
+export const productListFiltersSchema = z.object({
+  q: z.string().trim().max(200).optional(),
+  category: z.string().trim().max(120).optional(),
+  brand: z.string().trim().max(120).optional(),
+  kind: z.enum(["all", "simple", "parent", "variant", "bundle"]).default("all"),
+  lowStockOnly: flagSchema,
+  sort: z.enum(PRODUCT_SORTS).default("sku"),
+  dir: z.enum(["asc", "desc"]).default("asc"),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export const stockLevelFiltersSchema = z.object({
+  q: z.string().trim().max(200).optional(),
+  warehouseId: z.string().uuid().optional(),
+  lowStockOnly: flagSchema,
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+export const ledgerFiltersSchema = z.object({
+  productId: z.string().uuid().optional(),
+  warehouseId: z.string().uuid().optional(),
+  transferId: z.string().uuid().optional(),
+  /** Keyset cursor: ledger seq of the last row on the previous page. */
+  beforeSeq: z.string().regex(/^\d{1,18}$/).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+export const transferListFiltersSchema = z.object({
+  status: z.enum(["in_transit", "received", "cancelled"]).optional(),
+  warehouseId: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+export const alertListFiltersSchema = z.object({
+  status: z.enum(["open", "resolved"]).default("open"),
+  warehouseId: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+});
+
+export type ProductCreateInput = z.input<typeof productCreateSchema>;
+export type ProductUpdateInput = z.input<typeof productUpdateSchema>;
+export type ProductListFilters = z.infer<typeof productListFiltersSchema>;
+export type StockLevelFilters = z.infer<typeof stockLevelFiltersSchema>;
+export type LedgerFilters = z.infer<typeof ledgerFiltersSchema>;
+export type TransferListFilters = z.infer<typeof transferListFiltersSchema>;
+export type AlertListFilters = z.infer<typeof alertListFiltersSchema>;

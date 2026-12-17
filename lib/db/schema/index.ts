@@ -1,5 +1,6 @@
 /**
  * Drizzle schema mirrors `supabase/migrations/` (source of truth).
- * Expand per phase; Phase 1 exports structural placeholders for tooling.
+ * Expand per phase.
  */
 export * from "./saas";
+export * from "./catalog";

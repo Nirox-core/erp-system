@@ -9,8 +9,9 @@ const nextConfig: NextConfig = {
   experimental: {
     // forbidden() → real HTTP 403 for RBAC-denied pages (app/forbidden.tsx).
     authInterrupts: true,
-    // Branding logo uploads are capped at 512 KB in the action; leave headroom for the form.
-    serverActions: { bodySizeLimit: "1mb" },
+    // Product images are capped at 5 MB and branding logos at 512 KB inside their actions (magic-byte
+    // checked); the framework limit only needs headroom for the largest of them plus form fields.
+    serverActions: { bodySizeLimit: "6mb" },
   },
   async headers() {
     const base = [

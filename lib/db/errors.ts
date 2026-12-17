@@ -17,7 +17,13 @@ export type AppErrorCode =
   | "plan_too_small"
   | "duplicate"
   | "conflict"
-  | "billing_not_configured";
+  | "billing_not_configured"
+  | "insufficient_stock"
+  | "idempotency_conflict"
+  | "product_in_use"
+  | "transfer_closed"
+  | "not_stockable"
+  | "stale";
 
 const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   "42501": "forbidden",
@@ -25,7 +31,10 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   "22P02": "invalid_input",
   "23514": "invalid_input",
   "28000": "session_invalid",
+  "23503": "not_found",
+  OM001: "insufficient_stock",
   OM002: "not_found",
+  OM003: "idempotency_conflict",
   OM010: "no_subscription",
   OM011: "quota_exceeded",
   OM012: "trial_ended",
@@ -35,9 +44,14 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM016: "same_plan",
   OM017: "plan_too_small",
   OM018: "billing_not_configured",
+  OM020: "product_in_use",
+  OM021: "transfer_closed",
+  OM022: "not_stockable",
   "23505": "duplicate",
   "40001": "conflict",
   "40P01": "conflict",
+  "55P03": "conflict",
+  "57014": "conflict",
 };
 
 function sqlState(err: unknown): string | null {
@@ -83,3 +97,6 @@ export type ActionFailure = {
 };
 
 export type ActionResult = { ok: true } | ActionFailure;
+
+/** Success with a payload (ids, replay flag) for actions the UI follows up on. */
+export type ActionResultWith<T> = { ok: true; data: T } | ActionFailure;

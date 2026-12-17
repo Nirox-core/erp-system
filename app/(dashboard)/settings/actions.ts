@@ -11,6 +11,7 @@ import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction, toActionFailure } from "@/lib/auth/guards";
 import { withTenant } from "@/lib/db";
 import type { ActionResult } from "@/lib/db/errors";
+import { sniffImage } from "@/lib/storage/image-sniff";
 import { removeBrandingObject, uploadBrandingObject } from "@/lib/supabase/storage";
 
 const MAX_LOGO_BYTES = 512 * 1024;
@@ -22,24 +23,6 @@ const brandingSchema = z.object({
   quoteFooter: z.string().trim().max(1000),
   removeLogo: z.boolean(),
 });
-
-/** Detect the image type from magic bytes; the browser-sent MIME type is not trusted. */
-function sniffImage(bytes: Uint8Array): { ext: "png" | "jpg" | "webp"; mime: string } | null {
-  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
-    return { ext: "png", mime: "image/png" };
-  }
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return { ext: "jpg", mime: "image/jpeg" };
-  }
-  if (
-    bytes.length >= 12 &&
-    String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" &&
-    String.fromCharCode(...bytes.slice(8, 12)) === "WEBP"
-  ) {
-    return { ext: "webp", mime: "image/webp" };
-  }
-  return null;
-}
 
 type BrandingRow = {
   name: string;

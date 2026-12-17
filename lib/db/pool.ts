@@ -97,6 +97,9 @@ export async function enterTenantContext(
     sql`select app.set_request_context_jwt(${accessToken}, ${tenantId}::uuid) as role`
   );
   await tx.execute(sql`set local role app_runtime`);
+  // Bound waits on row / advisory locks so one stuck transaction cannot exhaust the 10-connection
+  // pool; 55P03 / 57014 map to the retryable "conflict" error.
+  await tx.execute(sql`select set_config('lock_timeout', '10s', true), set_config('statement_timeout', '30s', true)`);
   const role = rows[0]?.role;
   if (!role) throw new Error("Tenant context did not resolve a role");
   return role;

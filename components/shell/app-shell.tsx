@@ -1,9 +1,11 @@
 "use client";
 
 import {
+  Boxes,
   CreditCard,
   LayoutDashboard,
   Menu,
+  Package,
   PanelLeftClose,
   PanelLeftOpen,
   ScrollText,
@@ -29,6 +31,8 @@ import { WorkspaceSwitcher, type WorkspaceOption } from "./workspace-switcher";
 
 const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   dashboard: LayoutDashboard,
+  catalog: Package,
+  inventory: Boxes,
   workspace: Settings,
   team: Users,
   billing: CreditCard,
