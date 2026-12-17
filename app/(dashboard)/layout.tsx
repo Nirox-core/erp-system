@@ -1,7 +1,45 @@
-export default function DashboardLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  return <div className="min-h-screen">{children}</div>;
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { getTranslations } from "next-intl/server";
+
+import { AppShell, SIDEBAR_COOKIE } from "@/components/shell/app-shell";
+import { NAV_ITEMS } from "@/components/shell/nav-config";
+import { can } from "@/lib/auth/rbac";
+import { getServerSessionContext, hasTenantSession } from "@/lib/auth/server";
+import { accentStyle } from "@/lib/color";
+import { signBrandingUrl } from "@/lib/supabase/storage";
+import { getShellData } from "@/lib/tenant/queries";
+
+export const dynamic = "force-dynamic";
+
+export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
+  const session = await getServerSessionContext();
+  if (!session.userId) redirect("/sign-in");
+  if (!hasTenantSession(session)) redirect("/onboarding");
+
+  const [shell, cookieStore, tRoles] = await Promise.all([
+    getShellData(),
+    cookies(),
+    getTranslations("roles"),
+  ]);
+  const logoUrl = await signBrandingUrl(session.tenantId, shell.tenant.logoPath);
+
+  return (
+    <AppShell
+      accentVars={accentStyle(shell.tenant.accentColor)}
+      navItems={NAV_ITEMS.filter((item) => can(session.role, item.permission))}
+      initialCollapsed={cookieStore.get(SIDEBAR_COOKIE)?.value === "collapsed"}
+      workspace={{ tenantId: session.tenantId, tenantName: shell.tenant.name, role: session.role }}
+      workspaces={session.memberships.map((m) => ({ tenantId: m.tenantId, tenantName: m.tenantName, role: m.role }))}
+      logoUrl={logoUrl}
+      sandbox={shell.tenant.sandboxMode}
+      user={{ email: session.email ?? "", fullName: session.fullName, roleLabel: tRoles(session.role) }}
+      channels={shell.channels}
+      notifications={shell.notifications}
+      unreadCount={shell.unreadCount}
+      nowMs={Date.now()}
+    >
+      {children}
+    </AppShell>
+  );
 }

@@ -1,0 +1,118 @@
+#!/usr/bin/env node
+/**
+ * LOCAL ONLY. Creates Supabase Auth dev users for Tenant #1 (one per role, plus a user with no
+ * workspace) so Playwright and integration tests can sign in for real. Passwords are derived
+ * from the local stack's JWT secret: deterministic for tests, never valid anywhere else.
+ *
+ * Usage: node scripts/dev-users.mjs   (idempotent)
+ */
+import { createHash } from "node:crypto";
+
+import { createClient } from "@supabase/supabase-js";
+import postgres from "postgres";
+
+import { localStatus, assertLoopback } from "./local-stack.mjs";
+
+export const TENANT_ONE = "b0000000-0000-4000-8000-000000000001";
+
+export const DEV_USERS = [
+  { key: "admin", email: "admin@founder.test", fullName: "Founder Admin", role: "tenant_admin", platformAdmin: true },
+  { key: "ops", email: "ops@founder.test", fullName: "Ops Manager", role: "operations_manager" },
+  { key: "sales", email: "sales@founder.test", fullName: "Sales Rep", role: "sales_rep" },
+  { key: "viewer", email: "viewer@founder.test", fullName: "Read Only", role: "viewer" },
+  { key: "newbie", email: "newbie@example.test", fullName: "New Merchant", role: null },
+];
+
+export function devPassword(status, key) {
+  return `Dev-${createHash("sha256").update(`dev-user:${key}:${status.JWT_SECRET}`).digest("hex").slice(0, 20)}`;
+}
+
+export async function seedDevUsers() {
+  const status = localStatus();
+  assertLoopback("API_URL", status.API_URL);
+  assertLoopback("DB_URL", status.DB_URL);
+
+  const admin = createClient(status.API_URL, status.SECRET_KEY ?? status.SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const sql = postgres(status.DB_URL, { max: 1, prepare: false, onnotice: () => {} });
+  try {
+    for (const u of DEV_USERS) {
+      const password = devPassword(status, u.key);
+      const existing = await sql`select id from auth.users where email = ${u.email}`;
+      if (existing.length === 0) {
+        const { error } = await admin.auth.admin.createUser({
+          email: u.email,
+          password,
+          email_confirm: true,
+          user_metadata: { full_name: u.fullName },
+        });
+        if (error) throw new Error(`createUser ${u.email}: ${error.message}`);
+      } else {
+        const { error } = await admin.auth.admin.updateUserById(existing[0].id, { password });
+        if (error) throw new Error(`updateUser ${u.email}: ${error.message}`);
+      }
+      const [row] = await sql`
+        select pu.id from public.users pu join auth.users au on au.id = pu.auth_user_id
+        where au.email = ${u.email}`;
+      if (!row) throw new Error(`public.users row missing for ${u.email} (sync trigger)`);
+      if (u.role) {
+        await sql`
+          insert into public.tenant_memberships (tenant_id, user_id, role)
+          values (${TENANT_ONE}, ${row.id}, ${u.role}::public.tenant_membership_role)
+          on conflict (tenant_id, user_id) do update set role = excluded.role`;
+      }
+      if (u.platformAdmin) {
+        await sql`insert into public.platform_admins (user_id) values (${row.id}) on conflict do nothing`;
+      }
+    }
+  } finally {
+    await sql.end();
+  }
+  await seedBillingHistory(status);
+  return DEV_USERS.map((u) => ({ ...u, password: devPassword(status, u.key) }));
+}
+
+/**
+ * Historical billing event for Tenant #1 (internal plan, so the UI cannot produce one), written
+ * through the real session path: Supabase sign-in -> app_login -> Postgres-verified token ->
+ * app_runtime. The audit stamp trigger forbids forging actors, even for postgres.
+ */
+async function seedBillingHistory(status) {
+  const { prepareLocalEnv } = await import("./local-env.mjs");
+  const env = await prepareLocalEnv();
+  const auth = createClient(status.API_URL, env.SUPABASE_PUBLISHABLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data, error } = await auth.auth.signInWithPassword({
+    email: DEV_USERS[0].email,
+    password: devPassword(status, DEV_USERS[0].key),
+  });
+  if (error || !data.session) throw new Error(`seed sign-in failed: ${error?.message}`);
+  const app = postgres(env.DATABASE_URL, { max: 1, prepare: false, onnotice: () => {} });
+  try {
+    await app.begin(async (tx) => {
+      await tx`select app.set_request_context_jwt(${data.session.access_token}, ${TENANT_ONE}::uuid)`;
+      await tx`set local role app_runtime`;
+      const existing = await tx`select 1 from public.audit_logs where action = 'billing.plan_changed' limit 1`;
+      if (existing.length > 0) return;
+      await tx`
+        insert into public.audit_logs
+          (tenant_id, actor_user_id, actor_type, action, entity_type, entity_id, summary, status,
+           old_values, new_values, metadata)
+        values (app.current_tenant_id(), app.current_app_user_id(), 'user', 'billing.plan_changed',
+                'subscription', ${TENANT_ONE}, 'Plan changed from growth to founder_internal (dev seed)',
+                'success', '{"plan":"growth"}'::jsonb, '{"plan":"founder_internal"}'::jsonb,
+                '{"source":"dev-seed"}'::jsonb)`;
+    });
+  } finally {
+    await app.end();
+    await auth.auth.signOut();
+  }
+}
+
+if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/dev-users.mjs")) {
+  const users = await seedDevUsers();
+  for (const u of users) console.log(`${u.role ?? "(no workspace)"}\t${u.email}`);
+  console.log("Passwords: derived per local stack — see devPassword() in scripts/dev-users.mjs.");
+}

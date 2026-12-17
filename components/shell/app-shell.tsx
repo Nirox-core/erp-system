@@ -1,0 +1,210 @@
+"use client";
+
+import {
+  CreditCard,
+  LayoutDashboard,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ScrollText,
+  Settings,
+  Users,
+} from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useTranslations } from "next-intl";
+import { useState } from "react";
+
+import { Toaster } from "@/components/ui/toaster";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import type { ChannelStatus, NotificationItem } from "@/lib/tenant/queries";
+import { cn } from "@/lib/utils";
+
+import { CommandPalette } from "./command-palette";
+import type { NavItem, NavKey } from "./nav-config";
+import { NotificationCenter } from "./notification-center";
+import { SyncStatusPill } from "./sync-status-pill";
+import { UserMenu } from "./user-menu";
+import { WorkspaceSwitcher, type WorkspaceOption } from "./workspace-switcher";
+
+const ICONS: Record<NavKey, typeof LayoutDashboard> = {
+  dashboard: LayoutDashboard,
+  workspace: Settings,
+  team: Users,
+  billing: CreditCard,
+  auditLog: ScrollText,
+};
+
+export const SIDEBAR_COOKIE = "oms_sidebar";
+
+export type ShellProps = {
+  children: React.ReactNode;
+  accentVars: Record<string, string>;
+  navItems: NavItem[];
+  initialCollapsed: boolean;
+  workspace: WorkspaceOption;
+  workspaces: WorkspaceOption[];
+  logoUrl: string | null;
+  sandbox: boolean;
+  user: { email: string; fullName: string | null; roleLabel: string };
+  channels: ChannelStatus[];
+  notifications: NotificationItem[];
+  unreadCount: number;
+  nowMs: number;
+};
+
+function isActive(pathname: string, href: string): boolean {
+  if (href === "/settings") return pathname === "/settings";
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function NavList({
+  items,
+  collapsed,
+  onNavigate,
+}: {
+  items: NavItem[];
+  collapsed: boolean;
+  onNavigate?: () => void;
+}) {
+  const t = useTranslations("nav");
+  const pathname = usePathname();
+  const groups: { id: NavItem["group"]; label: string | null }[] = [
+    { id: "main", label: null },
+    { id: "settings", label: t("settings") },
+  ];
+  return (
+    <nav aria-label={t("main")} className="flex flex-col gap-4">
+      {groups.map((group) => {
+        const groupItems = items.filter((i) => i.group === group.id);
+        if (groupItems.length === 0) return null;
+        return (
+          <div key={group.id} className="flex flex-col gap-0.5">
+            {group.label && !collapsed ? (
+              <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">{group.label}</p>
+            ) : null}
+            {groupItems.map((item) => {
+              const Icon = ICONS[item.key];
+              const active = isActive(pathname, item.href);
+              return (
+                <Link
+                  key={item.key}
+                  href={item.href}
+                  onClick={onNavigate}
+                  aria-current={active ? "page" : undefined}
+                  title={collapsed ? t(item.key) : undefined}
+                  className={cn(
+                    "relative flex min-h-11 lg:min-h-10 items-center gap-2.5 rounded-md px-2 text-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    active ? "bg-accent font-medium text-foreground" : "text-muted-foreground",
+                    collapsed && "justify-center px-0"
+                  )}
+                >
+                  {active ? (
+                    <span aria-hidden="true" className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-tenant" />
+                  ) : null}
+                  <Icon className="size-4 shrink-0" aria-hidden="true" />
+                  <span className={cn(collapsed && "sr-only")}>{t(item.key)}</span>
+                </Link>
+              );
+            })}
+          </div>
+        );
+      })}
+    </nav>
+  );
+}
+
+export function AppShell(props: ShellProps) {
+  const t = useTranslations("nav");
+  const tShell = useTranslations("shell");
+  const tCommon = useTranslations("common");
+  const [collapsed, setCollapsed] = useState(props.initialCollapsed);
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  function toggleCollapsed() {
+    const next = !collapsed;
+    setCollapsed(next);
+    document.cookie = `${SIDEBAR_COOKIE}=${next ? "collapsed" : "expanded"}; path=/; max-age=31536000; samesite=lax`;
+  }
+
+  return (
+    <div className="tenant-theme flex min-h-screen bg-background" style={props.accentVars as React.CSSProperties}>
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:ring-1 focus:ring-ring"
+      >
+        {tCommon("skipToContent")}
+      </a>
+
+      <aside
+        className={cn(
+          "sticky top-0 hidden h-screen shrink-0 flex-col border-r bg-sidebar transition-[width] duration-200 motion-reduce:transition-none lg:flex",
+          collapsed ? "w-16" : "w-60"
+        )}
+      >
+        <div className="border-b p-2">
+          <WorkspaceSwitcher current={props.workspace} logoUrl={props.logoUrl} options={props.workspaces} collapsed={collapsed} />
+        </div>
+        <div className="flex-1 overflow-y-auto p-2">
+          <NavList items={props.navItems} collapsed={collapsed} />
+        </div>
+        <div className="border-t p-2">
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            className={cn(
+              "flex min-h-11 lg:min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              collapsed && "justify-center px-0"
+            )}
+            aria-label={collapsed ? t("expand") : t("collapse")}
+            aria-expanded={!collapsed}
+          >
+            {collapsed ? <PanelLeftOpen className="size-4" aria-hidden="true" /> : <PanelLeftClose className="size-4" aria-hidden="true" />}
+            {collapsed ? null : <span>{t("collapse")}</span>}
+          </button>
+        </div>
+      </aside>
+
+      <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+        <SheetContent side="left" className="flex w-72 flex-col gap-0 p-0">
+          <SheetTitle className="sr-only">{t("main")}</SheetTitle>
+          <SheetDescription className="sr-only">{t("main")}</SheetDescription>
+          <div className="border-b p-2 pr-14">
+            <WorkspaceSwitcher current={props.workspace} logoUrl={props.logoUrl} options={props.workspaces} collapsed={false} />
+          </div>
+          <div className="flex-1 overflow-y-auto p-2">
+            <NavList items={props.navItems} collapsed={false} onNavigate={() => setMobileOpen(false)} />
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-4">
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            className="inline-flex size-11 lg:size-9 cursor-pointer items-center justify-center rounded-md hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring lg:hidden"
+            aria-label={t("openMenu")}
+          >
+            <Menu className="size-4" aria-hidden="true" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <CommandPalette navItems={props.navItems} workspaces={props.workspaces} currentTenantId={props.workspace.tenantId} />
+          </div>
+          {props.sandbox ? (
+            <span className="hidden rounded-md border border-sky-500/40 px-2 py-0.5 text-xs font-medium text-sky-700 dark:text-sky-300 sm:inline">
+              {tShell("sandboxBadge")}
+            </span>
+          ) : null}
+          <SyncStatusPill initial={props.channels} nowMs={props.nowMs} />
+          <NotificationCenter items={props.notifications} unreadCount={props.unreadCount} nowMs={props.nowMs} />
+          <UserMenu email={props.user.email} fullName={props.user.fullName} roleLabel={props.user.roleLabel} />
+        </header>
+        <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {props.children}
+        </main>
+        <Toaster />
+      </div>
+    </div>
+  );
+}

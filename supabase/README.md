@@ -37,3 +37,45 @@ Connection strings:
   - Pool uses `prepare: false` (transaction pooler). `writeNonSessionAudit()` refuses to write if the connected role is not `audit_writer` or has SUPERUSER/BYPASSRLS. Migration 014 also fails if an existing `audit_writer` role has those attributes.
   - Failed login for an unknown email: there is no user or membership, so the row is written with `tenant_id = NULL`. `app.tenant_matches(NULL)` is false, so no tenant session can read it; only platform tooling outside tenant RLS can. Never put the typed email or password in `metadata`; send a hash if correlation is needed.
 - Hosted (Supavisor transaction pooler, `ap-south-1`): `postgresql://app_login.<project-ref>:<secret>@aws-0-ap-south-1.pooler.supabase.com:6543/postgres`
+
+## Phase 2: verified sessions, provisioning RPCs, local workflow
+
+**Server environment variables** (server-only, never `NEXT_PUBLIC_`):
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | `app_login` via Supavisor `:6543` (`prepare: false`). No table rights; NOBYPASSRLS. |
+| `MIGRATION_DATABASE_URL` | Migrations / Drizzle Kit only (`:5432`). |
+| `AUDIT_WRITER_DATABASE_URL` | `audit_writer` — non-session audit rows (failed logins, unauthenticated denials). |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Supabase Auth (cookie session, `getClaims()` / JWKS). |
+| `SUPABASE_SECRET_KEY` | Storage only: private `tenant-branding` bucket + short-lived signed URLs. |
+| `BILLING_MODE` | `sandbox` (default) or `live`. Live Razorpay/Stripe is not wired yet and fails closed. |
+
+**Request context.** Every tenant transaction starts with
+`app.set_request_context_jwt(access_token, tenant_id)`: Postgres checks the token structure,
+`exp`/`iat`/`aud`/`role`/`iss`, binds `sub` + `session_id` to a live `auth.sessions` row
+(revocation-aware), maps the user, checks membership, and derives the role. HS256 tokens are
+also signature-checked when `app.auth_jwt_config.hs256_secret` is set. ES256/RS256 signatures
+are verified in Node by `getClaims()` (JWKS); plpgsql cannot verify ECDSA — the live-session
+binding is the database-side backstop.
+
+**`tenant_provisioner`** (NOLOGIN, NOBYPASSRLS) owns the Phase 2 `SECURITY DEFINER` RPCs
+(`rpc_onboard_tenant`, `rpc_accept_invitation`, `rpc_member_*`, `rpc_change_plan`), each with
+`SET search_path = ''` and `REVOKE ALL ... FROM PUBLIC`. Tenant sessions cannot write
+`tenant_memberships`, `tenant_invitations`, or `subscriptions` directly. Plan quotas
+(warehouses, channels, seats) are enforced by `app.tg_enforce_plan_quota`, which first rejects
+rows for any tenant other than the active one (42501).
+
+**Local workflow** (loopback stack only — the scripts refuse any other host):
+
+```bash
+npx supabase start
+npm run test:db            # db reset + pgTAP (wipes login passwords; scripts re-set them)
+npm run dev:users          # dev users per role for Tenant #1 (+ a user with no workspace)
+npm run dev:local          # next dev wired to app_login / audit_writer on the local stack
+npm run test:integration   # real withTenant() against real Supabase sessions
+npm run test:e2e           # Playwright, 1440px + 390px
+```
+
+**Deployment requirement:** hosted Supabase Auth must have email confirmations enabled.
+Invitation acceptance trusts the confirmed email; `supabase/config.jsonc` disables it for local dev only.

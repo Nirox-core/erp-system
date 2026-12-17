@@ -1,12 +1,16 @@
+import { forbidden } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import { ZodError } from "zod";
 
 import { AuditLogBrowser } from "@/components/audit/audit-log-browser";
+import { Alert } from "@/components/ui/alert";
 import {
   AuditLogForbiddenError,
   listAuditLogs,
   parseAuditFilters,
 } from "@/lib/audit/query";
-import { getServerSessionContext } from "@/lib/auth/server";
+import { requirePagePermission } from "@/lib/auth/guards";
+import { can } from "@/lib/auth/rbac";
 
 export const dynamic = "force-dynamic";
 
@@ -15,27 +19,16 @@ type PageProps = {
 };
 
 export default async function AuditLogPage({ searchParams }: PageProps) {
-  const session = await getServerSessionContext();
-  if (!session.userId || !session.tenantId || !session.role) {
-    return (
-      <main className="mx-auto max-w-5xl p-4 sm:p-8">
-        <h1 className="text-xl font-semibold">Action log</h1>
-        <p className="mt-2 text-sm text-muted-foreground" role="alert">
-          403. You do not have access to the action log.
-        </p>
-      </main>
-    );
-  }
-  if (session.role !== "tenant_admin" && session.role !== "operations_manager") {
-    return (
-      <main className="mx-auto max-w-5xl p-4 sm:p-8">
-        <h1 className="text-xl font-semibold">Action log</h1>
-        <p className="mt-2 text-sm text-muted-foreground" role="alert">
-          403. You do not have access to the action log.
-        </p>
-      </main>
-    );
-  }
+  // sales_rep / viewer / warehouse_staff: denial is logged, then HTTP 403.
+  const session = await requirePagePermission("audit.read", "/settings/audit-log");
+  const t = await getTranslations("audit");
+
+  const header = (
+    <header className="space-y-1">
+      <h1 className="text-base font-semibold">{t("title")}</h1>
+      <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
+    </header>
+  );
 
   let rows;
   let filters;
@@ -43,43 +36,28 @@ export default async function AuditLogPage({ searchParams }: PageProps) {
     filters = parseAuditFilters(await searchParams);
     rows = await listAuditLogs(filters);
   } catch (err) {
-    if (err instanceof AuditLogForbiddenError) {
-      return (
-        <main className="mx-auto max-w-5xl p-4 sm:p-8">
-          <h1 className="text-xl font-semibold">Action log</h1>
-          <p className="mt-2 text-sm text-muted-foreground" role="alert">
-            403. You do not have access to the action log.
-          </p>
-        </main>
-      );
-    }
+    // Defense in depth: the query layer re-checks the role against the DB-derived session.
+    if (err instanceof AuditLogForbiddenError) forbidden();
     if (err instanceof ZodError) {
       return (
-        <main className="mx-auto max-w-5xl p-4 sm:p-8">
-          <h1 className="text-xl font-semibold">Action log</h1>
-          <p className="mt-2 text-sm text-muted-foreground" role="alert">
-            Those filters are not valid. Check the date, actor id, and status.
-          </p>
-        </main>
+        <section className="space-y-4">
+          {header}
+          <Alert variant="destructive">{t("invalidFilters")}</Alert>
+        </section>
       );
     }
     throw err;
   }
 
   return (
-    <main className="mx-auto max-w-5xl space-y-4 p-4 sm:p-8">
-      <header className="space-y-1">
-        <h1 className="text-xl font-semibold">Action log</h1>
-        <p className="text-sm text-muted-foreground">
-          Tenant changes recorded for this workspace. Secrets are stored masked.
-        </p>
-      </header>
+    <section className="space-y-4">
+      {header}
       <AuditLogBrowser
         rows={rows}
-        canExport={session.role === "tenant_admin"}
+        canExport={can(session.role, "audit.export")}
         filters={filters}
         capped={rows.length === 200}
       />
-    </main>
+    </section>
   );
 }

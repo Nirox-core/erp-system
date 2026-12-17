@@ -30,3 +30,6 @@ public/uploads/
 .DS_Store
 Thumbs.db
 bot/state.json
+# Playwright
+test-results/
+playwright-report/

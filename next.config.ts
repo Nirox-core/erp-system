@@ -1,8 +1,17 @@
 import type { NextConfig } from "next";
+import createNextIntlPlugin from "next-intl/plugin";
+
+const withNextIntl = createNextIntlPlugin("./i18n/request.ts");
 
 const nextConfig: NextConfig = {
-  /* Server-only DATABASE_URL; no Supabase browser client for operational CRUD (Phase 1). */
+  /* Server-only DATABASE_URL; no Supabase browser client for operational CRUD. */
   poweredByHeader: false,
+  experimental: {
+    // forbidden() → real HTTP 403 for RBAC-denied pages (app/forbidden.tsx).
+    authInterrupts: true,
+    // Branding logo uploads are capped at 512 KB in the action; leave headroom for the form.
+    serverActions: { bodySizeLimit: "1mb" },
+  },
   async headers() {
     const base = [
       { key: "X-Content-Type-Options", value: "nosniff" },
@@ -23,4 +32,4 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default withNextIntl(nextConfig);
