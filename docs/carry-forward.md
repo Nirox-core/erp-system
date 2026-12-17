@@ -10,6 +10,9 @@
 - [Due: Phase 4] [From: Phase 2 audit] Add role restrictions on `channel_connections` writes.
 - [Due: Phase 4] [From: Phase 1 audit] Read stored marketplace credentials through a controlled DB function instead of direct table access.
 
+- [Due: Phase 4 Part 2] [From: Phase 4 Part 1] Add `/integrations` to the auth middleware protected prefixes and sync-status pill labels for `meesho`/`ebay`/`walmart`/`noon`.
+- [Due: Phase 4 Part 3] [From: Phase 4 Part 1] Add a server-action/worker integration test (sandbox connect → publish → claim → finish → inventory push) to `test:integration`.
+
 ## Before / During Phase 5A (Orders, POS & Invoicing)
 - [Due: Phase 5A] [From: Phase 3 Part 1] Add reservation / sale / release movement types (extend `stock_ledger_movement_type_check`) and order RPCs on top of `app.stock_post_leg`; the `reserved` bucket is intentionally not manually adjustable in Phase 3.
 
@@ -19,6 +22,9 @@
 - [Due: Phase 5A] [From: Phase 3] Replace the 100-row bundle component picker with server-side SKU search; show soft-deleted SKUs (labelled) in ledger/transfer views; hide member emails from `warehouse_staff` in ledger `actor_name`.
 - [Due: Phase 5A] [From: Phase 3] Align the dashboard low-stock widget (`lib/dashboard/queries.ts`) with `stock_alerts` / per-warehouse reorder overrides.
 - [Due: Phase 5A] [From: Phase 3] Converge `addLocationAction` (settings) and `createWarehouseAction` (catalog) into one role-locked action.
+
+- [Due: Phase 5A] [From: Phase 4 Part 1] Queue `listing_deactivate` for live channel listings when a product is soft-deleted or archived.
+- [Due: Phase 5A] [From: Phase 4 Part 1] Implement `fetchOrders` / `updateFulfillment` / `fetchInvoices` / `fetchCreditNotes` job types (contract exists; no job types yet).
 
 ## Before / During Phase 5B (CRM & Quotations)
 - [Due: Phase 5B] [From: Phase 1 audit] Look up public `/quote/[tenant-slug]/[token]` links by token through buyer-safe functions (never expose `cost_price` or `margin_pct`).
@@ -54,3 +60,10 @@
 - [Due: Launch] [From: Phase 3] `/inventory/ledger` returns HTTP 200 with the rendered 403 page because `loading.tsx` streams first; decide between dropping the skeleton and a middleware role check.
 - [Due: Launch] [From: Phase 3] Pool sizing / `connect_timeout` and retry policy for the production pooler; the local 8-way concurrent-adjust integration test hit an intermittent `CONNECT_TIMEOUT` on Docker Desktop (Windows) even with an idle pool (test now pre-warms connections).
 - [Due: Launch] [From: Phase 3] Add pgTAP cases: cross-tenant transfer receive/cancel, `product_images` path CHECK, bundle/variant concurrent-delete race, and warehouse_staff cost-blindness through audit history.
+- [Due: Launch] [From: Phase 4 Part 1] KNOWN BOUNDARY: wire live marketplace transports (LWA/OAuth token exchange, SP-API signing, Flipkart v3 auth) behind `MARKETPLACE_LIVE_ENABLED`; today live jobs fail closed with `live_not_enabled`.
+- [Due: Launch] [From: Phase 4 Part 1] Verify Flipkart Seller API v3 listing/inventory field names against live sandbox docs (`adapters/marketplace/live/flipkart.ts`).
+- [Due: Launch] [From: Phase 4 Part 1] Per-tenant fairness in `app.sync_claim_jobs` (round-robin / per-tenant cap) and channel rate-limit budgets.
+- [Due: Launch] [From: Phase 4 Part 1] Retention/partitioning for `sync_logs` and terminal `sync_jobs` rows.
+- [Due: Launch] [From: Phase 4 Part 1] Background re-wrap of `credentials_ciphertext` to the current key version after `CREDENTIALS_ENCRYPTION_KEY` rotation.
+- [Due: Launch] [From: Phase 4 Part 1] Decide plan-downgrade behaviour when connected channels exceed the new `max_channels` (quota only blocks new inserts today).
+- [Due: Launch] [From: Phase 4 Part 1] Add `CREDENTIALS_ENCRYPTION_KEY*`, `SYNC_WORKER_*`, `MARKETPLACE_LIVE_ENABLED` to `.env.example` and schedule the cron that calls `POST /api/sync/worker`.

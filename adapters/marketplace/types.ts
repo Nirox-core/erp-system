@@ -1,7 +1,163 @@
+/**
+ * Phase 4: region-tagged marketplace adapter contract.
+ *
+ * Pure types (no server-only imports) so the sandbox simulator, payload builders, and unit tests
+ * can load this file directly. Adapters never receive cost prices, margins, or buyer PII, and
+ * never see more than one connection's decrypted credentials.
+ */
 export type MarketplaceRegion = "IN" | "US" | "UK" | "EU" | "AE" | "GLOBAL";
 
-/** Phase 4: Region-tagged marketplace adapter interface. */
+/** Region pack offered at connect time (India pack vs. Global pack). */
+export type RegionPack = "IN" | "GLOBAL";
+
+/** Value stored in `channel_connections.channel`. */
+export type ChannelFamily =
+  | "amazon"
+  | "flipkart"
+  | "meesho"
+  | "shopify"
+  | "woocommerce"
+  | "ebay"
+  | "walmart"
+  | "noon"
+  | "sandbox_simulator";
+
+/** Adapter implementation id: the family plus, for Amazon, the SP-API marketplace region. */
+export type ConnectorId =
+  | "amazon_in"
+  | "amazon_na"
+  | "amazon_uk"
+  | "amazon_eu"
+  | "amazon_ae"
+  | "flipkart"
+  | "meesho"
+  | "shopify"
+  | "woocommerce"
+  | "ebay"
+  | "walmart"
+  | "noon"
+  | "sandbox_simulator";
+
+export type AdapterMode = "sandbox" | "live";
+
+export type AdapterErrorCode =
+  | "validation_failed"
+  | "credentials_missing"
+  | "credentials_invalid"
+  | "live_not_enabled"
+  | "rate_limited"
+  | "marketplace_unavailable"
+  | "not_found"
+  | "not_supported"
+  | "adapter_error";
+
+/** Actionable marketplace validation issue (e.g. code `missing_hsn`, message "Missing HSN Code"). */
+export type ValidationIssue = { code: string; field: string | null; message: string };
+
+export type AdapterError = {
+  code: AdapterErrorCode;
+  /** Safe for sync_logs / UI: never contains credentials, tokens, or buyer PII. */
+  message: string;
+  retryable: boolean;
+  httpStatus?: number;
+  issues?: ValidationIssue[];
+};
+
+export type AdapterResult<T> = { ok: true; data: T; httpStatus?: number } | { ok: false; error: AdapterError };
+
+/** Catalog fields an adapter may send. Decimal values are strings (NUMERIC(14,4)); no cost. */
+export type ListingProduct = {
+  sku: string;
+  name: string;
+  description: string | null;
+  brand: string | null;
+  category: string | null;
+  barcode: string | null;
+  barcodeType: string | null;
+  hsnSac: string | null;
+  taxCode: string | null;
+  uom: string;
+  mrp: string | null;
+  sellingPrice: string | null;
+  weightKg: string | null;
+  lengthCm: string | null;
+  widthCm: string | null;
+  heightCm: string | null;
+};
+
+export type ListingInput = {
+  externalSku: string;
+  externalListingId: string | null;
+  title: string;
+  /** Effective prices (listing override, else catalog). */
+  sellingPrice: string | null;
+  mrp: string | null;
+  currency: string | null;
+  /** Channel-specific compliance attributes (validated per connector). */
+  attributes: Record<string, unknown>;
+  product: ListingProduct;
+};
+
+export type ListingRef = {
+  externalSku: string;
+  externalListingId: string | null;
+  /** Listing attributes some APIs need on every call (Amazon productType, Flipkart FSN). */
+  attributes?: Record<string, unknown>;
+};
+
+export type ListingStatusResult = {
+  externalListingId: string;
+  status: "live" | "inactive" | "rejected" | "pending";
+  issues: ValidationIssue[];
+};
+
+export type InventoryPush = ListingRef & { quantity: number };
+
+export type FulfillmentUpdate = {
+  externalOrderId: string;
+  carrier: string;
+  trackingNumber: string;
+  shippedAt: string;
+};
+
+export type ChannelOrderSummary = { externalOrderId: string; status: string; placedAt: string };
+
+export type ChannelDocument = {
+  externalId: string;
+  externalOrderId: string;
+  documentType: "invoice" | "credit_note";
+  issuedAt: string;
+};
+
+export type WebhookEnvelope = { headers: Record<string, string>; rawBody: string };
+
+export type WebhookEvent = { eventType: string; externalOrderId: string | null; dedupeKey: string };
+
 export interface MarketplaceAdapter {
+  readonly connectorId: ConnectorId;
   readonly region: MarketplaceRegion;
-  readonly channelId: string;
+  readonly mode: AdapterMode;
+  testConnection(): Promise<AdapterResult<{ accountRef: string | null }>>;
+  createListing(input: ListingInput): Promise<AdapterResult<ListingStatusResult>>;
+  updateListing(input: ListingInput): Promise<AdapterResult<ListingStatusResult>>;
+  deactivateListing(input: ListingRef): Promise<AdapterResult<ListingStatusResult>>;
+  getListingStatus(input: ListingRef): Promise<AdapterResult<ListingStatusResult>>;
+  pushInventory(input: InventoryPush): Promise<AdapterResult<{ acknowledgedQuantity: number }>>;
+  /** Phase 5A consumes these (order hub / invoice ingestion); Phase 4 only fixes the contract. */
+  fetchOrders(input: { since: string; cursor?: string | null }): Promise<
+    AdapterResult<{ orders: ChannelOrderSummary[]; nextCursor: string | null }>
+  >;
+  updateFulfillment(input: FulfillmentUpdate): Promise<AdapterResult<{ accepted: boolean }>>;
+  fetchInvoices(input: { externalOrderIds: string[] }): Promise<AdapterResult<ChannelDocument[]>>;
+  fetchCreditNotes(input: { externalOrderIds: string[] }): Promise<AdapterResult<ChannelDocument[]>>;
+  handleWebhook(input: WebhookEnvelope): Promise<AdapterResult<WebhookEvent[]>>;
+}
+
+export function adapterFailure(
+  code: AdapterErrorCode,
+  message: string,
+  retryable: boolean,
+  extra: { httpStatus?: number; issues?: ValidationIssue[] } = {}
+): { ok: false; error: AdapterError } {
+  return { ok: false, error: { code, message, retryable, ...extra } };
 }

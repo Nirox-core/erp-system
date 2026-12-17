@@ -4,6 +4,7 @@
  * three-role database setup wired up:
  *   DATABASE_URL              -> app_login      (NOBYPASSRLS, request context via JWT)
  *   AUDIT_WRITER_DATABASE_URL -> audit_writer   (non-session audit rows only)
+ *   SYNC_WORKER_DATABASE_URL  -> sync_worker    (marketplace queue worker functions only)
  *   MIGRATION_DATABASE_URL    -> postgres       (migrations / Drizzle Kit only)
  * `supabase db reset` wipes login passwords, so this (re)sets deterministic local-only
  * passwords derived from the local stack's JWT secret. Refuses any non-loopback host.
@@ -33,6 +34,7 @@ export async function prepareLocalEnv() {
     createHash("sha256").update(`local-dev:${role}:${status.JWT_SECRET}`).digest("hex").slice(0, 32);
   const appPassword = derive("app_login");
   const auditPassword = derive("audit_writer");
+  const syncPassword = derive("sync_worker");
 
   const admin = postgres(status.DB_URL, { max: 1, prepare: false, onnotice: () => {} });
   try {
@@ -43,6 +45,9 @@ export async function prepareLocalEnv() {
     await admin.unsafe(`select format('alter role audit_writer password %L', $1::text)`, [auditPassword]).then(
       async ([{ format }]) => admin.unsafe(format)
     );
+    await admin.unsafe(`select format('alter role sync_worker password %L', $1::text)`, [syncPassword]).then(
+      async ([{ format }]) => admin.unsafe(format)
+    );
   } finally {
     await admin.end();
   }
@@ -50,7 +55,12 @@ export async function prepareLocalEnv() {
   return {
     DATABASE_URL: withCredentials(status.DB_URL, "app_login", appPassword),
     AUDIT_WRITER_DATABASE_URL: withCredentials(status.DB_URL, "audit_writer", auditPassword),
+    SYNC_WORKER_DATABASE_URL: withCredentials(status.DB_URL, "sync_worker", syncPassword),
     MIGRATION_DATABASE_URL: status.DB_URL,
+    // Local-only key material derived from the local stack secret (never used outside loopback).
+    CREDENTIALS_ENCRYPTION_KEY: createHash("sha256").update(`local-dev:credentials:${status.JWT_SECRET}`).digest("base64"),
+    CREDENTIALS_ENCRYPTION_KEY_VERSION: "1",
+    SYNC_WORKER_SECRET: createHash("sha256").update(`local-dev:sync-worker:${status.JWT_SECRET}`).digest("hex"),
     SUPABASE_URL: status.API_URL,
     SUPABASE_PUBLISHABLE_KEY: status.PUBLISHABLE_KEY ?? status.ANON_KEY,
     SUPABASE_SECRET_KEY: status.SECRET_KEY ?? status.SERVICE_ROLE_KEY,

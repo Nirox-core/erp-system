@@ -78,8 +78,8 @@ BEGIN
 
   -- No stock ledger edits for Sales Rep.
   BEGIN
-    PERFORM app.rpc_stock_ledger_adjust('30000000-0000-4000-8000-00000000000a', '40000000-0000-4000-8000-00000000000a',
-                                        'available', 1, 'rep-k1');
+    PERFORM app.rpc_stock_adjust('30000000-0000-4000-8000-00000000000a', '40000000-0000-4000-8000-00000000000a',
+                                 'available', 1, 'receipt', NULL, NULL, 'rep-key-0001');
     RAISE EXCEPTION 'FAIL: sales_rep could adjust stock';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
@@ -187,36 +187,44 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 
-  -- Ledger: RPC path.
-  v_id := app.rpc_stock_ledger_adjust('30000000-0000-4000-8000-00000000000a', '40000000-0000-4000-8000-00000000000a',
-                                      'available', 10, 'k1');
-  v_id2 := app.rpc_stock_ledger_adjust('30000000-0000-4000-8000-00000000000a', '40000000-0000-4000-8000-00000000000a',
-                                       'available', 10, 'k1');
+  -- Ledger: RPC path (Phase 3 rpc_stock_adjust; the legacy Phase 1 RPC is retired).
+  SELECT operation_id INTO v_id FROM app.rpc_stock_adjust('30000000-0000-4000-8000-00000000000a', '40000000-0000-4000-8000-00000000000a',
+                                                          'available', 10, 'receipt', NULL, NULL, 'smoke-key-0001');
+  SELECT operation_id INTO v_id2 FROM app.rpc_stock_adjust('30000000-0000-4000-8000-00000000000a', '40000000-0000-4000-8000-00000000000a',
+                                                           'available', 10, 'receipt', NULL, NULL, 'smoke-key-0001');
   IF v_id IS DISTINCT FROM v_id2 THEN RAISE EXCEPTION 'FAIL: idempotent replay returned a new row'; END IF;
 
   BEGIN
-    PERFORM app.rpc_stock_ledger_adjust('30000000-0000-4000-8000-00000000000a', '40000000-0000-4000-8000-00000000000a',
-                                        'available', 5, 'k1');
+    PERFORM app.rpc_stock_adjust('30000000-0000-4000-8000-00000000000a', '40000000-0000-4000-8000-00000000000a',
+                                 'available', 5, 'receipt', NULL, NULL, 'smoke-key-0001');
     RAISE EXCEPTION 'FAIL: idempotency key reuse with different params allowed';
   EXCEPTION WHEN SQLSTATE 'OM003' THEN NULL;
   END;
 
   BEGIN
-    PERFORM app.rpc_stock_ledger_adjust('30000000-0000-4000-8000-00000000000a', '40000000-0000-4000-8000-00000000000a',
-                                        'available', -11, 'k2');
+    PERFORM app.rpc_stock_adjust('30000000-0000-4000-8000-00000000000a', '40000000-0000-4000-8000-00000000000a',
+                                 'available', -11, 'adjustment', 'smoke', NULL, 'smoke-key-0002');
     RAISE EXCEPTION 'FAIL: negative stock allowed';
   EXCEPTION WHEN SQLSTATE 'OM001' THEN NULL;
   END;
 
   BEGIN
-    PERFORM app.rpc_stock_ledger_adjust('30000000-0000-4000-8000-00000000000b', '40000000-0000-4000-8000-00000000000b',
-                                        'available', 1, 'k3');
+    PERFORM app.rpc_stock_adjust('30000000-0000-4000-8000-00000000000b', '40000000-0000-4000-8000-00000000000b',
+                                 'available', 1, 'receipt', NULL, NULL, 'smoke-key-0003');
     RAISE EXCEPTION 'FAIL: RPC wrote to another tenant';
   EXCEPTION WHEN SQLSTATE 'OM002' THEN NULL;
   END;
 
+  -- Legacy Phase 1 RPC: EXECUTE revoked from tenant sessions (Phase 4).
   BEGIN
-    UPDATE public.stock_ledger SET quantity_delta = 999 WHERE id = v_id;
+    PERFORM app.rpc_stock_ledger_adjust('30000000-0000-4000-8000-00000000000a', '40000000-0000-4000-8000-00000000000a',
+                                        'available', 1, 'smoke-legacy-1');
+    RAISE EXCEPTION 'FAIL: legacy rpc_stock_ledger_adjust still executable';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.stock_ledger SET quantity_delta = 999 WHERE movement_group_id = v_id;
     RAISE EXCEPTION 'FAIL: stock_ledger update allowed';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
@@ -228,11 +236,9 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 
-  -- Every adjustment leaves exactly one immutable audit row (replay does not duplicate).
-  SELECT count(*) INTO n FROM public.audit_logs
-  WHERE action = 'stock.adjust' AND entity_id = v_id::text
-    AND actor_user_id = '20000000-0000-4000-8000-00000000000a';
-  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: expected 1 stock.adjust audit row, got %', n; END IF;
+  -- A replayed adjustment does not write a second ledger leg.
+  SELECT count(*) INTO n FROM public.stock_ledger WHERE movement_group_id = v_id;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: expected 1 ledger leg for the operation, got %', n; END IF;
 
   -- Audit actor cannot be forged.
   BEGIN

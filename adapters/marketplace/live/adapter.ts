@@ -1,0 +1,217 @@
+/**
+ * Live adapter: builds the marketplace request with the connector's builder, then hands it to
+ * a transport. Fails closed: missing credential fields, unsupported operations, and the
+ * Phase 4 disabled transport all return typed, non-retryable errors (never simulated success).
+ */
+import { CONNECTORS } from "../registry.ts";
+import {
+  adapterFailure,
+  type AdapterResult,
+  type ConnectorId,
+  type InventoryPush,
+  type ListingInput,
+  type ListingRef,
+  type ListingStatusResult,
+  type MarketplaceAdapter,
+  type MarketplaceRegion,
+} from "../types.ts";
+
+import {
+  amazonMarketplaceId,
+  buildDeleteListingsItem,
+  buildGetListingsItem,
+  buildPatchInventory,
+  buildPutListingsItem,
+  type AmazonConnectorId,
+} from "./amazon.ts";
+import { buildFlipkartCreate, buildFlipkartDeactivate, buildFlipkartGetListings, buildFlipkartInventory, buildFlipkartUpdate } from "./flipkart.ts";
+import { buildShopifyDeactivate, buildShopifyInventorySet, buildShopifyProductSet, buildWooCreate, buildWooUpdate } from "./storefronts.ts";
+import { LiveNotEnabledError, type LiveAuth, type LiveRequest, type LiveResponse, type LiveTransport } from "./transport.ts";
+
+type Builder = {
+  createListing(input: ListingInput): LiveRequest | null;
+  updateListing(input: ListingInput): LiveRequest | null;
+  deactivateListing(ref: ListingRef): LiveRequest | null;
+  getListingStatus(ref: ListingRef): LiveRequest | null;
+  pushInventory(push: InventoryPush): LiveRequest | null;
+};
+
+const NONE: Builder = {
+  createListing: () => null,
+  updateListing: () => null,
+  deactivateListing: () => null,
+  getListingStatus: () => null,
+  pushInventory: () => null,
+};
+
+function builderFor(connectorId: ConnectorId, auth: LiveAuth): Builder {
+  const def = CONNECTORS[connectorId];
+  switch (def.liveContract) {
+    case "sp_api": {
+      const id = connectorId as AmazonConnectorId;
+      const sellerId = auth.sellerId;
+      const mkt = (attrs: Record<string, unknown> | undefined) => amazonMarketplaceId(id, attrs ?? {});
+      const productType = (attrs: Record<string, unknown> | undefined) => String(attrs?.productType ?? "PRODUCT");
+      return {
+        createListing: (input) => buildPutListingsItem(id, sellerId, input),
+        updateListing: (input) => buildPutListingsItem(id, sellerId, input),
+        deactivateListing: (ref) => buildDeleteListingsItem(id, sellerId, ref.externalSku, mkt(ref.attributes)),
+        getListingStatus: (ref) => buildGetListingsItem(id, sellerId, ref.externalSku, mkt(ref.attributes)),
+        pushInventory: (push) =>
+          buildPatchInventory(id, sellerId, push.externalSku, productType(push.attributes), push.quantity, mkt(push.attributes)),
+      };
+    }
+    case "flipkart_v3": {
+      const ctx = { locationId: auth.locationId };
+      return {
+        createListing: (input) => buildFlipkartCreate(input, ctx),
+        updateListing: (input) => buildFlipkartUpdate(input, ctx),
+        deactivateListing: (ref) => buildFlipkartDeactivate(ref),
+        getListingStatus: (ref) => buildFlipkartGetListings([ref.externalSku]),
+        pushInventory: (push) => buildFlipkartInventory(push, ctx),
+      };
+    }
+    case "shopify_admin": {
+      const shop = auth.shopDomain;
+      return {
+        createListing: (input) => buildShopifyProductSet(shop, input),
+        updateListing: (input) => buildShopifyProductSet(shop, input),
+        deactivateListing: (ref) => (ref.externalListingId ? buildShopifyDeactivate(shop, ref) : null),
+        getListingStatus: () => null,
+        pushInventory: (push) => buildShopifyInventorySet(shop, push),
+      };
+    }
+    case "woocommerce_v3": {
+      const store = auth.storeUrl;
+      return {
+        createListing: (input) => buildWooCreate(store, input),
+        updateListing: (input) =>
+          input.externalListingId ? buildWooUpdate(store, input.externalListingId, { name: input.title, regular_price: input.mrp ?? input.sellingPrice }) : null,
+        deactivateListing: (ref) => (ref.externalListingId ? buildWooUpdate(store, ref.externalListingId, { status: "draft" }) : null),
+        getListingStatus: () => null,
+        pushInventory: (push) =>
+          push.externalListingId ? buildWooUpdate(store, push.externalListingId, { manage_stock: true, stock_quantity: push.quantity }) : null,
+      };
+    }
+    default:
+      return NONE;
+  }
+}
+
+function mapHttpFailure(res: LiveResponse): AdapterResult<never> {
+  const status = res.status;
+  if (status === 401 || status === 403) return adapterFailure("credentials_invalid", "Marketplace rejected the stored keys", false, { httpStatus: status });
+  if (status === 404) return adapterFailure("not_found", "Listing not found on the marketplace", false, { httpStatus: status });
+  if (status === 429) return adapterFailure("rate_limited", "Marketplace rate limit reached", true, { httpStatus: status });
+  if (status >= 500) return adapterFailure("marketplace_unavailable", "Marketplace temporarily unavailable", true, { httpStatus: status });
+  return adapterFailure("validation_failed", "Marketplace rejected the request", false, { httpStatus: status });
+}
+
+export class LiveMarketplaceAdapter implements MarketplaceAdapter {
+  readonly mode = "live" as const;
+  readonly connectorId: ConnectorId;
+  readonly region: MarketplaceRegion;
+  private readonly auth: LiveAuth;
+  private readonly transport: LiveTransport;
+
+  constructor(connectorId: ConnectorId, region: MarketplaceRegion, auth: LiveAuth, transport: LiveTransport) {
+    this.connectorId = connectorId;
+    this.region = region;
+    this.auth = auth;
+    this.transport = transport;
+  }
+
+  private missingCredentials(): AdapterResult<never> | null {
+    const def = CONNECTORS[this.connectorId];
+    const missing = def.credentialFields.some((f) => typeof this.auth[f.key] !== "string" || this.auth[f.key] === "");
+    return missing ? adapterFailure("credentials_missing", "Channel keys are incomplete; reconnect the channel", false) : null;
+  }
+
+  private async send<T>(request: LiveRequest | null, onOk: (res: LiveResponse) => T): Promise<AdapterResult<T>> {
+    const missing = this.missingCredentials();
+    if (missing) return missing;
+    if (!request) return adapterFailure("not_supported", "Operation not supported for this channel yet", false);
+    try {
+      const res = await this.transport.send(request, this.auth);
+      if (res.status >= 200 && res.status < 300) return { ok: true, data: onOk(res), httpStatus: res.status };
+      return mapHttpFailure(res);
+    } catch (err) {
+      if (err instanceof LiveNotEnabledError) {
+        return adapterFailure("live_not_enabled", "Live marketplace calls are not enabled yet", false);
+      }
+      // Network / TLS failure: retry with backoff. The error text is not forwarded (it may echo URLs).
+      return adapterFailure("marketplace_unavailable", "Marketplace request failed", true);
+    }
+  }
+
+  private wrap(input: ListingRef, fn: (b: Builder) => LiveRequest | null, status: ListingStatusResult["status"]) {
+    let request: LiveRequest | null;
+    try {
+      request = fn(builderFor(this.connectorId, this.auth));
+    } catch (err) {
+      const message = err instanceof RangeError ? err.message : "Listing data could not be mapped";
+      return Promise.resolve(adapterFailure("validation_failed", message, false));
+    }
+    return this.send<ListingStatusResult>(request, () => ({
+      externalListingId: input.externalListingId ?? input.externalSku,
+      status,
+      issues: [],
+    }));
+  }
+
+  async testConnection(): Promise<AdapterResult<{ accountRef: string | null }>> {
+    const missing = this.missingCredentials();
+    if (missing) return missing;
+    const def = CONNECTORS[this.connectorId];
+    // Token exchange / account probe belongs to the transport; with none wired this fails closed.
+    return this.send({ method: "GET", url: `probe:${def.id}`, body: null }, () => ({
+      accountRef: def.accountRefField ? this.auth[def.accountRefField] ?? null : null,
+    }));
+  }
+
+  createListing(input: ListingInput) {
+    return this.wrap(input, (b) => b.createListing(input), "live");
+  }
+
+  updateListing(input: ListingInput) {
+    return this.wrap(input, (b) => b.updateListing(input), "live");
+  }
+
+  deactivateListing(ref: ListingRef) {
+    return this.wrap(ref, (b) => b.deactivateListing(ref), "inactive");
+  }
+
+  getListingStatus(ref: ListingRef) {
+    return this.wrap(ref, (b) => b.getListingStatus(ref), "live");
+  }
+
+  async pushInventory(push: InventoryPush): Promise<AdapterResult<{ acknowledgedQuantity: number }>> {
+    let request: LiveRequest | null;
+    try {
+      request = builderFor(this.connectorId, this.auth).pushInventory(push);
+    } catch {
+      return adapterFailure("validation_failed", "Inventory update could not be mapped", false);
+    }
+    return this.send(request, () => ({ acknowledgedQuantity: push.quantity }));
+  }
+
+  async fetchOrders() {
+    return adapterFailure("not_supported", "Order import ships in Phase 5A", false);
+  }
+
+  async updateFulfillment() {
+    return adapterFailure("not_supported", "Fulfillment updates ship in Phase 5A", false);
+  }
+
+  async fetchInvoices() {
+    return adapterFailure("not_supported", "Invoice import ships in Phase 5A", false);
+  }
+
+  async fetchCreditNotes() {
+    return adapterFailure("not_supported", "Credit note import ships in Phase 5A", false);
+  }
+
+  async handleWebhook() {
+    return adapterFailure("not_supported", "Marketplace webhooks ship in Phase 5A", false);
+  }
+}

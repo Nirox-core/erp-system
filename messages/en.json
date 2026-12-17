@@ -45,7 +45,14 @@
     "product_in_use": "This product can't be deleted while it still has {detail}.",
     "transfer_closed": "This transfer is already {detail}.",
     "not_stockable": "Bundles and non-tracked items don't hold stock.",
-    "stale": "This item changed since you opened it. Reload to see the latest version."
+    "stale": "This item changed since you opened it. Reload to see the latest version.",
+    "channel_inactive": "This channel isn't connected ({detail}). Reconnect it first.",
+    "listing_conflict": "This listing can't do that right now ({detail}).",
+    "channel_not_disconnected": "Disconnect the channel before removing it.",
+    "job_not_retryable": "Only failed sync jobs can be retried.",
+    "lease_lost": "The sync job was cancelled or taken over while it ran.",
+    "encryption_unavailable": "Secure key storage isn't configured on this server, so live channel keys can't be saved.",
+    "worker_unavailable": "The sync worker isn't configured on this server."
   },
   "roles": {
     "super_admin": "Super Admin",

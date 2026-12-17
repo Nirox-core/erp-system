@@ -28,6 +28,7 @@ Run as the owner role (Supabase SQL editor or `MIGRATION_DATABASE_URL`):
 ALTER ROLE app_login WITH PASSWORD '<strong-random-secret>';
 ALTER ROLE audit_writer WITH PASSWORD '<different-strong-random-secret>';
 ALTER ROLE ai_login  WITH PASSWORD '<different-strong-random-secret>';
+ALTER ROLE sync_worker WITH PASSWORD '<different-strong-random-secret>';
 ```
 
 Connection strings:
@@ -65,6 +66,21 @@ binding is the database-side backstop.
 `tenant_memberships`, `tenant_invitations`, or `subscriptions` directly. Plan quotas
 (warehouses, channels, seats) are enforced by `app.tg_enforce_plan_quota`, which first rejects
 rows for any tenant other than the active one (42501).
+
+**Phase 4 marketplace sync** (migration 017): `sync_runner` (NOLOGIN) owns the queue
+`SECURITY DEFINER` functions; `sync_worker` (LOGIN, NOBYPASSRLS, no table grants) may only
+execute `app.sync_claim_jobs`, `app.sync_job_context`, `app.sync_job_credentials` and
+`app.sync_job_finish`. Tenant sessions can never SELECT `channel_connections.credentials_ciphertext`;
+only a leased job reads it, through `app.sync_job_credentials`. Server env:
+
+| Variable | Purpose |
+| --- | --- |
+| `SYNC_WORKER_DATABASE_URL` | `postgresql://sync_worker:<secret>@.../postgres` (role asserted at connect) |
+| `SYNC_WORKER_SECRET` | ≥32 chars; cron calls `POST /api/sync/worker` with `Authorization: Bearer <secret>` |
+| `CREDENTIALS_ENCRYPTION_KEY` | 32-byte key (base64 or hex) for AES-256-GCM; missing → credential writes fail closed |
+| `CREDENTIALS_ENCRYPTION_KEY_VERSION` | integer key id stored per row (default `1`) |
+| `CREDENTIALS_ENCRYPTION_PREVIOUS_KEYS` | `"<version>:<key>,..."` retired keys kept for decrypt during rotation |
+| `MARKETPLACE_LIVE_ENABLED` | must be `true` for non-sandbox jobs; otherwise they fail with `live_not_enabled` |
 
 **Local workflow** (loopback stack only — the scripts refuse any other host):
 

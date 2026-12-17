@@ -23,7 +23,14 @@ export type AppErrorCode =
   | "product_in_use"
   | "transfer_closed"
   | "not_stockable"
-  | "stale";
+  | "stale"
+  | "channel_inactive"
+  | "listing_conflict"
+  | "channel_not_disconnected"
+  | "job_not_retryable"
+  | "lease_lost"
+  | "encryption_unavailable"
+  | "worker_unavailable";
 
 const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   "42501": "forbidden",
@@ -47,6 +54,11 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM020: "product_in_use",
   OM021: "transfer_closed",
   OM022: "not_stockable",
+  OM030: "channel_inactive",
+  OM031: "listing_conflict",
+  OM032: "channel_not_disconnected",
+  OM033: "job_not_retryable",
+  OM034: "lease_lost",
   "23505": "duplicate",
   "40001": "conflict",
   "40P01": "conflict",

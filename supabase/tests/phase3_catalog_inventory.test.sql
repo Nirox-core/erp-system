@@ -357,7 +357,7 @@ BEGIN
   BEGIN
     PERFORM app.rpc_stock_ledger_adjust('33000000-0000-4000-8000-000000000001', '43000000-0000-4000-8000-000000000001',
                                         'available', 1, 'rep-legacy-1');
-    RAISE EXCEPTION 'FAIL: sales_rep used the legacy ledger RPC';
+    RAISE EXCEPTION 'FAIL: sales_rep used the legacy ledger RPC (EXECUTE must be revoked)';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   UPDATE public.products SET cost_price = 0 WHERE id = '43000000-0000-4000-8000-000000000001';

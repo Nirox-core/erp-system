@@ -28,6 +28,13 @@ export const PERMISSIONS = {
   "inventory.adjust": ["tenant_admin", "operations_manager", "warehouse_staff"],
   "inventory.settings": ["tenant_admin", "operations_manager"],
   "inventory.export": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
+  // Phase 4 marketplaces. Everyone can see which channels a SKU is live on; only admins and
+  // operations managers touch connections, keys, mappings, listings, buffer rules, or the queue.
+  // Credential values are never readable by any role (write-only + masked preview for managers).
+  "channels.view": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
+  "channels.manage": ["tenant_admin", "operations_manager"],
+  "channels.sync_logs": ["tenant_admin", "operations_manager"],
+  "listings.manage": ["tenant_admin", "operations_manager"],
 } as const satisfies Record<string, readonly MembershipRole[]>;
 
 export type Permission = keyof typeof PERMISSIONS;
