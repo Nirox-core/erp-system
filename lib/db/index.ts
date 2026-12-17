@@ -42,6 +42,43 @@ function getDb(): PostgresJsDatabase<typeof schema> {
   return dbInstance;
 }
 
+export class UnsafePoolRoleError extends Error {
+  constructor(role: string) {
+    super(
+      `DATABASE_URL connects as "${role}", which is SUPERUSER/BYPASSRLS or not app_login. ` +
+        "Tenant isolation would be bypassable via RESET ROLE. Point DATABASE_URL at app_login " +
+        "(see supabase/README.md); use MIGRATION_DATABASE_URL for privileged tooling."
+    );
+    this.name = "UnsafePoolRoleError";
+  }
+}
+
+let poolRoleCheck: Promise<void> | null = null;
+
+/**
+ * Fail closed if the pool's session user could bypass RLS. `withTenant()` relies on
+ * `SET LOCAL ROLE app_runtime`; any `RESET ROLE` falls back to the session user, so that user
+ * must be the non-privileged `app_login`. Checked once per process; a failure is retried.
+ */
+function assertSafePoolRole(): Promise<void> {
+  if (!poolRoleCheck) {
+    poolRoleCheck = (async () => {
+      const rows = await getClient()<
+        { role: string; rolsuper: boolean; rolbypassrls: boolean }[]
+      >`select current_user as role, r.rolsuper, r.rolbypassrls
+          from pg_catalog.pg_roles r where r.rolname = current_user`;
+      const row = rows[0];
+      if (!row || row.role !== "app_login" || row.rolsuper || row.rolbypassrls) {
+        throw new UnsafePoolRoleError(row?.role ?? "unknown");
+      }
+    })().catch((err: unknown) => {
+      poolRoleCheck = null;
+      throw err;
+    });
+  }
+  return poolRoleCheck;
+}
+
 export type DbClient = PostgresJsDatabase<typeof schema>;
 export type DbTx = Parameters<Parameters<DbClient["transaction"]>[0]>[0];
 
@@ -58,17 +95,35 @@ export class NoTenantSessionError extends Error {
  */
 export async function withTenant<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
   const session = await getServerSessionContext();
-  if (!session.tenantId || !session.role) {
+  if (!session.userId || !session.tenantId) {
     throw new NoTenantSessionError();
   }
-  const { tenantId, role } = session;
+  const { userId, tenantId } = session;
+  await assertSafePoolRole();
 
   return getDb().transaction(async (tx) => {
     // Context is set by the login role first; app_runtime has no EXECUTE on set_request_context.
-    await tx.execute(sql`select app.set_request_context(${tenantId}::uuid, ${role})`);
+    // The DB verifies (user, tenant) membership and derives the role itself — the app never
+    // supplies a role. Throws 42501 when the user has no active membership in the tenant.
+    await tx.execute(
+      sql`select app.set_request_context(${userId}::uuid, ${tenantId}::uuid)`
+    );
     await tx.execute(sql`set local role app_runtime`);
     return fn(tx);
   });
+}
+
+/**
+ * Platform (Super-Admin) check for the verified session user. Runs as `app_login`, which holds
+ * EXECUTE on the definer helper but no table rights; `platform_admins` is never tenant-readable.
+ */
+export async function isPlatformAdmin(): Promise<boolean> {
+  const session = await getServerSessionContext();
+  if (!session.userId) return false;
+  await assertSafePoolRole();
+  const rows = await getClient()<{ ok: boolean }[]>`
+    select app.is_platform_admin(${session.userId}::uuid) as ok`;
+  return rows[0]?.ok === true;
 }
 
 export { schema };
