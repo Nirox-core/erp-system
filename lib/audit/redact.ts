@@ -1,0 +1,76 @@
+// Keep in sync with app.audit_key_is_sensitive() in migration 014.
+// token covers access_token / refresh_token; secret covers client_secret / webhook_secret.
+const SENSITIVE_KEY =
+  /password|passwd|token|secret|api[_-]?key|private[_-]?key|credential|authorization|cookie|jwt|service[_-]?role/i;
+// otp / pin / mpin only as a whole name segment. "pin_code" / "pinCode" (postal code) is kept.
+const SENSITIVE_SEGMENT = /(^|[_-])(otp|m?pin(?![_-]?code))($|[_-])/i;
+const SENSITIVE_CAMEL = /^(otp|m?pin(?!Code))[A-Z]|[a-z](Otp|M?Pin(?!Code))($|[A-Z_-])/;
+
+export function isSensitiveAuditKey(key: string): boolean {
+  return SENSITIVE_KEY.test(key) || SENSITIVE_SEGMENT.test(key) || SENSITIVE_CAMEL.test(key);
+}
+
+export function redactAuditValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((entry) => redactAuditValue(entry));
+  }
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = isSensitiveAuditKey(key) ? "[redacted]" : redactAuditValue(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function changedAuditFields(
+  before: Record<string, unknown> | null | undefined,
+  after: Record<string, unknown> | null | undefined
+): { oldValues: Record<string, unknown>; newValues: Record<string, unknown> } {
+  const oldValues: Record<string, unknown> = {};
+  const newValues: Record<string, unknown> = {};
+  const keys = new Set([
+    ...Object.keys(before ?? {}),
+    ...Object.keys(after ?? {}),
+  ]);
+  for (const key of keys) {
+    const previous = before?.[key];
+    const next = after?.[key];
+    if (JSON.stringify(previous) === JSON.stringify(next)) continue;
+    if (before && Object.prototype.hasOwnProperty.call(before, key)) {
+      oldValues[key] = previous;
+    }
+    if (after && Object.prototype.hasOwnProperty.call(after, key)) {
+      newValues[key] = next;
+    }
+  }
+  return {
+    oldValues: redactAuditValue(oldValues) as Record<string, unknown>,
+    newValues: redactAuditValue(newValues) as Record<string, unknown>,
+  };
+}
+
+const COST_FIELD = /^(cost_price|margin_pct)$/i;
+
+function stripUnknown(value: unknown, hideCost: boolean): unknown {
+  if (Array.isArray(value)) {
+    return value.map((entry) => stripUnknown(entry, hideCost));
+  }
+  if (value !== null && typeof value === "object") {
+    return stripRestrictedFields(value as Record<string, unknown>, hideCost);
+  }
+  return value;
+}
+
+export function stripRestrictedFields(
+  value: Record<string, unknown>,
+  hideCost: boolean
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (hideCost && COST_FIELD.test(key)) continue;
+    out[key] = stripUnknown(entry, hideCost);
+  }
+  return out;
+}

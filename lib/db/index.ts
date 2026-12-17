@@ -126,4 +126,69 @@ export async function isPlatformAdmin(): Promise<boolean> {
   return rows[0]?.ok === true;
 }
 
+export type NonSessionAuditWrite = {
+  actorType: "system" | "webhook" | "public_link";
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  tenantId: string | null;
+  summary: string;
+  status: "success" | "denied" | "failed";
+  oldValues: Record<string, unknown>;
+  newValues: Record<string, unknown>;
+  metadata: Record<string, unknown>;
+  actorUserId: string | null;
+};
+
+let auditWriter: ReturnType<typeof postgres> | null = null;
+
+function getAuditWriter(): ReturnType<typeof postgres> {
+  if (!auditWriter) {
+    const connectionString = process.env.AUDIT_WRITER_DATABASE_URL;
+    if (!connectionString) {
+      throw new Error(
+        "AUDIT_WRITER_DATABASE_URL is required for non-session audit writes. " +
+          "It must connect as audit_writer, not app_login."
+      );
+    }
+    auditWriter = postgres(connectionString, {
+      max: 2,
+      idle_timeout: 20,
+      prepare: false,
+    });
+  }
+  return auditWriter;
+}
+
+/** Separate connection so a rolled-back tenant transaction cannot forge or erase the row. */
+export async function writeNonSessionAudit(input: NonSessionAuditWrite): Promise<void> {
+  const client = getAuditWriter();
+  const rows = await client<{ role: string; rolsuper: boolean; rolbypassrls: boolean }[]>`
+    select current_user as role, r.rolsuper, r.rolbypassrls
+      from pg_catalog.pg_roles r where r.rolname = current_user`;
+  const role = rows[0];
+  if (!role || role.role !== "audit_writer" || role.rolsuper || role.rolbypassrls) {
+    throw new UnsafePoolRoleError(role?.role ?? "unknown");
+  }
+  if (input.actorUserId) {
+    throw new Error("Non-session audit cannot set an actor.");
+  }
+  await client.begin(async (tx) => {
+    await tx`
+      select app.audit_log_nonsession(
+        ${input.actorType},
+        ${input.action},
+        ${input.entityType},
+        ${input.entityId},
+        ${input.tenantId}::uuid,
+        ${input.summary},
+        ${input.status},
+        ${JSON.stringify(input.oldValues)}::jsonb,
+        ${JSON.stringify(input.newValues)}::jsonb,
+        ${JSON.stringify(input.metadata)}::jsonb,
+        ${null}::uuid
+      )`;
+  });
+}
+
 export { schema };

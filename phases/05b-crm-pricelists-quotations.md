@@ -29,5 +29,6 @@ Deliver CRM directory, Customer 360 drawer, deals pipeline, price lists, invoice
 - [ ] Public quote API omits `cost_price` / `margin_pct`
 - [ ] `npx tsc --noEmit`
 - [ ] `npm run lint`
+- [ ] Quote acceptance, conversion, and margin approval call `logAction()` (public links via `SECURITY DEFINER`)
 - [ ] **rls-security-auditor** (public quote routes, conversion, margin approval)
 - [ ] **erp-ui-reviewer** (CRM, quotation builder, public portal)

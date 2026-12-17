@@ -28,5 +28,6 @@ Ship `AiProviderAdapter`, RLS-scoped read-only Text-to-SQL Copilot (allowlisted 
 - [ ] Credits decrement on successful query
 - [ ] `npx tsc --noEmit`
 - [ ] `npm run lint`
+- [ ] Sensitive Copilot CSV exports call `logAction()`; query volume stays in `ai_usage_logs`
 - [ ] **rls-security-auditor** (Text-to-SQL, RO role, AI metering)
 - [ ] **erp-ui-reviewer** (Copilot Sheet, charts)

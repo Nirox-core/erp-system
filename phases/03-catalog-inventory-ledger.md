@@ -28,5 +28,6 @@ Implement master catalog, variants/bundles, unit conversion, per-warehouse stock
 - [ ] Multi-warehouse balances correct in UI
 - [ ] `npx tsc --noEmit`
 - [ ] `npm run lint`
+- [ ] Manual stock adjustments and margin overrides call same-transaction `logAction()`; quantity history stays in `stock_ledger`
 - [ ] **rls-security-auditor** (ledger transactions, RLS on products/warehouses)
 - [ ] **erp-ui-reviewer** (catalog tables, product Sheet)

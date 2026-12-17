@@ -28,5 +28,6 @@ Ship unified order hub, offline POS, B2B wholesale accounts, marketplace invoice
 - [ ] Order list isolated per tenant
 - [ ] `npx tsc --noEmit`
 - [ ] `npm run lint`
+- [ ] Invoice void, credit note, and sensitive PDF/CSV exports call same-transaction `logAction()`
 - [ ] **rls-security-auditor** (orders, invoicing, tax, stock coupling)
 - [ ] **erp-ui-reviewer** (order hub, POS, invoice PDFs)

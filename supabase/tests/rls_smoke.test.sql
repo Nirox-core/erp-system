@@ -43,6 +43,9 @@ SAVEPOINT sales_rep_ctx;
 DO $$ BEGIN
   PERFORM app.set_request_context('20000000-0000-4000-8000-00000000000c', '10000000-0000-4000-8000-00000000000a');
 END $$;
+INSERT INTO public.crm_leads (id, tenant_id, title, assigned_user_id) VALUES
+  ('50000000-0000-4000-8000-00000000000c', '10000000-0000-4000-8000-00000000000a', 'Mine', '20000000-0000-4000-8000-00000000000c'),
+  ('50000000-0000-4000-8000-00000000000a', '10000000-0000-4000-8000-00000000000a', 'Theirs', '20000000-0000-4000-8000-00000000000a');
 SET LOCAL ROLE app_runtime;
 DO $$
 BEGIN
@@ -65,6 +68,13 @@ BEGIN
     RAISE EXCEPTION 'FAIL: tenant session could insert memberships';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
+
+  IF NOT app.entity_history_assigned('crm_lead', '50000000-0000-4000-8000-00000000000c') THEN
+    RAISE EXCEPTION 'FAIL: sales_rep cannot see an assigned lead history';
+  END IF;
+  IF app.entity_history_assigned('crm_lead', '50000000-0000-4000-8000-00000000000a') THEN
+    RAISE EXCEPTION 'FAIL: sales_rep can see an unassigned lead history';
+  END IF;
 
   -- No stock ledger edits for Sales Rep.
   BEGIN
@@ -129,6 +139,9 @@ DECLARE
   n bigint;
   v_id uuid;
   v_id2 uuid;
+  v_secret text;
+  v_name text;
+  v_key text;
 BEGIN
   SELECT count(*) INTO n FROM public.products;
   IF n <> 1 THEN RAISE EXCEPTION 'FAIL: expected 1 visible product, got %', n; END IF;
@@ -262,6 +275,82 @@ BEGIN
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 0 THEN RAISE EXCEPTION 'FAIL: edited another user''s profile'; END IF;
 
+  -- app_runtime cannot mutate audit_logs.
+  BEGIN
+    UPDATE public.audit_logs SET action = 'tampered' WHERE action = 'stamp';
+    RAISE EXCEPTION 'FAIL: app_runtime updated audit_logs';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM public.audit_logs WHERE action = 'stamp';
+    RAISE EXCEPTION 'FAIL: app_runtime deleted audit_logs';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Secret keys are stripped before storage.
+  INSERT INTO public.audit_logs (
+    tenant_id, actor_user_id, action, entity_type, old_values, metadata
+  ) VALUES (
+    '10000000-0000-4000-8000-00000000000a',
+    '20000000-0000-4000-8000-00000000000a',
+    'settings.updated', 'tenant',
+    '{"password":"hunter2","name":"A"}'::jsonb,
+    '{"apiKey":"sk_live","note":"ok"}'::jsonb
+  );
+  SELECT old_values->>'password', old_values->>'name', metadata->>'apiKey'
+    INTO v_secret, v_name, v_key
+  FROM public.audit_logs
+  WHERE action = 'settings.updated';
+  IF v_secret IS DISTINCT FROM '[redacted]' OR v_name IS DISTINCT FROM 'A' OR v_key IS DISTINCT FROM '[redacted]' THEN
+    RAISE EXCEPTION 'FAIL: audit secrets not redacted (% / %)', v_secret, v_key;
+  END IF;
+
+  -- Extended secret keys (nested), and postal-code / shipping keys kept.
+  INSERT INTO public.audit_logs (
+    tenant_id, actor_user_id, action, entity_type, new_values, summary
+  ) VALUES (
+    '10000000-0000-4000-8000-00000000000a',
+    '20000000-0000-4000-8000-00000000000a',
+    'catalog.product_updated', 'redaction_probe',
+    '{"conn":{"private_key":"k","passwd":"p","otp":"1","user_pin":"2","access_token":"a",
+      "refresh_token":"r","client_secret":"c","webhook_secret":"w"},
+      "pin_code":"682001","shipping_mode":"air"}'::jsonb,
+    'Updated shipping address'
+  );
+  SELECT new_values::text, summary INTO v_secret, v_name
+  FROM public.audit_logs WHERE entity_type = 'redaction_probe';
+  IF v_secret ~ '"(k|p|1|2|a|r|c|w)"' OR v_secret !~ '682001' OR v_secret !~ '"air"' THEN
+    RAISE EXCEPTION 'FAIL: extended redaction wrong: %', v_secret;
+  END IF;
+  IF v_name IS DISTINCT FROM 'Updated shipping address' THEN
+    RAISE EXCEPTION 'FAIL: summary over-redacted: %', v_name;
+  END IF;
+  INSERT INTO public.audit_logs (
+    tenant_id, actor_user_id, action, entity_type, summary
+  ) VALUES (
+    '10000000-0000-4000-8000-00000000000a',
+    '20000000-0000-4000-8000-00000000000a',
+    'catalog.product_updated', 'redaction_probe_otp', 'Sent OTP 482910 to buyer'
+  );
+  SELECT summary INTO v_name FROM public.audit_logs WHERE entity_type = 'redaction_probe_otp';
+  IF v_name IS DISTINCT FROM '[redacted]' THEN
+    RAISE EXCEPTION 'FAIL: OTP summary not redacted: %', v_name;
+  END IF;
+
+  BEGIN
+    PERFORM app.audit_log_nonsession(
+      'webhook', 'alert.received', 'notification', NULL,
+      '10000000-0000-4000-8000-00000000000a', 'nope', 'success',
+      '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, NULL
+    );
+    RAISE EXCEPTION 'FAIL: app_runtime can write non-session audit rows';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  IF app.can_read_settings_audit_log(app.current_role()) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'FAIL: tenant_admin should read the settings audit log';
+  END IF;
+
   -- Context secrets unreachable.
   BEGIN
     PERFORM 1 FROM app.context_secret;
@@ -314,7 +403,126 @@ BEGIN
   IF pg_has_role('app_login', 'ai_readonly', 'MEMBER') THEN
     RAISE EXCEPTION 'FAIL: app_login can assume ai_readonly';
   END IF;
+  IF pg_has_role('app_login', 'audit_writer', 'MEMBER') THEN
+    RAISE EXCEPTION 'FAIL: app_login can assume audit_writer';
+  END IF;
+  BEGIN
+    PERFORM app.audit_log_nonsession(
+      'webhook', 'webhook.received', 'notification', NULL,
+      '10000000-0000-4000-8000-00000000000b', 'forged', 'success',
+      '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, NULL
+    );
+    RAISE EXCEPTION 'FAIL: app_login can write non-session audit rows';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
 END $$;
+
+-- ---------------------------------------------------------------------------
+-- Cross-tenant audit reads and role gate
+-- ---------------------------------------------------------------------------
+RESET ROLE;
+DO $$
+DECLARE
+  v_token text;
+  v_sig text;
+BEGIN
+  v_sig := current_setting('app.ctx_sig', true);
+  PERFORM set_config('app.ctx_sig', '', true);
+  PERFORM app.audit_log_nonsession(
+    'webhook', 'webhook.received', 'notification', NULL,
+    '10000000-0000-4000-8000-00000000000b', 'other tenant', 'success',
+    '{"token":"sek"}'::jsonb, '{}'::jsonb, '{}'::jsonb, NULL
+  );
+  PERFORM set_config('app.ctx_sig', v_sig, true);
+  IF app.can_read_settings_audit_log('sales_rep') THEN
+    RAISE EXCEPTION 'FAIL: sales_rep can read settings audit log';
+  END IF;
+  IF app.can_read_settings_audit_log('viewer') THEN
+    RAISE EXCEPTION 'FAIL: viewer can read settings audit log';
+  END IF;
+  IF NOT app.can_read_settings_audit_log('operations_manager') THEN
+    RAISE EXCEPTION 'FAIL: operations_manager should read operational audit log';
+  END IF;
+  IF app.settings_audit_action_visible('operations_manager', 'billing.plan_changed') THEN
+    RAISE EXCEPTION 'FAIL: operations_manager can see billing audit actions';
+  END IF;
+  IF app.settings_audit_action_visible('operations_manager', 'marketplace.credential_updated') THEN
+    RAISE EXCEPTION 'FAIL: operations_manager can see credential audit actions';
+  END IF;
+  IF NOT app.settings_audit_action_visible('operations_manager', 'order.updated') THEN
+    RAISE EXCEPTION 'FAIL: operations_manager cannot see order audit actions';
+  END IF;
+
+  -- Entity timelines apply the same action filter.
+  IF app.entity_history_action_visible('operations_manager', 'marketplace.credential_updated') THEN
+    RAISE EXCEPTION 'FAIL: operations_manager sees credential actions on a connection timeline';
+  END IF;
+  IF app.entity_history_action_visible('operations_manager', 'billing.plan_changed') THEN
+    RAISE EXCEPTION 'FAIL: operations_manager sees billing actions on an entity timeline';
+  END IF;
+  IF app.entity_history_action_visible('sales_rep', 'member.role_changed') THEN
+    RAISE EXCEPTION 'FAIL: sales_rep sees member actions on an entity timeline';
+  END IF;
+  IF app.entity_history_action_visible('warehouse_staff', 'courier.credential_updated') THEN
+    RAISE EXCEPTION 'FAIL: warehouse_staff sees courier credential actions';
+  END IF;
+  IF app.entity_history_action_visible('viewer', 'order.updated') THEN
+    RAISE EXCEPTION 'FAIL: viewer sees entity timelines';
+  END IF;
+  IF NOT app.entity_history_action_visible('warehouse_staff', 'shipment.updated')
+     OR NOT app.entity_history_action_visible('sales_rep', 'crm.lead_updated')
+     OR NOT app.entity_history_action_visible('tenant_admin', 'marketplace.credential_updated') THEN
+    RAISE EXCEPTION 'FAIL: entity timeline hides an allowed action';
+  END IF;
+
+  -- Secret key matcher: whole-segment otp/pin, no false positives on shipping/mapping/postal code.
+  IF NOT (app.audit_key_is_sensitive('private_key') AND app.audit_key_is_sensitive('privateKey')
+      AND app.audit_key_is_sensitive('passwd') AND app.audit_key_is_sensitive('otp')
+      AND app.audit_key_is_sensitive('pin') AND app.audit_key_is_sensitive('upi_mpin')
+      AND app.audit_key_is_sensitive('otpCode') AND app.audit_key_is_sensitive('userPin')
+      AND app.audit_key_is_sensitive('access_token') AND app.audit_key_is_sensitive('refresh_token')
+      AND app.audit_key_is_sensitive('client_secret') AND app.audit_key_is_sensitive('webhook_secret')) THEN
+    RAISE EXCEPTION 'FAIL: a secret key name is not redacted';
+  END IF;
+  IF app.audit_key_is_sensitive('shipping_address') OR app.audit_key_is_sensitive('sku_mapping')
+     OR app.audit_key_is_sensitive('pin_code') OR app.audit_key_is_sensitive('pinCode')
+     OR app.audit_key_is_sensitive('pincode') OR app.audit_key_is_sensitive('spinner')
+     OR app.audit_key_is_sensitive('footprint') THEN
+    RAISE EXCEPTION 'FAIL: a non-secret key name is redacted';
+  END IF;
+
+  -- audit_writer stays non-privileged; nonsession helper is locked down.
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'audit_writer'
+             AND (rolbypassrls OR rolsuper OR rolinherit)) THEN
+    RAISE EXCEPTION 'FAIL: audit_writer has BYPASSRLS/SUPERUSER/INHERIT';
+  END IF;
+  IF has_function_privilege('public', 'app.audit_log_nonsession(text, text, text, text, uuid, text, text, jsonb, jsonb, jsonb, uuid)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'FAIL: PUBLIC can execute audit_log_nonsession';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'app' AND p.proname = 'audit_log_nonsession'
+      AND p.prosecdef AND p.proconfig @> ARRAY['search_path=""']
+  ) THEN
+    RAISE EXCEPTION 'FAIL: audit_log_nonsession must be SECURITY DEFINER with empty search_path';
+  END IF;
+  SELECT old_values->>'token' INTO v_token FROM public.audit_logs WHERE action = 'webhook.received';
+  -- nonsession helper stores redacted values via the insert trigger
+  IF v_token IS DISTINCT FROM '[redacted]' THEN
+    RAISE EXCEPTION 'FAIL: non-session audit kept a token, got %', v_token;
+  END IF;
+END $$;
+SET LOCAL ROLE app_runtime;
+DO $$
+DECLARE
+  n bigint;
+BEGIN
+  SELECT count(*) INTO n FROM public.audit_logs WHERE action = 'webhook.received';
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: cross-tenant audit read returned % rows', n; END IF;
+  SELECT count(*) INTO n FROM public.audit_logs WHERE action = 'settings.updated';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: own audit row hidden, got %', n; END IF;
+END $$;
+RESET ROLE;
 
 -- ---------------------------------------------------------------------------
 -- AI read-only role: six views only, tenant-scoped

@@ -28,5 +28,6 @@ Implement `CourierAdapter` (region-aware + Sandbox), routing rules, rate shoppin
 - [ ] Public track page shows no internal fields
 - [ ] `npx tsc --noEmit`
 - [ ] `npm run lint`
+- [ ] Courier credential updates call `logAction()` with redacted values only
 - [ ] **rls-security-auditor** (courier creds, public track, shipments RLS)
 - [ ] **erp-ui-reviewer** (rate shop Sheet, NDR/RTO UI, labels)

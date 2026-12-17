@@ -27,5 +27,6 @@ Deliver region-tagged `MarketplaceAdapter`, Sandbox Simulator, Integrations Hub,
 - [ ] Credentials not present in browser network tab
 - [ ] `npx tsc --noEmit`
 - [ ] `npm run lint`
+- [ ] Credential connect/update calls `logAction()` with redacted values only; sync volume stays in `sync_logs`
 - [ ] **rls-security-auditor** (adapters, jobs, credential storage)
 - [ ] **erp-ui-reviewer** (Integrations Hub, listing wizard)

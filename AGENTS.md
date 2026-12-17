@@ -29,9 +29,12 @@
    - Wrap all stock changes (Available, Reserved, Damaged, In-Transit) and `stock_ledger` writes inside an atomic PostgreSQL transaction with row-level locking (`SELECT ... FOR UPDATE`) or transactional balance checks.
    - Never mutate or delete historical `stock_ledger` rows; use compensating adjustments.
    - **Quotations never deduct stock on creation.** Optional soft reservation occurs only on acceptance; atomic deduction + marketplace sync happens only on idempotent conversion to Order / Tax Invoice.
-3. **Soft Deletes & Auditability:**
+3. **Soft Deletes & Application Action Logging:**
    - Use soft deletes (`deleted_at TIMESTAMPTZ NULL`) on `products`, `orders`, `invoices`, `b2b_accounts`, `suppliers`, `users`, `crm_leads`, `crm_deals`, and `quotations`. Filter `deleted_at IS NULL` by default.
-   - Write immutable `audit_logs` for stock adjustments, margin overrides, subscription changes, and Super-Admin impersonation sessions.
+   - Reuse immutable `public.audit_logs` only. Never add a parallel audit table or weaken migration `013` actor, timestamp, or immutability rules.
+   - Every state-changing Server Action or API route—and every billing/plan change, member/RBAC edit, margin override, quote acceptance/conversion, invoice void/credit note, credential update (redacted), login/logout/failed auth, Super-Admin impersonation, and sensitive export (CSV/PDF ZIP)—writes one row via server-side `logAction()` in the same DB transaction. Webhooks, cron, and public quote links use a controlled `SECURITY DEFINER` function.
+   - Never store raw secrets, API keys, tokens, passwords, or unmasked credentials in `old_values`, `new_values`, or `metadata`.
+   - Keep high-volume rows in `stock_ledger`, `sync_logs`, `notification_delivery_logs`, `ai_usage_logs`, and `crm_activities`. Later phases must include an action-log coverage check.
 4. **Secrets, Public Links & Cost-Leak Prevention:**
    - Encrypt all third-party credentials (marketplace, courier, billing, WhatsApp/SMS) at rest; never expose them to client components or logs.
    - Public routes (`/track/[tenant-slug]/[awb]`, `/quote/[tenant-slug]/[token]`) must use unguessable tokens, check expiry/revocation, and **never** serialize internal fields (`cost_price`, `margin_pct`, internal notes) in API responses, React props, or buyer PDFs.

@@ -29,5 +29,6 @@ Ship authentication, multi-tenant workspace switching, server-side RBAC, subscri
 - [ ] Billing page reflects plan + usage counters
 - [ ] `npx tsc --noEmit`
 - [ ] `npm run lint`
+- [ ] Auth, billing/plan, member/RBAC, and impersonation paths call same-transaction `logAction()` (redacted; `audit_logs` only)
 - [ ] **rls-security-auditor** (auth, middleware, billing actions)
 - [ ] **erp-ui-reviewer** (shell, dashboard, onboarding UI)

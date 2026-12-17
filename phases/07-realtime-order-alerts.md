@@ -26,5 +26,6 @@ Ingest order/ops events (marketplaces, CRM/quotes, sandbox), deduplicate alerts,
 - [ ] Quote accept triggers alert with deep link
 - [ ] `npx tsc --noEmit`
 - [ ] `npm run lint`
+- [ ] Webhook/cron alert side effects that change tenant state audit via `SECURITY DEFINER`; delivery volume stays in `notification_delivery_logs`
 - [ ] **rls-security-auditor** (webhooks, dedup, preferences RLS)
 - [ ] **erp-ui-reviewer** (Notification Center, toasts)

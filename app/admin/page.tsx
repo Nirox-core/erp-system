@@ -15,7 +15,9 @@ export default async function AdminPage() {
   return (
     <main className="p-8">
       <h1 className="text-lg font-medium">Admin</h1>
-      <p className="mt-1 text-sm text-muted-foreground">Phase 8</p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Phase 8. Cross-tenant action log hook: /admin/audit-logs
+      </p>
     </main>
   );
 }

@@ -27,5 +27,6 @@ Complete supplier/PO lifecycle, weighted-average receiving, marketplace/freight/
 - [ ] Impersonation creates audit_log entry
 - [ ] `npx tsc --noEmit`
 - [ ] `npm run lint`
+- [ ] Impersonation, plan/quota overrides, and reconciliation exports call same-transaction `logAction()`
 - [ ] **rls-security-auditor** (admin, impersonation, PO transactions)
 - [ ] **erp-ui-reviewer** (admin KPIs, reconciliation tables)
