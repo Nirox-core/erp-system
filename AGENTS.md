@@ -77,6 +77,12 @@
 - Use `ui-ux-pro-max` skill and `shadcn` MCP for Phase 2+ UI screens, dashboards, drawers, and forms.
 - Use `playwright` MCP after UI changes to verify rendered desktop (`1440px`) and mobile (`390px`) layouts and confirm zero browser console/hydration errors.
 
+### Carry-Forward Backlog Lifecycle (`docs/carry-forward.md`)
+- At the start of every phase or major task, read `docs/carry-forward.md` and pull in every item tagged for the current phase (or earlier).
+- When a phase completes, remove each line from `docs/carry-forward.md` only after its fix is implemented and verified by passing tests/checks. Never remove an incomplete item.
+- Before declaring any phase complete, add every new non-blocking follow-up, deferred Q9 item, or `KNOWN BOUNDARY` to `docs/carry-forward.md` as one line: `- [Due: Phase X | Launch] [From: Phase Y] <concrete action>`.
+- Include a short `Carry-Forward Delta` (`Removed:` / `Added:` / `Still open for this phase:`) inside the final 9-question completion report.
+
 ### Mandatory 9-Question Completion Gate (Check -> Fix -> Re-Verify)
 Before declaring ANY code task, feature, or phase complete, evaluate all 9 questions against the actual diff with exact `file:line` references.
 

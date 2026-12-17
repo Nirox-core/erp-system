@@ -25,6 +25,7 @@ Interrogate:
 7. **What did you NOT test?** Only truly untestable external dependencies or deferred phases. A locally runnable type, lint, unit, or Playwright check that was skipped is a fail.
 8. **If this breaks, where will the error show up?** Server log or telemetry, DB error behavior, and user-facing toast or error boundary. Silent `catch {}` is a fail.
 9. **What would a senior engineer change about this?** Critical or High architecture, race, or security issues are a fail. Low-priority polish may remain.
+10. **Carry-forward backlog.** Before outputting `PASS`, read `docs/carry-forward.md`. If the diff implements and verifies an item due in the current phase (or earlier), that line must be removed. If Q1, Q7, or Q9 states a new non-blocking follow-up, deferred item, or `KNOWN BOUNDARY`, that item must be a new line in `docs/carry-forward.md`. A missing removal or a missing addition is **FAIL (MUST FIX)**.
 
 Output:
 - One graded line per question (`PASS` / `KNOWN BOUNDARY` / `FAIL (MUST FIX)`) with `file:line` evidence.
