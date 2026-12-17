@@ -5,14 +5,6 @@
 > - **Phase complete:** Delete each line that you actually implemented and verified with passing checks. Never delete an unfinished item.
 > - **New deferrals:** Append every new non-blocking follow-up, `KNOWN BOUNDARY`, or "later phase" item as a single line under the right heading before declaring a phase complete.
 
-## Before / During Phase 4 (Marketplaces & Cross-Listing)
-- [Due: Phase 4] [From: Phase 3 Part 3 audit] Retire legacy `app.rpc_stock_ledger_adjust` (kept for Phase 1 smoke tests; new code uses `app.rpc_stock_*`) once `rls_smoke.test.sql` moves to the new RPCs; until then it still lets `warehouse_staff` write `reserved`/`in_transit` with no reason or operation row, so REVOKE EXECUTE from `app_runtime` as part of the move.
-- [Due: Phase 4] [From: Phase 2 audit] Add role restrictions on `channel_connections` writes.
-- [Due: Phase 4] [From: Phase 1 audit] Read stored marketplace credentials through a controlled DB function instead of direct table access.
-
-- [Due: Phase 4 Part 2] [From: Phase 4 Part 1] Add `/integrations` to the auth middleware protected prefixes and sync-status pill labels for `meesho`/`ebay`/`walmart`/`noon`.
-- [Due: Phase 4 Part 3] [From: Phase 4 Part 1] Add a server-action/worker integration test (sandbox connect → publish → claim → finish → inventory push) to `test:integration`.
-
 ## Before / During Phase 5A (Orders, POS & Invoicing)
 - [Due: Phase 5A] [From: Phase 3 Part 1] Add reservation / sale / release movement types (extend `stock_ledger_movement_type_check`) and order RPCs on top of `app.stock_post_leg`; the `reserved` bucket is intentionally not manually adjustable in Phase 3.
 
@@ -25,6 +17,14 @@
 
 - [Due: Phase 5A] [From: Phase 4 Part 1] Queue `listing_deactivate` for live channel listings when a product is soft-deleted or archived.
 - [Due: Phase 5A] [From: Phase 4 Part 1] Implement `fetchOrders` / `updateFulfillment` / `fetchInvoices` / `fetchCreditNotes` job types (contract exists; no job types yet).
+
+- [Due: Phase 5A] [From: Phase 3 Part 2] Post-create variants UI: add/edit variants on an existing product (create-time only today).
+- [Due: Phase 5A] [From: Phase 3 Part 2] Post-create bundle component editing UI (bundles are only composed at create time).
+- [Due: Phase 5A] [From: Phase 3 Part 2] Per-warehouse reorder-point and bin UI (the `setReorderSettingsAction` backend exists; no screen).
+- [Due: Phase 5A] [From: Phase 3 Part 2] Returns UI on top of `recordReturnAction`.
+- [Due: Phase 5A] [From: Phase 3 Part 2] Bin deactivate / rename UI.
+- [Due: Phase 5A] [From: Phase 3 Part 2] Warehouse edit UI (name, address, deactivate); only create exists.
+- [Due: Phase 5A] [From: Phase 4 Part 3] Replace the 100-product native select in the cross-listing wizard with a server-searched combobox, and let `?wizard=1&productId=` preselect from the product Channels tab.
 
 ## Before / During Phase 5B (CRM & Quotations)
 - [Due: Phase 5B] [From: Phase 1 audit] Look up public `/quote/[tenant-slug]/[token]` links by token through buyer-safe functions (never expose `cost_price` or `margin_pct`).
@@ -66,4 +66,17 @@
 - [Due: Launch] [From: Phase 4 Part 1] Retention/partitioning for `sync_logs` and terminal `sync_jobs` rows.
 - [Due: Launch] [From: Phase 4 Part 1] Background re-wrap of `credentials_ciphertext` to the current key version after `CREDENTIALS_ENCRYPTION_KEY` rotation.
 - [Due: Launch] [From: Phase 4 Part 1] Decide plan-downgrade behaviour when connected channels exceed the new `max_channels` (quota only blocks new inserts today).
-- [Due: Launch] [From: Phase 4 Part 1] Add `CREDENTIALS_ENCRYPTION_KEY*`, `SYNC_WORKER_*`, `MARKETPLACE_LIVE_ENABLED` to `.env.example` and schedule the cron that calls `POST /api/sync/worker`.
+- [Due: Launch] [From: Phase 4 Part 1] Add `CREDENTIALS_ENCRYPTION_KEY*`, `SYNC_WORKER_SECRET`, `SYNC_WORKER_DATABASE_URL`, `MARKETPLACE_LIVE_ENABLED` to `.env.example` (none exists) and schedule the cron that calls `POST /api/sync/worker`.
+- [Due: Launch] [From: Phase 4 Part 3] KNOWN BOUNDARY: client-bundle secret scan of `.next/static` was not run (reading `.next/**` is denied in this environment); only the source boundary was checked (no `NEXT_PUBLIC_` secrets, `server-only` on credential/worker/DB modules). Run `grep` for env names / `aes-256-gcm` in the built client chunks in CI.
+- [Due: Launch] [From: Phase 4 Part 3] Sync worker: claim 1-5 jobs per lease (or add a lease-extend function); today up to 50 jobs share one 120s lease and run serially, so late jobs can lose the lease and repeat a non-idempotent `createListing`.
+- [Due: Launch] [From: Phase 4 Part 3] Sync worker: catch non-lease `finishSyncJob` errors per job (continue the batch) instead of aborting; add adapter-side idempotency by `externalSku` for `createListing`.
+- [Due: Launch] [From: Phase 4 Part 3] `sync_claim_jobs`: skip listings that already have a `running` inventory push so an older quantity cannot land after a newer one.
+- [Due: Launch] [From: Phase 4 Part 3] Make the `stock_balances` enqueue trigger a `DEFERRABLE INITIALLY DEFERRED` constraint trigger to remove the multi-warehouse lock-order deadlock risk (40P01) on concurrent ledger writes.
+- [Due: Launch] [From: Phase 4 Part 3] Expired-lease `dead` path: write a `sync_logs` row and fix the listing/connection state like `sync_job_finish` does.
+- [Due: Launch] [From: Phase 4 Part 3] Cancel queued/running `connection_test` jobs on credential rotation (a stale success can mark unverified new keys `connected`).
+- [Due: Launch] [From: Phase 4 Part 3] Allow tenant hard-delete/purge past the `sync_logs` immutability trigger; reject `external_sku` changes while a non-draft listing exists; store the idempotency key on coalesced manual `inventory_push` so double-clicks write one audit row.
+- [Due: Launch] [From: Phase 4 Part 3] Worker route: return generic 401 (log server-side) when `SYNC_WORKER_SECRET` is unset; add a test for 401/503/validation; write `audit_logs` via a definer function for worker-driven state changes (listing live, connection error).
+- [Due: Launch] [From: Phase 4 Part 3] Marketplace UI polish: label/`htmlFor` + unique ids in the wizard fields, wizard action buttons in a sticky footer (390px), replace `window.confirm` in the connection drawer with accessible dialogs, i18n keys for credential/attribute field names, job/log status and column menu labels, `scroll: false` on drawer navigation, read-only notice in the drawer for viewers, per-row retry spinner.
+- [Due: Launch] [From: Phase 4 Part 3] Sync pill: count only channels in "N channels need attention", pass `locale` to `formatRelative`, show a stale indicator when polling fails; listings table: header sort toggles with `aria-sort`, controlled/keyed filter inputs, clear selection after bulk actions.
+- [Due: Launch] [From: Phase 4 Part 3] Make listing save + SKU-mapping save one server action (two-step save can half-apply) and clear stale success banners on error.
+- [Due: Launch] [From: Phase 4 Part 3] Local Docker/Windows `CONNECT_TIMEOUT` and Auth request timeouts still make the 8-way concurrency integration tests (catalog oversell, quota) flaky when run back to back; rerun in isolation passes.

@@ -66,6 +66,10 @@ export type ListingDTO = {
   productName: string;
   externalSku: string;
   externalListingId: string | null;
+  /** SKU-mapping overrides (null = inherit the connection's rule). */
+  bufferStock: number | null;
+  maxListingQty: number | null;
+  inventorySyncEnabled: boolean;
   status: ListingStatus;
   title: string | null;
   sellingPrice: string | null;

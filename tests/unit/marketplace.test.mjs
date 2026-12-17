@@ -285,3 +285,95 @@ test("adapter messages are scrubbed of tokens, secrets, and emails", () => {
   assert.equal(out.includes("abc123"), false);
   assert.ok(out.length <= 300);
 });
+
+// ---------------------------------------------------------------------------
+// Part 3 additions: fail-closed crypto, BigInt bounds, no legacy XML, error redaction
+// ---------------------------------------------------------------------------
+test("crypto fails closed: blank / malformed keys, truncated or foreign blobs, and no plaintext in errors", () => {
+  assert.throws(() => parseKeyRing({ key: "   " }), { code: "key_missing" });
+  assert.throws(() => parseKeyRing({ key: KEY, previous: "nocolon" }), { code: "key_invalid" });
+  assert.throws(() => parseKeyRing({ key: KEY, version: "1", previous: `1:${KEY}` }), { code: "key_invalid" });
+  const ring = parseKeyRing({ key: KEY });
+  const { blob } = sealCredentials({ apiKey: "very-secret-value-1234" }, ring, CTX);
+  assert.throws(() => openCredentials(blob.subarray(0, 20), 1, ring, CTX), { code: "payload_invalid" });
+  const wrongFormat = Buffer.from(blob);
+  wrongFormat[0] = 9;
+  assert.throws(() => openCredentials(wrongFormat, 1, ring, CTX), { code: "payload_invalid" });
+  // A flipped bit in the tag, IV, or header AAD must each be rejected.
+  for (const offset of [3, 15, 2]) {
+    const bad = Buffer.from(blob);
+    bad[offset] ^= 0x01;
+    assert.throws(() => openCredentials(bad, bad.readUInt16BE(1), ring, CTX));
+  }
+  try {
+    openCredentials(blob, 1, parseKeyRing({ key: randomBytes(32).toString("base64") }), CTX);
+    assert.fail("wrong key must not decrypt");
+  } catch (err) {
+    assert.ok(err instanceof CredentialCryptoError);
+    assert.equal(String(err.message).includes("very-secret"), false);
+    assert.equal(String(err.message).includes(KEY), false);
+  }
+});
+
+test("push quantity: BigInt math stays exact at the limits", () => {
+  assert.equal(computePushQuantity({ kind: "simple", available: "999999999999.9999" }, 1_000_000, null), 1_000_000);
+  assert.equal(computePushQuantity({ kind: "simple", available: "5000000" }, 0, null), 1_000_000);
+  assert.equal(computePushQuantity({ kind: "simple", available: "1000001.9999" }, 1, 1_000_000), 1_000_000);
+  assert.equal(computePushQuantity({ kind: "simple", available: "-3" }, 0, null), 0);
+  assert.equal(computePushQuantity({ kind: "simple", available: "0.9999" }, 0, null), 0);
+  assert.equal(computePushQuantity({ kind: "simple", available: "10" }, 10, 5), 0);
+  assert.throws(() => computePushQuantity({ kind: "simple", available: "1" }, 1_000_001, null), RangeError);
+  assert.throws(() => computePushQuantity({ kind: "simple", available: "1" }, 0, 0), RangeError);
+  assert.throws(() => computePushQuantity({ kind: "simple", available: "1" }, 0, 1_000_001), RangeError);
+  assert.throws(() => computePushQuantity({ kind: "simple", available: "1" }, Number.NaN, null), RangeError);
+  // Bundle component with fractional per-bundle quantity: floor(7 / 2.5) = 2.
+  assert.equal(computePushQuantity({ kind: "bundle", components: [{ perBundle: "2.5", available: "7", tracked: true }] }, 0, null), 2);
+  assert.equal(computePushQuantity({ kind: "bundle", components: [{ perBundle: "0", available: "7", tracked: true }] }, 0, null), null);
+});
+
+test("no legacy XML feeds: every payload builder is JSON and no XML feed types exist", async () => {
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const bodies = [
+    buildPutListingsItem("amazon_in", "A1SELLER", listing({ attributes: { productType: "SHIRT" } })),
+    buildPatchInventory("amazon_in", "A1SELLER", "SKU-1", "SHIRT", 3, AMAZON_MARKETPLACE_IDS.amazon_in),
+    buildJsonListingsFeed("A1SELLER", [{ sku: "A", operationType: "PATCH", productType: "SHIRT", quantity: 1 }]),
+    buildFlipkartListing(listing({ attributes: { fsn: "F1" } }), { locationId: "L1" }, "ACTIVE", 0),
+    buildFlipkartInventory({ externalSku: "SKU-1", externalListingId: null, quantity: 1, attributes: { fsn: "F1" } }, { locationId: "L1" }),
+  ];
+  for (const body of bodies) {
+    const text = JSON.stringify(body);
+    assert.doesNotThrow(() => JSON.parse(text));
+    assert.equal(/<\?xml|<AmazonEnvelope|<\/?Message>/i.test(text), false);
+  }
+  assert.equal(buildJsonListingsFeed("A1SELLER", [{ sku: "A", operationType: "DELETE" }]).header.version, "2.0");
+  const dir = new URL("../../adapters/marketplace/", import.meta.url);
+  const files = [...readdirSync(dir), ...readdirSync(new URL("live/", dir)).map((f) => `live/${f}`)].filter((f) => f.endsWith(".ts"));
+  for (const f of files) {
+    const src = readFileSync(new URL(f, dir), "utf8");
+    assert.equal(/POST_PRODUCT_DATA|POST_INVENTORY_AVAILABILITY_DATA|_FLAT_FILE_|feedType:\s*["']POST_/i.test(src), false, `${f} references a legacy feed type`);
+  }
+});
+
+test("error redaction: adapter failures and sanitizer never echo credentials", async () => {
+  const auth = { sellerId: "A1SELLER", lwaClientId: "client-id-AAAA1111", lwaClientSecret: "client-secret-BBBB2222", refreshToken: "Atzr|refresh-CCCC3333" };
+  const leaky = {
+    async send() {
+      return {
+        status: 400,
+        body: { message: `invalid Authorization: Bearer ${auth.refreshToken} for ${auth.lwaClientSecret} buyer jane@example.com`, errors: [{ message: auth.lwaClientId }] },
+      };
+    },
+  };
+  const live = new LiveMarketplaceAdapter("amazon_in", "IN", auth, leaky);
+  const results = [
+    await live.createListing(listing({ attributes: { productType: "SHIRT" } })),
+    await live.pushInventory({ externalSku: "SKU-1", externalListingId: null, quantity: 1, attributes: { productType: "SHIRT" } }),
+  ];
+  for (const res of results) {
+    assert.equal(res.ok, false);
+    const text = sanitizeAdapterMessage(JSON.stringify(res));
+    for (const secret of Object.values(auth)) assert.equal(text.includes(secret), false, `leaked ${secret}`);
+    assert.equal(text.includes("jane@example.com"), false);
+    assert.equal(JSON.stringify(res).includes("Atzr"), false);
+  }
+});

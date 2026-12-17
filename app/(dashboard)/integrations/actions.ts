@@ -82,15 +82,17 @@ async function enqueue(
 
 /** Re-push stock for every live listing on a connection (after buffer / cap / source changes). */
 async function requeueInventory(tx: DbTx, connectionId: string, mappingId: string | null = null): Promise<number> {
-  const rows = await tx.execute<{ n: number }>(sql`
-    select count(app.rpc_sync_enqueue('inventory_push', l.channel_connection_id, l.id,
-             'buf-' || replace(gen_random_uuid()::text, '-', '')))::int as n
+  // rpc_sync_enqueue is set-returning, so it cannot sit inside an aggregate: call it per row.
+  const rows = await tx.execute<{ job_id: string }>(sql`
+    select r.job_id
     from public.channel_listings l
     join public.channel_connections c on c.id = l.channel_connection_id and c.tenant_id = l.tenant_id
+    cross join lateral app.rpc_sync_enqueue('inventory_push', l.channel_connection_id, l.id,
+      'buf-' || replace(gen_random_uuid()::text, '-', '')) r
     where l.channel_connection_id = ${connectionId}::uuid and l.status = 'live'
       and c.status in ('connected', 'sandbox')
       and (${mappingId}::uuid is null or l.sku_mapping_id = ${mappingId}::uuid)`);
-  return rows[0]?.n ?? 0;
+  return rows.length;
 }
 
 function credentialFieldErrors(fieldErrors: Record<string, string[]>) {

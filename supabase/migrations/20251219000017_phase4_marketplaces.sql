@@ -59,7 +59,7 @@ GRANT USAGE ON SCHEMA public, app TO sync_runner;
 GRANT USAGE ON SCHEMA app TO sync_worker;
 GRANT EXECUTE ON FUNCTION
   app.current_tenant_id(), app.current_role(), app.current_app_user_id(), app.tenant_matches(uuid),
-  app.require_tenant(), app.require_role_locked(text[]), app.redact_audit_json(jsonb)
+  app.require_tenant(), app.require_role_locked(text[]), app.redact_audit_json(jsonb), app.audit_key_is_sensitive(text)
 TO sync_runner;
 
 -- Row scope for sync_runner: inside a tenant request it sees only that tenant; with no request
@@ -746,6 +746,22 @@ BEGIN
                  AND j.status IN ('queued', 'running')) THEN
       RAISE EXCEPTION 'listing has a pending marketplace operation' USING ERRCODE = 'OM031', DETAIL = 'listing_busy';
     END IF;
+    -- Same state rules as rpc_sync_enqueue, plus: a newer job for the listing supersedes this one
+    -- (otherwise retrying an old failed publish could re-create a live listing).
+    IF EXISTS (SELECT 1 FROM public.sync_jobs j
+               WHERE j.tenant_id = v_tenant AND j.listing_id = v_job.listing_id AND j.id <> v_job.id
+                 AND j.job_type IN ('listing_publish', 'listing_update', 'listing_deactivate')
+                 AND (j.created_at, j.id) > (v_job.created_at, v_job.id)) THEN
+      RAISE EXCEPTION 'a newer operation exists for this listing' USING ERRCODE = 'OM031', DETAIL = 'listing_state';
+    END IF;
+    IF NOT EXISTS (
+         SELECT 1 FROM public.channel_listings l
+         WHERE l.id = v_job.listing_id AND l.tenant_id = v_tenant
+           AND ((v_job.job_type = 'listing_publish' AND l.status IN ('draft', 'rejected', 'error', 'inactive'))
+             OR (v_job.job_type = 'listing_update' AND l.status IN ('live', 'error'))
+             OR (v_job.job_type = 'listing_deactivate' AND l.status IN ('live', 'error')))) THEN
+      RAISE EXCEPTION 'listing state does not allow this operation' USING ERRCODE = 'OM031', DETAIL = 'listing_state';
+    END IF;
     UPDATE public.channel_listings l
     SET status = CASE v_job.job_type
                    WHEN 'listing_publish' THEN 'queued'
@@ -828,6 +844,23 @@ DECLARE
   v_lease integer := least(greatest(coalesce(p_lease_seconds, 120), 30), 900);
 BEGIN
   -- Expired leases: the attempt already counted; requeue or give up.
+  -- An expired inventory push is superseded (not requeued) when a newer push already covers the
+  -- listing: a queued sibling, or a newer expired sibling. The unique coalescing index allows one
+  -- queued push per listing, so requeueing it would raise 23505 and block every claim.
+  UPDATE public.sync_jobs j
+  SET status = 'cancelled', completed_at = pg_catalog.now(), last_error_code = 'superseded',
+      lease_token = NULL, leased_until = NULL
+  WHERE j.status = 'running' AND j.leased_until < pg_catalog.now()
+    AND (p_tenant IS NULL OR j.tenant_id = p_tenant)
+    AND j.job_type = 'inventory_push'
+    AND EXISTS (
+      SELECT 1 FROM public.sync_jobs o
+      WHERE o.tenant_id = j.tenant_id AND o.listing_id = j.listing_id AND o.id <> j.id
+        AND o.job_type = 'inventory_push'
+        AND (o.status = 'queued'
+             OR (o.status = 'running' AND o.leased_until < pg_catalog.now()
+                 AND (o.created_at, o.id) > (j.created_at, j.id))));
+
   UPDATE public.sync_jobs j
   SET status = CASE WHEN j.attempts >= j.max_attempts THEN 'dead' ELSE 'queued' END,
       completed_at = CASE WHEN j.attempts >= j.max_attempts THEN pg_catalog.now() END,
@@ -1052,7 +1085,18 @@ BEGIN
     END IF;
   ELSE
     v_code := coalesce(v_code, 'adapter_error');
-    IF v_retryable AND v_job.attempts < v_job.max_attempts THEN
+    IF v_retryable AND v_job.job_type = 'inventory_push' AND EXISTS (
+         SELECT 1 FROM public.sync_jobs o
+         WHERE o.tenant_id = v_job.tenant_id AND o.listing_id = v_job.listing_id
+           AND o.job_type = 'inventory_push' AND o.status = 'queued' AND o.id <> v_job.id) THEN
+      -- A newer queued push recomputes the quantity: this one is superseded, not requeued.
+      v_status := 'cancelled';
+      v_log_status := 'skipped';
+      UPDATE public.sync_jobs
+      SET status = 'cancelled', completed_at = pg_catalog.now(), lease_token = NULL, leased_until = NULL,
+          last_error_code = 'superseded', last_error = v_message
+      WHERE id = v_job.id;
+    ELSIF v_retryable AND v_job.attempts < v_job.max_attempts THEN
       v_status := 'queued';
       v_log_status := 'retry';
       -- Exponential backoff: 30s, 60s, 120s ... capped at 6h, +/-10% jitter.

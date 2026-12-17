@@ -59,6 +59,7 @@ export function ListingDetailDrawer({
     if (!listing || readOnly) return;
     const fd = new FormData(e.currentTarget);
     setError(null);
+    setSuccess(null);
     startTransition(async () => {
       const attrs: Record<string, string | number | boolean | null> = {};
       for (const [key, val] of Object.entries(listing.attributes)) {
@@ -211,15 +212,15 @@ export function ListingDetailDrawer({
                   <div className="grid gap-2 sm:grid-cols-2">
                     <div className="space-y-1.5">
                       <Label htmlFor="bufferStock">{t("fieldBufferStock")}</Label>
-                      <Input id="bufferStock" name="bufferStock" type="number" min={0} className="min-h-11 tabular-nums" />
+                      <Input id="bufferStock" name="bufferStock" type="number" min={0} defaultValue={listing.bufferStock ?? ""} className="min-h-11 tabular-nums" />
                     </div>
                     <div className="space-y-1.5">
                       <Label htmlFor="maxListingQty">{t("fieldMaxListingQty")}</Label>
-                      <Input id="maxListingQty" name="maxListingQty" type="number" min={1} className="min-h-11 tabular-nums" />
+                      <Input id="maxListingQty" name="maxListingQty" type="number" min={1} defaultValue={listing.maxListingQty ?? ""} className="min-h-11 tabular-nums" />
                     </div>
                   </div>
                   <label className="flex min-h-11 items-center gap-2 text-sm">
-                    <input type="checkbox" name="inventorySyncEnabled" defaultChecked className="size-4" />
+                    <input type="checkbox" name="inventorySyncEnabled" defaultChecked={listing.inventorySyncEnabled} className="size-4" />
                     {t("fieldInventorySync")}
                   </label>
                   {catalogEntry?.attributes.map((field) => (

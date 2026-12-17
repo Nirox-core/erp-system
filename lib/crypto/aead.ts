@@ -123,9 +123,9 @@ export function openCredentials(blob: Buffer, storedKeyVersion: number, ring: Ke
   }
 }
 
-/** "••••wxyz" for secrets of 8+ chars, "••••" otherwise (never reveals short secrets). */
+/** "••••wxyz" for secrets of 16+ chars, "••••" otherwise (never reveals short secrets). */
 export function maskSecret(value: string): string {
-  return value.length >= 8 ? `••••${value.slice(-4)}` : "••••";
+  return value.length >= 16 ? `••••${value.slice(-4)}` : "••••";
 }
 
 /** AAD context for a channel connection row. */

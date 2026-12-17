@@ -3,7 +3,7 @@
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 
 import { publishListingAction, saveListingDraftAction } from "@/app/(dashboard)/integrations/actions";
 import { useActionMessage } from "@/components/settings/use-action-message";
@@ -126,6 +126,8 @@ export function CrossListingWizard({
     return attrs;
   }
 
+  const completed = useRef(new Map<string, { listingId: string; published: boolean }>());
+
   function runPublish(saveOnly: boolean) {
     if (!product) return;
     setError(null);
@@ -135,6 +137,12 @@ export function CrossListingWizard({
       for (const connectionId of selectedConnections) {
         const connection = syncable.find((c) => c.id === connectionId);
         if (!connection) continue;
+        // A retry after a partial failure never re-publishes channels that already succeeded.
+        const done = completed.current.get(`${product.id}:${connectionId}`);
+        if (done && (saveOnly || done.published)) {
+          out.push({ connectionId, ok: true, listingId: done.listingId });
+          continue;
+        }
         const draft = overrides[connectionId] ?? emptyOverride(product);
         const res = await saveListingDraftAction({
           connectionId,
@@ -153,10 +161,12 @@ export function CrossListingWizard({
           continue;
         }
         if (saveOnly) {
+          completed.current.set(`${product.id}:${connectionId}`, { listingId: res.data.listingId, published: false });
           out.push({ connectionId, ok: true, listingId: res.data.listingId });
           continue;
         }
         const pub = await publishListingAction({ listingId: res.data.listingId, idempotencyKey: idempotencyKey() });
+        if (pub.ok) completed.current.set(`${product.id}:${connectionId}`, { listingId: res.data.listingId, published: true });
         out.push({
           connectionId,
           ok: pub.ok,
@@ -166,13 +176,9 @@ export function CrossListingWizard({
       }
       setResults(out);
       router.refresh();
-      if (out.every((r) => r.ok)) {
-        setStep(4);
-      } else if (out.some((r) => r.ok)) {
-        setError(t("wizardPartialFailure"));
-      } else if (out[0]?.error) {
-        setError(out[0].error);
-      }
+      // Always show the per-channel results so no failure is hidden; failures offer a way back.
+      if (out.length > 0) setStep(4);
+      if (!out.every((r) => r.ok)) setError(t("wizardPartialFailure"));
     });
   }
 
@@ -236,6 +242,7 @@ export function CrossListingWizard({
                       onChange={() => toggleConnection(c.id)}
                     />
                     <ChannelLabel channel={c.channel} region={c.region} connectorId={c.connectorId} />
+                    <span className="ml-auto text-xs text-muted-foreground">{c.mode === "sandbox" ? t("modeSandbox") : t("modeLive")}</span>
                   </label>
                 </li>
               ))}
@@ -390,6 +397,11 @@ export function CrossListingWizard({
                 );
               })}
             </ul>
+            {results.some((r) => !r.ok) ? (
+              <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setStep(3)}>
+                {tCommon("back")}
+              </Button>
+            ) : null}
             <Button type="button" className="min-h-11 w-full" onClick={() => onOpenChange(false)}>
               {tCommon("close")}
             </Button>

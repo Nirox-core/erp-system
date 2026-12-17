@@ -88,6 +88,6 @@ export async function loadSyncJobCredentials(jobId: string, lease: string): Prom
 export async function finishSyncJob(jobId: string, lease: string, outcome: Record<string, unknown>): Promise<string> {
   const c = getClient();
   const rows = await c<{ status: string }[]>`
-    select app.sync_job_finish(${jobId}::uuid, ${lease}::uuid, ${JSON.stringify(outcome)}::jsonb) as status`;
+    select app.sync_job_finish(${jobId}::uuid, ${lease}::uuid, ${JSON.stringify(outcome)}::text::jsonb) as status`;
   return rows[0]?.status ?? "unknown";
 }

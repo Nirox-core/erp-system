@@ -96,7 +96,7 @@ export function SyncWorkbench({
           <h1 className="text-base font-semibold">{t("syncTitle")}</h1>
           <p className="text-sm text-muted-foreground">{t("syncSubtitle")}</p>
         </div>
-        {canManage && sandboxWorkspace ? (
+        {canManage && (sandboxWorkspace || connections.some((c) => c.mode === "sandbox")) ? (
           <Button type="button" className="min-h-11" variant="outline" disabled={pending} onClick={onSandboxRun}>
             {pending ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
             {t("runSandboxSync")}

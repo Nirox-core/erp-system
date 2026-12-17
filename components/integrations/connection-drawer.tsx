@@ -21,7 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import type { ConnectorId, MarketplaceRegion } from "@/adapters/marketplace/types";
+import type { MarketplaceRegion } from "@/adapters/marketplace/types";
 import type { ConnectionDTO, ConnectorCatalogEntry } from "@/lib/marketplace/dto";
 import { formatDateTime } from "@/lib/format";
 

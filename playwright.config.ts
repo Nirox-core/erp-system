@@ -34,5 +34,7 @@ export default defineConfig({
     url: `http://127.0.0.1:${PORT}/sign-in`,
     timeout: 120_000,
     reuseExistingServer: false,
+    stdout: process.env.E2E_SERVER_LOG ? "pipe" : "ignore",
+    stderr: process.env.E2E_SERVER_LOG ? "pipe" : "ignore",
   },
 });

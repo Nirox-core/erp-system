@@ -109,6 +109,11 @@ BEGIN
      OR has_function_privilege('ledger_writer', 'app.rpc_stock_ledger_adjust(uuid, uuid, public.stock_bucket, numeric, text, text, text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'FAIL: legacy rpc_stock_ledger_adjust still executable';
   END IF;
+  -- sync_logs redaction runs as sync_runner: both redaction helpers must be executable by it.
+  IF NOT has_function_privilege('sync_runner', 'app.audit_key_is_sensitive(text)', 'EXECUTE')
+     OR NOT has_function_privilege('sync_runner', 'app.redact_audit_json(jsonb)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'FAIL: sync_runner cannot run the sync_logs redaction helpers';
+  END IF;
   IF has_function_privilege('app_runtime', 'app.sync_job_credentials(uuid, uuid)', 'EXECUTE')
      OR NOT has_function_privilege('sync_worker', 'app.sync_job_credentials(uuid, uuid)', 'EXECUTE') THEN
     RAISE EXCEPTION 'FAIL: credential RPC grants wrong';

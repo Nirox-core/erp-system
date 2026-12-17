@@ -225,6 +225,9 @@ type ListingRow = {
   name: string;
   external_sku: string;
   external_listing_id: string | null;
+  map_buffer_stock: number | null;
+  map_max_listing_qty: number | null;
+  map_inventory_sync_enabled: boolean;
   status: string;
   title: string | null;
   selling_price: string | null;
@@ -257,6 +260,9 @@ function toListingDTO(r: ListingRow, manager: boolean): ListingDTO {
     productName: r.name,
     externalSku: r.external_sku,
     externalListingId: r.external_listing_id,
+    bufferStock: r.map_buffer_stock,
+    maxListingQty: r.map_max_listing_qty,
+    inventorySyncEnabled: r.map_inventory_sync_enabled,
     status: r.status as ListingStatus,
     title: r.title,
     sellingPrice: r.selling_price,
@@ -279,7 +285,9 @@ function toListingDTO(r: ListingRow, manager: boolean): ListingDTO {
 /** sync_jobs is RLS-restricted to managers; other roles get no pending-job rows at all. */
 const LISTING_SELECT = sql`
   select l.id, l.channel_connection_id, c.channel, c.region, c.sandbox, l.sku_mapping_id, l.product_id,
-         p.sku, p.name, m.external_sku, l.external_listing_id, l.status, l.title,
+         p.sku, p.name, m.external_sku, l.external_listing_id,
+         m.buffer_stock as map_buffer_stock, m.max_listing_qty as map_max_listing_qty,
+         m.inventory_sync_enabled as map_inventory_sync_enabled, l.status, l.title,
          l.selling_price::text as selling_price, l.mrp::text as mrp, l.currency, l.attributes,
          l.validation_errors, l.last_pushed_qty, l.last_published_at, l.last_inventory_push_at,
          l.status_changed_at, l.updated_at, j.id as job_id, j.job_type, j.status as job_status,

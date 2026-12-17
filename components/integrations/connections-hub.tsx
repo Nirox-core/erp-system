@@ -63,7 +63,7 @@ export function ConnectionsHub({
     return null;
   }, [catalog, openConnection]);
 
-  const createEntry = drawerCreate ?? (createConnector ? (catalog.find((c) => c.id === createConnector) ?? null) : null);
+  const createEntry = canManage ? (drawerCreate ?? (createConnector ? (catalog.find((c) => c.id === createConnector) ?? null) : null)) : null;
 
   function openConnectionDrawer(id: string) {
     const next = new URLSearchParams(searchParams.toString());
