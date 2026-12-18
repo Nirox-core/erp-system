@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useMemo, useRef, useState, useTransition } from "react";
 
+import type { ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
 import { publishListingAction, saveListingDraftAction } from "@/app/(dashboard)/integrations/actions";
+import { SkuCombobox } from "@/components/commerce/sku-combobox";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { ChannelLabel } from "@/components/integrations/channel-label";
 import { Alert } from "@/components/ui/alert";
@@ -13,7 +15,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect } from "@/components/ui/native-select";
 import { CONNECTORS } from "@/adapters/marketplace/registry";
 import type { ConnectionDTO, ConnectorCatalogEntry } from "@/lib/marketplace/dto";
 
@@ -68,6 +69,7 @@ export function CrossListingWizard({
   const router = useRouter();
   const [step, setStep] = useState(0);
   const [productId, setProductId] = useState(initialProductId ?? "");
+  const [picked, setPicked] = useState<ProductPick | null>(null);
   const [selectedConnections, setSelectedConnections] = useState<string[]>([]);
   const [overrides, setOverrides] = useState<Record<string, OverrideDraft>>({});
   const [pending, startTransition] = useTransition();
@@ -78,7 +80,7 @@ export function CrossListingWizard({
     () => connections.filter((c) => c.syncable && (c.status === "connected" || c.status === "sandbox")),
     [connections]
   );
-  const product = products.find((p) => p.id === productId) ?? null;
+  const product = products.find((p) => p.id === productId) ?? (picked?.id === productId ? picked : null);
 
   const catalogByConnector = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
 
@@ -204,24 +206,23 @@ export function CrossListingWizard({
 
         {step === 0 ? (
           <div className="space-y-3">
-            <Label htmlFor="wiz-product">{t("wizardPickSku")}</Label>
-            <NativeSelect
+            <SkuCombobox
               id="wiz-product"
-              className="min-h-11 w-full font-mono"
-              value={productId}
-              onChange={(e) => {
-                setProductId(e.target.value);
+              label={t("wizardPickSku")}
+              onPick={(hit: ProductSearchHit) => {
+                setPicked({
+                  id: hit.id,
+                  sku: hit.sku,
+                  name: hit.name,
+                  sellingPrice: hit.sellingPrice,
+                  currency: hit.currency ?? defaultCurrency,
+                });
+                setProductId(hit.id);
                 setOverrides({});
                 setSelectedConnections([]);
               }}
-            >
-              <option value="">{t("wizardSelectProduct")}</option>
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.sku} — {p.name}
-                </option>
-              ))}
-            </NativeSelect>
+            />
+            {product ? <p className="font-mono text-sm tabular-nums">{product.sku} — {product.name}</p> : null}
             <Button type="button" className="min-h-11 w-full" disabled={!productId} onClick={() => setStep(1)}>
               {tCommon("continue")}
             </Button>

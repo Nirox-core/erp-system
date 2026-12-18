@@ -9,7 +9,7 @@ import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
-import { listProducts } from "@/lib/catalog/queries";
+import { getProductDetail, listProducts } from "@/lib/catalog/queries";
 import {
   MarketplaceForbiddenError,
   getChannelListing,
@@ -34,6 +34,8 @@ export default async function IntegrationsListingsPage({ searchParams }: PagePro
   const t = await getTranslations("integrations");
   const raw = await searchParams;
   const listingId = pickOne(raw.listingId);
+  const openWizard = pickOne(raw.wizard) === "1";
+  const presetProductId = pickOne(raw.productId);
 
   let filters;
   let list;
@@ -65,7 +67,7 @@ export default async function IntegrationsListingsPage({ searchParams }: PagePro
   const catalogByConnector = new Map(catalog.map((c) => [c.id, c]));
 
   const products = canManage
-    ? await listProducts({ page: 1, pageSize: 100, kind: "simple" }).then((r) =>
+    ? await listProducts({ page: 1, pageSize: 20, kind: "simple" }).then((r) =>
         r.rows.map((p) => ({
           id: p.id,
           sku: p.sku,
@@ -75,6 +77,21 @@ export default async function IntegrationsListingsPage({ searchParams }: PagePro
         }))
       )
     : [];
+  if (canManage && openWizard && presetProductId && !products.some((product) => product.id === presetProductId)) {
+    const preset = await getProductDetail(presetProductId).catch((err: unknown) => {
+      console.error("[listings] preset product lookup failed", err);
+      return null;
+    });
+    if (preset && !preset.product.isBundle) {
+      products.unshift({
+        id: preset.product.id,
+        sku: preset.product.sku,
+        name: preset.product.name,
+        sellingPrice: preset.product.sellingPrice,
+        currency: preset.meta.currency,
+      });
+    }
+  }
 
   const historySlot =
     listingId && detail ? (
@@ -91,6 +108,8 @@ export default async function IntegrationsListingsPage({ searchParams }: PagePro
       catalog={catalog}
       products={products}
       defaultCurrency={shell.tenant.baseCurrency}
+      initialWizard={openWizard}
+      initialProductId={presetProductId ?? null}
       canManage={canManage}
       detail={detail}
       catalogByConnector={catalogByConnector}

@@ -2,20 +2,22 @@
 
 import { sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import type { z } from "zod";
+import { z } from "zod";
 
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction } from "@/lib/auth/guards";
-import type { Permission } from "@/lib/auth/rbac";
+import { can, type Permission } from "@/lib/auth/rbac";
 import { invalidInput } from "@/lib/catalog/action-helpers";
 import { withTenant } from "@/lib/db";
 import type { ActionResultWith } from "@/lib/db/errors";
 import { ordersFailure } from "@/lib/orders/action-helpers";
 import { toRpcAddress } from "@/lib/orders/dto";
 import { loadB2bBuyer, priceForDocument, tenantBaseCurrency, type BuyerContext } from "@/lib/orders/pricing";
+import { openSessionCurrency } from "@/lib/orders/queries";
 import {
   channelFetchSchema,
+  documentLineSchema,
   orderCreateSchema,
   orderSyncJobSchema,
   orderTransitionSchema,
@@ -243,5 +245,102 @@ export async function fetchChannelOrdersAction(
     return { ok: true, data };
   } catch (err) {
     return ordersFailure(err, "orders-sync-fetch");
+  }
+}
+
+const emptyToNull = (value: unknown) => (value === "" || value === undefined ? null : value);
+
+const previewSchema = z
+  .object({
+    surface: z.enum(["pos", "order"]),
+    registerId: z.preprocess(emptyToNull, z.string().uuid().nullable()),
+    currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/).optional(),
+    taxProfileId: z.preprocess(emptyToNull, z.string().uuid().nullable()),
+    b2bAccountId: z.preprocess(emptyToNull, z.string().uuid().nullable()),
+    placeOfSupply: z.preprocess(
+      emptyToNull,
+      z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{1,10}$/).nullable()
+    ),
+    reverseCharge: z.boolean().default(false),
+    lines: z.array(documentLineSchema).min(1).max(200),
+  })
+  .superRefine((v, ctx) => {
+    if (v.surface === "pos" && !v.registerId) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["registerId"], message: "required" });
+    }
+  });
+
+export type PreviewDocumentResult = {
+  currency: string;
+  subtotal: string;
+  discountTotal: string;
+  taxTotal: string;
+  roundingAdjustment: string;
+  grandTotal: string;
+  breakdown: { code: string; rate: string; amount: string }[];
+  lines: { quantity: string; unitPrice: string; discount: string; taxRate: string; taxAmount: string; lineTotal: string }[];
+};
+
+/**
+ * Live TaxEngine preview. Reads catalog prices and the tenant tax profile inside the session
+ * transaction and returns totals only — nothing is written and cost is never included.
+ */
+export async function previewDocumentAction(
+  input: z.input<typeof previewSchema>
+): Promise<ActionResultWith<PreviewDocumentResult>> {
+  const parsed = previewSchema.safeParse(input);
+  const permission: Permission = parsed.success && parsed.data.surface === "pos" ? "pos.sell" : "orders.manage";
+  const guard = await guardTenantAction(permission, "orders.preview");
+  if (!guard.ok) return guard.failure;
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  const allowPriceOverride = v.surface === "order" || can(guard.session.role, "pos.override_price");
+  try {
+    const data = await withTenant(async (tx) => {
+      const buyer: BuyerContext | null = v.b2bAccountId ? await loadB2bBuyer(tx, v.b2bAccountId) : null;
+      let currency = v.currency ?? buyer?.currency ?? null;
+      if (v.surface === "pos") {
+        if (!v.registerId) {
+          throw Object.assign(new Error("no open POS session"), { code: "OM048", detail: "session_closed" });
+        }
+        currency = await openSessionCurrency(tx, v.registerId);
+        if (!currency) {
+          throw Object.assign(new Error("no open POS session"), { code: "OM048", detail: "session_closed" });
+        }
+      }
+      currency = currency ?? (await tenantBaseCurrency(tx));
+      const priced = await priceForDocument(tx, {
+        taxProfileId: v.taxProfileId,
+        currency,
+        lines: v.lines,
+        placeOfSupply: v.placeOfSupply ?? buyer?.placeOfSupply ?? null,
+        buyerCountry: buyer?.countryCode ?? null,
+        buyerTaxId: buyer?.taxId ?? null,
+        reverseCharge: v.reverseCharge,
+        taxExempt: buyer?.taxExempt ?? false,
+        cashRounding: v.surface === "pos",
+        allowPriceOverride,
+      });
+      return {
+        currency,
+        subtotal: priced.totals.subtotal,
+        discountTotal: priced.totals.discount_total,
+        taxTotal: priced.totals.tax_total,
+        roundingAdjustment: priced.totals.rounding_adjustment,
+        grandTotal: priced.totals.grand_total,
+        breakdown: priced.breakdown.map((row) => ({ code: row.code, rate: row.rate, amount: row.amount })),
+        lines: priced.lines.map((line) => ({
+          quantity: line.quantity,
+          unitPrice: line.unit_price,
+          discount: line.discount,
+          taxRate: line.tax_rate,
+          taxAmount: line.tax_amount,
+          lineTotal: line.line_total,
+        })),
+      };
+    });
+    return { ok: true, data };
+  } catch (err) {
+    return ordersFailure(err, "orders-preview");
   }
 }

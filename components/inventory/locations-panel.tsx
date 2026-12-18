@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 
-import { createBinAction, createWarehouseAction } from "@/app/(dashboard)/catalog/actions";
+import { createBinAction, createWarehouseAction, updateBinAction, updateWarehouseAction } from "@/app/(dashboard)/catalog/actions";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
@@ -33,6 +33,7 @@ export function LocationsPanel({
   const message = useActionMessage();
   const router = useRouter();
   const [openWarehouse, setOpenWarehouse] = useState(false);
+  const [editWarehouse, setEditWarehouse] = useState<WarehouseDTO | null>(null);
   const [openBins, setOpenBins] = useState<WarehouseDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -98,6 +99,11 @@ export function LocationsPanel({
             </div>
             <div className="flex items-center gap-2">
               <StatusBadge tone="neutral">{w.isRetailStore ? tOnb("store") : tOnb("warehouse")}</StatusBadge>
+              {canManage ? (
+                <Button type="button" variant="outline" size="sm" className="min-h-11 cursor-pointer" onClick={() => setEditWarehouse(w)}>
+                  {t("editWarehouse")}
+                </Button>
+              ) : null}
               <Button type="button" variant="outline" size="sm" className="min-h-11 cursor-pointer" onClick={() => setOpenBins(w)}>
                 {t("manageBins")}
               </Button>
@@ -105,6 +111,27 @@ export function LocationsPanel({
           </li>
         ))}
       </ul>
+
+      {editWarehouse ? (
+        <WarehouseEditSheet
+          warehouse={editWarehouse}
+          pending={pending}
+          error={error}
+          onClose={() => setEditWarehouse(null)}
+          onSubmit={(body) => {
+            setError(null);
+            startTransition(async () => {
+              const result = await updateWarehouseAction(body);
+              if (!result.ok) {
+                setError(message(result));
+                return;
+              }
+              setEditWarehouse(null);
+              router.refresh();
+            });
+          }}
+        />
+      ) : null}
 
       <Sheet open={openWarehouse} onOpenChange={setOpenWarehouse}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-md">
@@ -183,9 +210,42 @@ function BinsSheet({
         {error ? <Alert variant="destructive" className="mt-4">{error}</Alert> : null}
         <ul className="mt-4 divide-y rounded-md border text-sm">
           {bins.map((b) => (
-            <li key={b.id} className="flex items-center justify-between gap-2 px-3 py-2">
-              <span className="font-mono tabular-nums">{b.code}</span>
-              {!b.isActive ? <StatusBadge tone="warning">{t("binInactive")}</StatusBadge> : null}
+            <li key={b.id} className="space-y-2 px-3 py-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono tabular-nums">{b.code}</span>
+                {!b.isActive ? <StatusBadge tone="warning">{t("binInactive")}</StatusBadge> : null}
+              </div>
+              {canManage ? (
+                <form
+                  className="grid gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const fd = new FormData(event.currentTarget);
+                    setError(null);
+                    startTransition(async () => {
+                      const result = await updateBinAction({
+                        binId: b.id,
+                        name: String(fd.get("name") ?? "") || null,
+                        isActive: fd.get("isActive") === "on",
+                      });
+                      if (!result.ok) {
+                        setError(message(result));
+                        return;
+                      }
+                      router.refresh();
+                    });
+                  }}
+                >
+                  <fieldset disabled={pending} className="grid gap-2">
+                    <Input name="name" aria-label={t("renameBin")} defaultValue={b.name ?? ""} className="min-h-11" />
+                    <label className="flex min-h-11 items-center gap-2 text-sm">
+                      <input type="checkbox" name="isActive" defaultChecked={b.isActive} className="size-4" />
+                      {t("binActive")}
+                    </label>
+                    <Button type="submit" variant="outline" className="min-h-11">{t("saveBin")}</Button>
+                  </fieldset>
+                </form>
+              ) : null}
             </li>
           ))}
           {bins.length === 0 ? <li className="px-3 py-2 text-muted-foreground">{t("noBins")}</li> : null}
@@ -220,6 +280,77 @@ function BinsSheet({
             </Button>
           </form>
         ) : null}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function WarehouseEditSheet({
+  warehouse,
+  pending,
+  error,
+  onClose,
+  onSubmit,
+}: {
+  warehouse: WarehouseDTO;
+  pending: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSubmit: (body: {
+    warehouseId: string;
+    name: string;
+    isRetailStore: boolean;
+    address: { line1: string | null; city: string | null; region: string | null; postalCode: string | null; countryCode: string | null };
+  }) => void;
+}) {
+  const t = useTranslations("catalog");
+  const address = warehouse.address;
+  const text = (key: string) => (typeof address[key] === "string" ? address[key] : "");
+  return (
+    <Sheet open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <SheetContent className="w-full overflow-y-auto sm:max-w-md">
+        <SheetHeader className="pr-8">
+          <SheetTitle>{t("editWarehouse")}</SheetTitle>
+          <SheetDescription className="font-mono tabular-nums">{warehouse.code}</SheetDescription>
+        </SheetHeader>
+        {error ? <Alert variant="destructive" className="mt-4">{error}</Alert> : null}
+        <form
+          className="mt-4 space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const fd = new FormData(event.currentTarget);
+            const value = (key: string) => String(fd.get(key) ?? "").trim() || null;
+            onSubmit({
+              warehouseId: warehouse.id,
+              name: String(fd.get("name") ?? ""),
+              isRetailStore: fd.get("isRetailStore") === "on",
+              address: {
+                line1: value("line1"),
+                city: value("city"),
+                region: value("region"),
+                postalCode: value("postalCode"),
+                countryCode: value("countryCode"),
+              },
+            });
+          }}
+        >
+          <fieldset disabled={pending} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="wh-edit-name">{t("warehouseName")}</Label>
+              <Input id="wh-edit-name" name="name" required defaultValue={warehouse.name} className="min-h-11" />
+            </div>
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input type="checkbox" name="isRetailStore" defaultChecked={warehouse.isRetailStore} className="size-4" />
+              {t("retailStore")}
+            </label>
+            <Input name="line1" aria-label={t("addressLine")} defaultValue={text("line1")} className="min-h-11" />
+            <Input name="city" aria-label={t("city")} defaultValue={text("city")} className="min-h-11" />
+            <Input name="region" aria-label={t("region")} defaultValue={text("region")} className="min-h-11" />
+            <Input name="postalCode" aria-label={t("postalCode")} defaultValue={text("postalCode")} className="min-h-11 tabular-nums" />
+            <Input name="countryCode" aria-label={t("country")} defaultValue={text("countryCode")} maxLength={2} className="min-h-11 font-mono uppercase" />
+            <Button type="submit" className="min-h-11 w-full">{t("saveWarehouse")}</Button>
+          </fieldset>
+        </form>
       </SheetContent>
     </Sheet>
   );

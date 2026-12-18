@@ -9,7 +9,15 @@ import type { ListingDTO } from "@/lib/marketplace/dto";
 
 import { ChannelLabel } from "./channel-label";
 
-export function ProductChannelsTab({ listings, canManage }: { listings: ListingDTO[]; canManage: boolean }) {
+export function ProductChannelsTab({
+  listings,
+  canManage,
+  productId,
+}: {
+  listings: ListingDTO[];
+  canManage: boolean;
+  productId?: string;
+}) {
   const t = useTranslations("integrations");
   if (listings.length === 0) {
     return (
@@ -17,7 +25,7 @@ export function ProductChannelsTab({ listings, canManage }: { listings: ListingD
         <p>{t("productNoChannels")}</p>
         {canManage ? (
           <Button type="button" className="min-h-11" asChild>
-            <Link href="/integrations/listings">{t("openWizard")}</Link>
+            <Link href={productId ? `/integrations/listings?wizard=1&productId=${productId}` : "/integrations/listings"}>{t("openWizard")}</Link>
           </Button>
         ) : null}
       </div>
@@ -34,6 +42,11 @@ export function ProductChannelsTab({ listings, canManage }: { listings: ListingD
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <ListingStatusBadge status={l.status} />
+            {canManage && productId ? (
+              <Button type="button" variant="outline" className="min-h-11" asChild>
+                <Link href={`/integrations/listings?wizard=1&productId=${productId}`}>{t("openWizard")}</Link>
+              </Button>
+            ) : null}
             <Button type="button" variant="outline" className="min-h-11" asChild>
               <Link href={`/integrations/listings?listingId=${l.id}`}>{t("viewListing")}</Link>
             </Button>

@@ -28,6 +28,8 @@ import {
   warehouseCreateSchema,
   warehouseUpdateSchema,
 } from "@/lib/catalog/schemas";
+import { CatalogForbiddenError, findProductByCode, listProducts, listStockLevels } from "@/lib/catalog/queries";
+import type { ProductDTO } from "@/lib/catalog/dto";
 import { toCm, toKg } from "@/lib/catalog/units";
 import { withTenant, type DbTx } from "@/lib/db";
 import type { ActionResult, ActionResultWith } from "@/lib/db/errors";
@@ -620,4 +622,108 @@ export async function updateBinAction(input: z.input<typeof binUpdateSchema>): P
   }
   revalidateCatalog();
   return { ok: true };
+}
+
+export type ProductSearchHit = {
+  id: string;
+  sku: string;
+  name: string;
+  barcode: string | null;
+  sellingPrice: string | null;
+  currency: string | null;
+  available: string;
+  uom: string;
+  isBundle: boolean;
+};
+
+const productSearchSchema = z.object({
+  q: z.string().trim().min(1).max(80),
+  warehouseId: z.preprocess(
+    (value) => (value === "" || value === undefined ? undefined : value),
+    z.string().uuid().optional()
+  ),
+});
+
+function toSearchHit(product: ProductDTO, currency: string | null, available?: string): ProductSearchHit {
+  return {
+    id: product.id,
+    sku: product.sku,
+    name: product.name,
+    barcode: product.barcode,
+    sellingPrice: product.sellingPrice,
+    currency,
+    available: available ?? product.stock.available,
+    uom: product.uom,
+    isBundle: product.isBundle,
+  };
+}
+
+async function availabilityFor(
+  warehouseId: string | undefined,
+  q: string,
+  productIds: string[]
+): Promise<Map<string, string>> {
+  if (!warehouseId || productIds.length === 0) return new Map();
+  const levels = await listStockLevels({ q, warehouseId, page: 1, pageSize: 50 });
+  const wanted = new Set(productIds);
+  const map = new Map<string, string>();
+  for (const row of levels.rows) {
+    if (wanted.has(row.productId)) map.set(row.productId, row.available);
+  }
+  return map;
+}
+
+/** Server-side SKU / name search for comboboxes. Cost and margin are never returned. */
+export async function searchProductsAction(
+  input: z.input<typeof productSearchSchema>
+): Promise<ActionResultWith<ProductSearchHit[]>> {
+  const guard = await guardTenantAction("catalog.view", "catalog.search");
+  if (!guard.ok) return guard.failure;
+  const parsed = productSearchSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  try {
+    const list = await listProducts({ q: parsed.data.q, page: 1, pageSize: 20 });
+    const stock = await availabilityFor(
+      parsed.data.warehouseId,
+      parsed.data.q,
+      list.rows.map((row) => row.id)
+    );
+    return {
+      ok: true,
+      data: list.rows.map((row) => toSearchHit(row, list.meta.currency, stock.get(row.id))),
+    };
+  } catch (err) {
+    if (err instanceof CatalogForbiddenError) return { ok: false, error: "forbidden" };
+    console.error("[catalog-search] lookup failed", err);
+    throw err;
+  }
+}
+
+const lookupSchema = z.object({
+  code: z.string().trim().min(1).max(128),
+  warehouseId: z.preprocess(
+    (value) => (value === "" || value === undefined ? undefined : value),
+    z.string().uuid().optional()
+  ),
+});
+
+/** Exact barcode or SKU lookup for the POS scanner and order lines. */
+export async function lookupProductAction(
+  input: z.input<typeof lookupSchema>
+): Promise<ActionResultWith<ProductSearchHit | null>> {
+  const guard = await guardTenantAction("catalog.view", "catalog.lookup");
+  if (!guard.ok) return guard.failure;
+  const parsed = lookupSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  try {
+    const product = await findProductByCode(parsed.data.code);
+    if (!product) return { ok: true, data: null };
+    const stock = await availabilityFor(parsed.data.warehouseId, product.sku, [product.id]);
+    const meta = await listProducts({ q: product.sku, page: 1, pageSize: 1 });
+    return { ok: true, data: toSearchHit(product, meta.meta.currency, stock.get(product.id)) };
+  } catch (err) {
+    if (err instanceof CatalogForbiddenError) return { ok: false, error: "forbidden" };
+    console.error("[catalog-lookup] lookup failed", err);
+    throw err;
+  }
 }

@@ -12,7 +12,7 @@ import {
 import { Columns3, Wand2 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 
 import {
   deactivateListingAction,
@@ -56,6 +56,8 @@ export function ListingsWorkbench({
   catalog,
   products,
   defaultCurrency,
+  initialWizard = false,
+  initialProductId = null,
   canManage,
   detail,
   catalogByConnector,
@@ -67,6 +69,8 @@ export function ListingsWorkbench({
   catalog: ConnectorCatalogEntry[];
   products: ProductPick[];
   defaultCurrency: string | null;
+  initialWizard?: boolean;
+  initialProductId?: string | null;
   canManage: boolean;
   detail: ListingDTO | null;
   catalogByConnector: Map<string, ConnectorCatalogEntry>;
@@ -83,7 +87,10 @@ export function ListingsWorkbench({
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const [actionError, setActionError] = useState<string | null>(null);
   const [rowFeedback, setRowFeedback] = useState<Record<string, string>>({});
-  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(initialWizard);
+  useEffect(() => {
+    if (initialWizard) setWizardOpen(true);
+  }, [initialWizard, initialProductId]);
 
   const listingId = searchParams.get("listingId");
 
@@ -371,11 +378,13 @@ export function ListingsWorkbench({
       <ListingsPager list={list} pushFilters={pushFilters} t={t} locale={locale} />
 
       <CrossListingWizard
+        key={initialProductId ?? "wizard"}
         open={wizardOpen}
         onOpenChange={setWizardOpen}
         connections={connections}
         catalog={catalog}
         products={products}
+        initialProductId={initialProductId}
         defaultCurrency={defaultCurrency}
       />
 

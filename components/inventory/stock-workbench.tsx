@@ -31,6 +31,8 @@ import type { StockLevelFilters } from "@/lib/catalog/schemas";
 import { formatNumber } from "@/lib/format";
 
 import { LocationsPanel } from "./locations-panel";
+import { ReorderSheet } from "./reorder-sheet";
+import { ReturnSheet } from "./return-sheet";
 import { StockAdjustSheet } from "./stock-adjust-sheet";
 import { TransferSheet } from "./transfer-sheet";
 
@@ -42,6 +44,7 @@ export function StockWorkbench({
   filters,
   canAdjust,
   canManageLocations,
+  canReorder,
   canExport,
   warehouseUsage,
   inTransitTransfers,
@@ -52,6 +55,7 @@ export function StockWorkbench({
   filters: StockLevelFilters;
   canAdjust: boolean;
   canManageLocations: boolean;
+  canReorder: boolean;
   canExport: boolean;
   warehouseUsage: UsageHint;
   inTransitTransfers: Awaited<ReturnType<typeof import("@/lib/catalog/queries").listTransfers>>;
@@ -63,6 +67,8 @@ export function StockWorkbench({
   const searchParams = useSearchParams();
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const [adjustTarget, setAdjustTarget] = useState<StockLevelDTO | null>(null);
+  const [returnTarget, setReturnTarget] = useState<StockLevelDTO | null>(null);
+  const [reorderTarget, setReorderTarget] = useState<StockLevelDTO | null>(null);
   const [transferSeed, setTransferSeed] = useState<StockLevelDTO | null>(null);
   const [receiveTransfer, setReceiveTransfer] = useState<
     (typeof inTransitTransfers)[number] | null
@@ -168,13 +174,21 @@ export function StockWorkbench({
                     <ArrowRightLeft className="size-4" aria-hidden="true" />
                     {t("transferStock")}
                   </Button>
+                  <Button type="button" size="sm" variant="outline" className="min-h-11 cursor-pointer" onClick={() => setReturnTarget(row.original)}>
+                    {t("recordReturn")}
+                  </Button>
+                  {canReorder ? (
+                    <Button type="button" size="sm" variant="outline" className="min-h-11 cursor-pointer" onClick={() => setReorderTarget(row.original)}>
+                      {t("reorderSettings")}
+                    </Button>
+                  ) : null}
                 </div>
               ),
             } satisfies ColumnDef<StockLevelDTO>,
           ]
         : []),
     ],
-    [canAdjust, locale, t]
+    [canAdjust, canReorder, locale, t]
   );
 
   const table = useReactTable({
@@ -397,6 +411,15 @@ export function StockWorkbench({
           setReceiveTransfer(null);
         }}
       />
+      {returnTarget ? <ReturnSheet key={returnTarget.productId + returnTarget.warehouseId} target={returnTarget} onClose={() => setReturnTarget(null)} /> : null}
+      {reorderTarget ? (
+        <ReorderSheet
+          key={reorderTarget.productId + reorderTarget.warehouseId}
+          target={reorderTarget}
+          bins={binsByWarehouse[reorderTarget.warehouseId] ?? []}
+          onClose={() => setReorderTarget(null)}
+        />
+      ) : null}
     </div>
   );
 }

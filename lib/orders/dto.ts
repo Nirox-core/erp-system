@@ -69,6 +69,8 @@ export type OrderListItem = {
   placedAt: string;
   slaDueAt: string | null;
   stockShort: boolean;
+  /** Newest non-deleted invoice for this order, when the caller can see invoices. */
+  latestInvoiceId: string | null;
   updatedAt: string;
 };
 
@@ -301,7 +303,15 @@ export type ExchangeRateDto = {
 export type OrderListFilters = {
   status?: string;
   channel?: string;
+  paymentType?: string;
+  /** `due_soon` = dispatch deadline inside 4 hours; `overdue` = deadline already passed. */
+  sla?: "due_soon" | "overdue";
   q?: string;
   page: number;
   pageSize: number;
+};
+
+export type CreditNoteListItem = CreditNoteDto & {
+  invoiceNumber: string;
+  buyerName: string | null;
 };

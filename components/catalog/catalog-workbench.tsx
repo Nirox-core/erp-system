@@ -57,6 +57,7 @@ export function CatalogWorkbench({
   pickerProducts,
   historySlot,
   channelsSlot,
+  variantOf,
 }: {
   list: ProductListResult;
   facets: Facets;
@@ -72,6 +73,7 @@ export function CatalogWorkbench({
   pickerProducts: PickerProduct[];
   historySlot: React.ReactNode;
   channelsSlot: React.ReactNode | null;
+  variantOf?: string | null;
 }) {
   const t = useTranslations("catalog");
   const tCommon = useTranslations("common");
@@ -494,7 +496,7 @@ export function CatalogWorkbench({
 
       {/* Keyed by target: the drawer's form state (bundle lines, units, alerts) is seeded from `detail`. */}
       <ProductDrawer
-        key={openNew ? "new" : (openProductId ?? "closed")}
+        key={openNew ? `new-${variantOf ?? ""}` : (openProductId ?? "closed")}
         open={drawerOpen}
         mode={openNew ? "create" : openProductId ? "edit" : "closed"}
         meta={list.meta}
@@ -506,6 +508,7 @@ export function CatalogWorkbench({
         pickerProducts={pickerProducts}
         historySlot={historySlot}
         channelsSlot={channelsSlot}
+        variantParentId={variantOf}
         onClose={closeDrawer}
       />
     </div>

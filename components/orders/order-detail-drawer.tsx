@@ -1,0 +1,266 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useLocale, useTranslations } from "next-intl";
+import { useRef, useState, useTransition } from "react";
+
+import { transitionOrderAction } from "@/app/(dashboard)/orders/actions";
+import { useActionErrorToast } from "@/components/ui/toaster";
+import { useActionMessage } from "@/components/settings/use-action-message";
+import { orderStatusTone, StatusBadge } from "@/components/status-badge";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Textarea } from "@/components/ui/textarea";
+import { newIdempotencyKey } from "@/components/commerce/idempotency";
+import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
+import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
+import type { OrderDetail } from "@/lib/orders/dto";
+import { ORDER_TRANSITIONS, type OrderStatus } from "@/lib/orders/schemas";
+
+import { orderTags } from "./urgency";
+
+function formatAddress(address: OrderDetail["shippingAddress"]): string {
+  if (!address) return "";
+  return [address.line1, address.line2, address.city, address.region, address.postalCode, address.countryCode]
+    .filter((part) => part && part.trim())
+    .join(", ");
+}
+
+function isOrderStatus(value: string): value is OrderStatus {
+  return value in ORDER_TRANSITIONS;
+}
+
+export function OrderDetailDrawer({
+  order,
+  nowMs,
+  canManage,
+  canFulfil,
+  canDocuments,
+  canViewMoney,
+  historySlot,
+  onClose,
+}: {
+  order: OrderDetail;
+  nowMs: number;
+  canManage: boolean;
+  canFulfil: boolean;
+  canDocuments: boolean;
+  canViewMoney: boolean;
+  historySlot: React.ReactNode;
+  onClose: () => void;
+}) {
+  const t = useTranslations("orders");
+  const tChannels = useTranslations("channels");
+  const tCommon = useTranslations("common");
+  const message = useActionMessage();
+  const reportError = useActionErrorToast();
+  const locale = useLocale();
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const idempotencyKey = useRef(newIdempotencyKey());
+  const tags = orderTags(order, nowMs);
+  const nextStatuses = isOrderStatus(order.status) ? ORDER_TRANSITIONS[order.status] : [];
+  const allowed = nextStatuses.filter((status) => {
+    if (status === "confirmed" || status === "cancelled") return canManage;
+    return canFulfil;
+  });
+
+  function onTransition(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const fd = new FormData(form);
+    setError(null);
+    setNotice(null);
+    startTransition(async () => {
+      const result = await transitionOrderAction({
+        orderId: order.id,
+        toStatus: String(fd.get("toStatus") ?? "") as "confirmed" | "packed" | "shipped" | "delivered" | "cancelled" | "return_rto",
+        expectedUpdatedAt: order.updatedAt,
+        reason: String(fd.get("reason") ?? "") || null,
+        returnCondition: (String(fd.get("returnCondition") ?? "") || null) as "resellable" | "damaged" | null,
+        carrier: String(fd.get("carrier") ?? "") || null,
+        trackingNumber: String(fd.get("trackingNumber") ?? "") || null,
+        idempotencyKey: idempotencyKey.current,
+      });
+      if (!result.ok) {
+        setError(message(result));
+        reportError(result);
+        return;
+      }
+      idempotencyKey.current = newIdempotencyKey();
+      setNotice(result.data.replayed ? t("replayed") : t("statusSaved"));
+      router.refresh();
+    });
+  }
+
+  const timeline: { label: string; at: string | null }[] = [
+    { label: t("timelinePlaced"), at: order.placedAt },
+    { label: t("timelineConfirmed"), at: order.confirmedAt },
+    { label: t("timelinePacked"), at: order.packedAt },
+    { label: t("timelineShipped"), at: order.shippedAt },
+    { label: t("timelineDelivered"), at: order.deliveredAt },
+    { label: t("timelineCancelled"), at: order.cancelledAt },
+    { label: t("timelineReturned"), at: order.returnedAt },
+  ];
+
+  return (
+    <Sheet open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+        <SheetHeader className="pr-8">
+          <SheetTitle className="font-mono tabular-nums">{order.orderNumber ?? order.externalOrderId ?? t("untitled")}</SheetTitle>
+          <SheetDescription>{tChannels(channelKey(order.channel))}</SheetDescription>
+        </SheetHeader>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <StatusBadge tone={orderStatusTone(order.status)}>{t(`status.${orderStatusKey(order.status)}`)}</StatusBadge>
+          {tags.includes("sla") ? <StatusBadge tone="warning">{t("tagSla")}</StatusBadge> : null}
+          {tags.includes("overdue") ? <StatusBadge tone="danger">{t("tagOverdue")}</StatusBadge> : null}
+          {tags.includes("cod") ? <StatusBadge tone="info">{t("tagCod")}</StatusBadge> : null}
+          {order.stockShort ? <StatusBadge tone="danger">{t("stockShort")}</StatusBadge> : null}
+        </div>
+        {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
+        {notice ? <Alert variant="success" className="mt-3">{notice}</Alert> : null}
+
+        <section className="mt-4 space-y-2">
+          <h3 className="text-sm font-medium">{t("lines")}</h3>
+          <ul className="divide-y rounded-md border text-sm">
+            {order.items.map((line) => (
+              <li key={line.id} className="space-y-1 px-3 py-2">
+                <div className="flex justify-between gap-3">
+                  <span>
+                    <span className="font-mono tabular-nums">{line.sku ?? "—"}</span> · {line.name}
+                  </span>
+                  <span className="tabular-nums">{formatNumber(line.quantity, locale)}</span>
+                </div>
+                {canViewMoney ? (
+                  <p className="tabular-nums text-muted-foreground">
+                    {formatMoney(line.unitPrice, order.currency, locale)} · {t("tax")} {formatMoney(line.taxAmount, order.currency, locale)} · {formatMoney(line.lineTotal, order.currency, locale)}
+                  </p>
+                ) : (
+                  <p className="tabular-nums text-muted-foreground">
+                    {t("reserved")} {formatNumber(line.reservedQty, locale)} · {t("fulfilled")} {formatNumber(line.fulfilledQty, locale)}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="mt-4">
+          <h3 className="text-sm font-medium">{t("timeline")}</h3>
+          <ol className="mt-2 space-y-1 text-sm">
+            {timeline.filter((step) => step.at).map((step) => (
+              <li key={step.label} className="flex justify-between gap-3">
+                <span>{step.label}</span>
+                <time className="tabular-nums text-muted-foreground" dateTime={step.at ?? undefined}>
+                  {formatDateTime(step.at, locale)}
+                </time>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        {canViewMoney ? (
+          <section className="mt-4 space-y-1 text-sm">
+            <h3 className="font-medium">{t("paymentSummary")}</h3>
+            <p className="flex justify-between tabular-nums"><span>{t("subtotal")}</span><span>{formatMoney(order.subtotal, order.currency, locale)}</span></p>
+            <p className="flex justify-between tabular-nums"><span>{t("discount")}</span><span>{formatMoney(order.discountTotal, order.currency, locale)}</span></p>
+            <p className="flex justify-between tabular-nums"><span>{t("tax")}</span><span>{formatMoney(order.taxTotal, order.currency, locale)}</span></p>
+            <p className="flex justify-between font-medium tabular-nums"><span>{t("grandTotal")}</span><span>{formatMoney(order.grandTotal, order.currency, locale)}</span></p>
+            {order.baseCurrency && order.baseCurrency !== order.currency ? (
+              <p className="flex justify-between tabular-nums text-muted-foreground">
+                <span>{t("baseTotal", { currency: order.baseCurrency })}</span>
+                <span>{formatMoney(order.baseGrandTotal, order.baseCurrency, locale)}</span>
+              </p>
+            ) : null}
+            <h4 className="pt-2 font-medium">{t("taxBreakdown")}</h4>
+            <ul>
+              {order.items.flatMap((line) => line.taxComponents ?? []).map((part, index) => (
+                <li key={`${part.code}-${index}`} className="flex justify-between tabular-nums">
+                  <span>{part.code} · {part.rate}</span>
+                  <span>{formatMoney(part.amount, order.currency, locale)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        <section className="mt-4 space-y-2">
+          <h3 className="text-sm font-medium">{t("linkedInvoices")}</h3>
+          {order.invoices.length === 0 ? <p className="text-sm text-muted-foreground">{t("noInvoices")}</p> : (
+            <ul className="divide-y rounded-md border text-sm">
+              {order.invoices.map((invoice) => (
+                <li key={invoice.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                  <span className="font-mono tabular-nums">{invoice.invoiceNumber}</span>
+                  {canViewMoney ? (
+                    <a className="inline-flex min-h-11 items-center underline" href={`/invoices/${invoice.id}/pdf?format=a4`}>
+                      {t("printInvoice")}
+                    </a>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {canDocuments ? (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" className="min-h-11" asChild>
+                <a href={`/orders/${order.id}/documents/picklist`}>{t("picklist")}</a>
+              </Button>
+              <Button variant="outline" className="min-h-11" asChild>
+                <a href={`/orders/${order.id}/documents/packing_slip`}>{t("packingSlip")}</a>
+              </Button>
+            </div>
+          ) : null}
+        </section>
+
+        <p className="mt-4 text-sm text-muted-foreground">{formatAddress(order.shippingAddress) || t("noAddress")}</p>
+        {order.notes ? <p className="mt-2 text-sm">{order.notes}</p> : null}
+
+        {allowed.length > 0 ? (
+          <form onSubmit={onTransition} className="mt-4 space-y-3">
+            <fieldset disabled={pending} className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="order-next">{t("moveTo")}</Label>
+                <NativeSelect id="order-next" name="toStatus" className="min-h-11" defaultValue={allowed[0]}>
+                  {allowed.map((status) => (
+                    <option key={status} value={status}>{t(`status.${orderStatusKey(status)}`)}</option>
+                  ))}
+                </NativeSelect>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="order-reason">{t("reason")}</Label>
+                <Textarea id="order-reason" name="reason" className="min-h-11" />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="order-condition">{t("returnCondition")}</Label>
+                <NativeSelect id="order-condition" name="returnCondition" className="min-h-11" defaultValue="">
+                  <option value="">{t("notRequired")}</option>
+                  <option value="resellable">{t("resellable")}</option>
+                  <option value="damaged">{t("damaged")}</option>
+                </NativeSelect>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="order-carrier">{t("carrier")}</Label>
+                  <Input id="order-carrier" name="carrier" className="min-h-11" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="order-tracking">{t("tracking")}</Label>
+                  <Input id="order-tracking" name="trackingNumber" className="min-h-11 font-mono tabular-nums" />
+                </div>
+              </div>
+              <Button type="submit" className="min-h-11 w-full">{pending ? tCommon("saving") : t("applyStatus")}</Button>
+            </fieldset>
+          </form>
+        ) : null}
+
+        <div className="mt-6">{historySlot}</div>
+      </SheetContent>
+    </Sheet>
+  );
+}

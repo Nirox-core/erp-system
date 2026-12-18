@@ -29,8 +29,9 @@ export default async function CatalogPage({ searchParams }: PageProps) {
   const session = await requirePagePermission("catalog.view", "/catalog");
   const t = await getTranslations("catalog");
   const raw = await searchParams;
-  const productId = pickOne(raw.productId);
   const openNew = pickOne(raw.new) === "1";
+  const variantOf = openNew ? pickOne(raw.variantOf) : undefined;
+  const productId = openNew ? undefined : pickOne(raw.productId);
 
   let filters;
   let list;
@@ -97,7 +98,9 @@ export default async function CatalogPage({ searchParams }: PageProps) {
   if (productId && detail) {
     try {
       const listings = await listProductChannelListings(productId);
-      channelsSlot = <ProductChannelsTab listings={listings} canManage={can(session.role, "listings.manage")} />;
+      channelsSlot = (
+        <ProductChannelsTab listings={listings} canManage={can(session.role, "listings.manage")} productId={productId} />
+      );
     } catch (err) {
       if (!(err instanceof MarketplaceForbiddenError)) {
         console.error("[catalog] product channel listings failed", err);
@@ -122,6 +125,7 @@ export default async function CatalogPage({ searchParams }: PageProps) {
         pickerProducts={pickerProducts}
         historySlot={historySlot}
         channelsSlot={channelsSlot}
+        variantOf={variantOf ?? null}
       />
     </div>
   );

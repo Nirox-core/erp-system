@@ -4,6 +4,10 @@ export type NavKey =
   | "dashboard"
   | "catalog"
   | "inventory"
+  | "orders"
+  | "pos"
+  | "b2b"
+  | "invoices"
   | "integrations"
   | "workspace"
   | "team"
@@ -22,6 +26,10 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "dashboard", href: "/dashboard", permission: "dashboard.view", group: "main" },
   { key: "catalog", href: "/catalog", permission: "catalog.view", group: "main" },
   { key: "inventory", href: "/inventory", permission: "inventory.view", group: "main" },
+  { key: "orders", href: "/orders", permission: "orders.view", group: "main" },
+  { key: "pos", href: "/pos", permission: "pos.sell", group: "main" },
+  { key: "b2b", href: "/b2b", permission: "b2b.view", group: "main" },
+  { key: "invoices", href: "/invoices", permission: "invoices.view", group: "main" },
   { key: "integrations", href: "/integrations", permission: "channels.view", group: "main" },
   { key: "workspace", href: "/settings", permission: "settings.view", group: "settings" },
   { key: "team", href: "/settings/team", permission: "members.view", group: "settings" },

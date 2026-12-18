@@ -1,0 +1,125 @@
+import { forbidden } from "next/navigation";
+import { getTranslations } from "next-intl/server";
+import { Suspense } from "react";
+import { z } from "zod";
+
+import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
+import { OrdersWorkbench } from "@/components/orders/orders-workbench";
+import { Alert } from "@/components/ui/alert";
+import { Skeleton } from "@/components/ui/skeleton";
+import { requirePagePermission } from "@/lib/auth/guards";
+import { can } from "@/lib/auth/rbac";
+import { CatalogForbiddenError, listTaxProfileOptions, listWarehouses } from "@/lib/catalog/queries";
+import { MarketplaceForbiddenError, listChannelConnections } from "@/lib/marketplace/queries";
+import { listB2bAccounts } from "@/lib/orders/queries";
+import { OrdersForbiddenError, getOrder, listOrders } from "@/lib/orders/queries";
+import { ORDER_CHANNELS, ORDER_STATUSES, PAYMENT_TYPES } from "@/lib/orders/schemas";
+import { getShellData } from "@/lib/tenant/queries";
+
+export const dynamic = "force-dynamic";
+
+const optional = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) || undefined;
+
+const filtersSchema = z.object({
+  status: z.enum(ORDER_STATUSES).optional(),
+  channel: z.enum(ORDER_CHANNELS).optional(),
+  paymentType: z.enum(PAYMENT_TYPES).optional(),
+  sla: z.enum(["due_soon", "overdue"]).optional(),
+  q: z.string().trim().max(200).optional(),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export default async function OrdersPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const session = await requirePagePermission("orders.view", "/orders");
+  const t = await getTranslations("orders");
+  const raw = await searchParams;
+  const openNew = optional(raw.new) === "1";
+  const orderId = openNew ? undefined : optional(raw.orderId);
+
+  let filters;
+  try {
+    filters = filtersSchema.parse({
+      status: optional(raw.status),
+      channel: optional(raw.channel),
+      paymentType: optional(raw.paymentType),
+      sla: optional(raw.sla),
+      q: optional(raw.q),
+      page: optional(raw.page),
+      pageSize: optional(raw.pageSize),
+    });
+  } catch {
+    return <Alert variant="destructive">{t("invalidFilters")}</Alert>;
+  }
+
+  let list;
+  try {
+    list = await listOrders(filters);
+  } catch (err) {
+    if (err instanceof OrdersForbiddenError) forbidden();
+    throw err;
+  }
+
+  const canManage = can(session.role, "orders.manage");
+  const detail = orderId ? await getOrder(orderId) : null;
+  if (orderId && !detail) return <Alert variant="destructive">{t("notFound")}</Alert>;
+
+  const [warehouses, accounts, taxProfiles, connections, shell] = await Promise.all([
+    listWarehouses().catch((err: unknown) => {
+      if (err instanceof CatalogForbiddenError) return [];
+      throw err;
+    }),
+    canManage
+      ? listB2bAccounts().catch((err: unknown) => {
+          if (err instanceof OrdersForbiddenError) return [];
+          throw err;
+        })
+      : Promise.resolve([]),
+    canManage
+      ? listTaxProfileOptions().catch((err: unknown) => {
+          if (err instanceof CatalogForbiddenError) return [];
+          console.error("[orders] tax profiles failed", err);
+          return [];
+        })
+      : Promise.resolve([]),
+    listChannelConnections().catch((err: unknown) => {
+      if (err instanceof MarketplaceForbiddenError) return [];
+      throw err;
+    }),
+    getShellData(),
+  ]);
+
+  const historySlot = detail ? (
+    <Suspense fallback={<Skeleton className="h-16 w-full" />}>
+      <EntityHistoryTab entityType="order" entityId={detail.id} />
+    </Suspense>
+  ) : null;
+
+  return (
+    <div className="mx-auto w-full max-w-7xl">
+      <OrdersWorkbench
+        rows={list.rows}
+        total={list.total}
+        filters={filters}
+        nowMs={Date.now()}
+        canManage={canManage}
+        canFulfil={can(session.role, "orders.fulfil")}
+        canDocuments={can(session.role, "orders.documents")}
+        canViewMoney={can(session.role, "orders.view_money")}
+        detail={detail}
+        openNew={openNew}
+        presetAccountId={optional(raw.accountId) ?? null}
+        warehouses={warehouses}
+        accounts={accounts}
+        taxProfiles={taxProfiles}
+        connections={connections}
+        sandbox={shell.tenant.sandboxMode}
+        historySlot={historySlot}
+      />
+    </div>
+  );
+}

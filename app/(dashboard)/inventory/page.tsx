@@ -75,6 +75,7 @@ export default async function InventoryPage({ searchParams }: PageProps) {
       filters={filters}
       canAdjust={can(session.role, "inventory.adjust")}
       canManageLocations={can(session.role, "locations.manage")}
+      canReorder={can(session.role, "inventory.settings")}
       canExport={can(session.role, "inventory.export")}
       warehouseUsage={warehouseUsage}
       inTransitTransfers={inTransitTransfers}

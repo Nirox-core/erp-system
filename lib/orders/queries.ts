@@ -11,6 +11,7 @@ import {
   fromDbAddress,
   type B2bAccountDto,
   type CreditNoteDto,
+  type CreditNoteListItem,
   type DocumentSeriesDto,
   type ExchangeRateDto,
   type InvoiceDetail,
@@ -26,7 +27,7 @@ import {
   type PosSessionDto,
   type TaxComponentDto,
 } from "./dto";
-import { ORDER_CHANNELS, ORDER_STATUSES } from "./schemas";
+import { ORDER_CHANNELS, ORDER_STATUSES, PAYMENT_TYPES } from "./schemas";
 
 export class OrdersForbiddenError extends Error {
   readonly permission: Permission;
@@ -89,13 +90,19 @@ type OrderRow = {
   placed_at: DbTimestamp;
   sla_due_at: DbTimestamp | null;
   stock_short: boolean;
+  latest_invoice_id: string | null;
   updated_at: DbTimestamp;
 };
 
 const ORDER_LIST_COLUMNS = sql`
   o.id, o.order_number, o.external_order_id, o.channel, o.source, o.status, o.payment_status,
   o.payment_type, o.customer_name, o.currency::text as currency, o.grand_total::text as grand_total,
-  coalesce(o.placed_at, o.created_at) as placed_at, o.sla_due_at, o.stock_short, o.updated_at`;
+  coalesce(o.placed_at, o.created_at) as placed_at, o.sla_due_at, o.stock_short,
+  (select inv.id from public.invoices inv
+    where inv.order_id = o.id and inv.deleted_at is null
+    order by coalesce(inv.issued_at, inv.created_at) desc, inv.id
+    limit 1) as latest_invoice_id,
+  o.updated_at`;
 
 function toOrderListItem(r: OrderRow, canViewMoney: boolean): OrderListItem {
   return {
@@ -113,6 +120,7 @@ function toOrderListItem(r: OrderRow, canViewMoney: boolean): OrderListItem {
     placedAt: toIso(r.placed_at),
     slaDueAt: iso(r.sla_due_at),
     stockShort: r.stock_short,
+    latestInvoiceId: r.latest_invoice_id,
     updatedAt: toIso(r.updated_at),
   };
 }
@@ -124,6 +132,21 @@ export async function listOrders(
     const conds: SQL[] = [sql`o.deleted_at is null`];
     if (f.status && (ORDER_STATUSES as readonly string[]).includes(f.status)) conds.push(sql`o.status = ${f.status}`);
     if (f.channel && (ORDER_CHANNELS as readonly string[]).includes(f.channel)) conds.push(sql`o.channel = ${f.channel}`);
+    if (f.paymentType && (PAYMENT_TYPES as readonly string[]).includes(f.paymentType)) {
+      conds.push(sql`o.payment_type = ${f.paymentType}`);
+    }
+    if (f.sla === "due_soon") {
+      conds.push(sql`
+        o.sla_due_at is not null and o.sla_due_at > now() and o.sla_due_at <= now() + interval '4 hours'
+        and o.status not in ('cancelled', 'delivered', 'return_rto')
+      `);
+    }
+    if (f.sla === "overdue") {
+      conds.push(sql`
+        o.sla_due_at is not null and o.sla_due_at < now()
+        and o.status not in ('cancelled', 'delivered', 'return_rto')
+      `);
+    }
     const q = f.q?.trim();
     if (q) {
       const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
@@ -354,30 +377,51 @@ export type InvoiceListFilters = {
   from?: string;
   to?: string;
   q?: string;
+  b2bAccountId?: string;
+  /** Due date has passed and a balance remains. */
+  overdue?: boolean;
   page: number;
   pageSize: number;
 };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function invoiceConds(f: InvoiceListFilters): SQL[] {
+  const conds: SQL[] = [];
+  if (f.status && /^[a-z_]{1,20}$/.test(f.status)) conds.push(sql`i.status = ${f.status}`);
+  if (f.source === "marketplace") conds.push(sql`i.source = 'marketplace'`);
+  if (f.source === "erp") conds.push(sql`i.source <> 'marketplace'`);
+  if (f.from && DATE.test(f.from)) conds.push(sql`coalesce(i.issued_at, i.created_at) >= ${f.from}::date`);
+  if (f.to && DATE.test(f.to)) conds.push(sql`coalesce(i.issued_at, i.created_at) < ${f.to}::date + 1`);
+  if (f.b2bAccountId && UUID_RE.test(f.b2bAccountId)) conds.push(sql`i.b2b_account_id = ${f.b2bAccountId}::uuid`);
+  if (f.overdue) {
+    conds.push(sql`i.due_date < current_date and i.balance_due > 0 and i.status not in ('void', 'paid')`);
+  }
+  const q = f.q?.trim();
+  if (q) {
+    const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+    conds.push(sql`(i.invoice_number ilike ${like} or i.buyer->>'name' ilike ${like})`);
+  }
+  return conds;
+}
+
 export async function listInvoices(
   f: InvoiceListFilters
-): Promise<{ rows: InvoiceListItem[]; page: number; pageSize: number }> {
+): Promise<{ rows: InvoiceListItem[]; total: number; page: number; pageSize: number }> {
   return withOrdersRead("invoices.view", async (tx) => {
-    const conds: SQL[] = [];
-    if (f.status && /^[a-z_]{1,20}$/.test(f.status)) conds.push(sql`i.status = ${f.status}`);
-    if (f.source === "marketplace") conds.push(sql`i.source = 'marketplace'`);
-    if (f.source === "erp") conds.push(sql`i.source <> 'marketplace'`);
-    if (f.from && DATE.test(f.from)) conds.push(sql`coalesce(i.issued_at, i.created_at) >= ${f.from}::date`);
-    if (f.to && DATE.test(f.to)) conds.push(sql`coalesce(i.issued_at, i.created_at) < ${f.to}::date + 1`);
-    const q = f.q?.trim();
-    if (q) {
-      const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-      conds.push(sql`(i.invoice_number ilike ${like} or i.buyer->>'name' ilike ${like})`);
-    }
+    const conds = invoiceConds(f);
+    const where = sql.join([sql`i.deleted_at is null`, ...conds], sql` and `);
     const pageSize = Math.min(Math.max(f.pageSize, 1), 100);
     const page = Math.max(f.page, 1);
-    return { rows: await queryInvoices(tx, conds, pageSize, (page - 1) * pageSize), page, pageSize };
+    const total = await tx.execute<{ n: number }>(sql`select count(*)::int as n from public.invoices i where ${where}`);
+    return {
+      rows: await queryInvoices(tx, conds, pageSize, (page - 1) * pageSize),
+      total: total[0]?.n ?? 0,
+      page,
+      pageSize,
+    };
   });
 }
 
@@ -595,6 +639,78 @@ export async function listCreditNotes(tx: DbTx, conds: SQL[], limit = 200): Prom
     issuedAt: iso(c.issued_at),
     hasPdf: c.has_pdf,
   }));
+}
+
+export async function listCreditNoteRegister(f: {
+  q?: string;
+  page: number;
+  pageSize: number;
+}): Promise<{ rows: CreditNoteListItem[]; total: number; page: number; pageSize: number }> {
+  return withOrdersRead("invoices.view", async (tx) => {
+    const conds: SQL[] = [sql`i.deleted_at is null`];
+    const q = f.q?.trim();
+    if (q) {
+      const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+      conds.push(sql`(c.credit_number ilike ${like} or i.invoice_number ilike ${like} or i.buyer->>'name' ilike ${like})`);
+    }
+    const where = sql.join(conds, sql` and `);
+    const pageSize = Math.min(Math.max(f.pageSize, 1), 100);
+    const page = Math.max(f.page, 1);
+    const rows = await tx.execute<{
+      id: string;
+      credit_number: string;
+      invoice_id: string;
+      invoice_number: string;
+      buyer_name: string | null;
+      status: string;
+      source: string;
+      currency: string;
+      subtotal: string;
+      tax_total: string;
+      amount: string;
+      reason: string | null;
+      restocked: boolean;
+      issued_at: DbTimestamp | null;
+      has_pdf: boolean;
+    }>(sql`
+      select c.id, c.credit_number, c.invoice_id, i.invoice_number, i.buyer->>'name' as buyer_name,
+        c.status, c.source, c.currency::text as currency, c.subtotal::text as subtotal,
+        c.tax_total::text as tax_total, c.amount::text as amount, c.reason, c.restocked,
+        coalesce(c.issued_at, c.created_at) as issued_at, (c.pdf_storage_path is not null) as has_pdf
+      from public.credit_notes c
+      join public.invoices i on i.id = c.invoice_id
+      where ${where}
+      order by coalesce(c.issued_at, c.created_at) desc, c.id
+      limit ${pageSize} offset ${(page - 1) * pageSize}
+    `);
+    const total = await tx.execute<{ n: number }>(sql`
+      select count(*)::int as n from public.credit_notes c
+      join public.invoices i on i.id = c.invoice_id
+      where ${where}
+    `);
+    return {
+      rows: rows.map((c) => ({
+        id: c.id,
+        creditNumber: c.credit_number,
+        invoiceId: c.invoice_id,
+        invoiceNumber: c.invoice_number,
+        buyerName: c.buyer_name,
+        status: c.status,
+        source: c.source,
+        currency: c.currency.trim(),
+        subtotal: c.subtotal,
+        taxTotal: c.tax_total,
+        amount: c.amount,
+        reason: c.reason,
+        restocked: c.restocked,
+        issuedAt: iso(c.issued_at),
+        hasPdf: c.has_pdf,
+      })),
+      total: total[0]?.n ?? 0,
+      page,
+      pageSize,
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------

@@ -8,9 +8,12 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import {
   createProductAction,
   removeProductImageAction,
+  setBundleItemsAction,
   updateProductAction,
   uploadProductImageAction,
+  type ProductSearchHit,
 } from "@/app/(dashboard)/catalog/actions";
+import { SkuCombobox } from "@/components/commerce/sku-combobox";
 import { FieldError } from "@/components/catalog/field-hint";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
@@ -45,6 +48,7 @@ export function ProductDrawer({
   pickerProducts,
   historySlot,
   channelsSlot,
+  variantParentId,
   onClose,
 }: {
   open: boolean;
@@ -59,6 +63,7 @@ export function ProductDrawer({
   pickerProducts: PickerProduct[];
   historySlot: React.ReactNode;
   channelsSlot: React.ReactNode | null;
+  variantParentId?: string | null;
   onClose: () => void;
 }) {
   const t = useTranslations("catalog");
@@ -79,6 +84,9 @@ export function ProductDrawer({
   const [isBundle, setIsBundle] = useState(detail?.product.isBundle ?? false);
   const [bundleItems, setBundleItems] = useState<BundleLine[]>(
     detail?.bundleItems.map((b) => ({ componentProductId: b.componentProductId, quantity: b.quantity })) ?? []
+  );
+  const [variantAttrs, setVariantAttrs] = useState<{ key: string; value: string }[]>(
+    Object.entries(detail?.product.variantAttributes ?? {}).map(([key, value]) => ({ key, value }))
   );
   const [adjustRow, setAdjustRow] = useState<StockLevelDTO | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -151,7 +159,10 @@ export function ProductDrawer({
       taxCode: String(fd.get("taxCode") ?? "") || null,
       taxProfileId: String(fd.get("taxProfileId") ?? "") || null,
       reorderPoint: Number(fd.get("reorderPoint") ?? 0),
-      variantOf: String(fd.get("variantOf") ?? "") || null,
+      variantOf: String(fd.get("variantOf") ?? "") || variantParentId || null,
+      variantAttributes: Object.fromEntries(
+        variantAttrs.filter((row) => row.key.trim() && row.value.trim()).map((row) => [row.key.trim(), row.value.trim()])
+      ),
       trackInventory: fd.get("trackInventory") === "on",
       isBundle,
       bundleItems: isBundle ? bundleItems : [],
@@ -166,7 +177,6 @@ export function ProductDrawer({
                 ...payload,
                 productId: product.id,
                 expectedUpdatedAt: product.updatedAt,
-                variantAttributes: product.variantAttributes,
               })
             : { ok: false as const, error: "not_found" as const };
 
@@ -413,37 +423,64 @@ export function ProductDrawer({
                 ) : product?.isBundle ? (
                   <StatusBadge tone="info">{t("kindBundle")}</StatusBadge>
                 ) : null}
-                {isBundle && mode === "create" ? (
+                {isBundle && (mode === "create" || (mode === "edit" && canManage)) ? (
                   <BundleEditor
                     lines={bundleItems}
-                    products={pickerProducts}
+                    known={pickerProducts}
+                    components={detail?.bundleItems ?? []}
                     onChange={setBundleItems}
                     fieldErrors={fieldErrors.bundleItems}
                   />
                 ) : null}
-                {detail && detail.bundleItems.length > 0 ? (
-                  <ul className="divide-y rounded-md border text-sm">
-                    {detail.bundleItems.map((b) => (
-                      <li key={b.componentProductId} className="flex justify-between gap-2 px-3 py-2 tabular-nums">
-                        <span>
-                          <span className="font-mono">{b.sku}</span> · {b.name}
-                        </span>
-                        <span>
-                          ×{b.quantity} ({formatNumber(b.available, locale)} {t("availableShort")})
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                {mode === "edit" && product?.isBundle && canManage ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11"
+                    disabled={pending}
+                    onClick={() => {
+                      if (!product) return;
+                      setError(null);
+                      startTransition(async () => {
+                        const result = await setBundleItemsAction({
+                          bundleProductId: product.id,
+                          items: bundleItems
+                            .filter((line) => line.componentProductId)
+                            .map((line) => ({ componentProductId: line.componentProductId, quantity: line.quantity })),
+                        });
+                        if (!result.ok) {
+                          setError(message(result));
+                          return;
+                        }
+                        setSuccess(t("saveBundle"));
+                        router.refresh();
+                      });
+                    }}
+                  >
+                    {t("saveBundle")}
+                  </Button>
+                ) : null}
+                {mode === "create" && variantParentId ? <input type="hidden" name="variantOf" value={variantParentId} /> : null}
+                {(mode === "create" || product?.variantOf || variantParentId) && !isBundle ? (
+                  <VariantAttributes rows={variantAttrs} onChange={setVariantAttrs} />
                 ) : null}
                 {detail && detail.variants.length > 0 ? (
                   <ul className="divide-y rounded-md border text-sm">
                     {detail.variants.map((v) => (
-                      <li key={v.id} className="flex justify-between px-3 py-2 tabular-nums">
+                      <li key={v.id} className="flex items-center justify-between gap-2 px-3 py-2 tabular-nums">
                         <span className="font-mono">{v.sku}</span>
                         <span>{formatNumber(v.available, locale)}</span>
+                        <Button type="button" variant="outline" className="min-h-11" onClick={() => router.push(`/catalog?productId=${v.id}`)}>
+                          {t("openProduct")}
+                        </Button>
                       </li>
                     ))}
                   </ul>
+                ) : null}
+                {mode === "edit" && product && !product.isBundle && !product.variantOf && canManage ? (
+                  <Button type="button" variant="outline" className="min-h-11" onClick={() => router.push(`/catalog?new=1&variantOf=${product.id}`)}>
+                    {t("addVariant")}
+                  </Button>
                 ) : null}
 
                 <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
@@ -617,66 +654,87 @@ function DimField({
 
 function BundleEditor({
   lines,
-  products,
+  known,
+  components,
   onChange,
   fieldErrors,
 }: {
   lines: BundleLine[];
-  products: PickerProduct[];
+  known: PickerProduct[];
+  components: { componentProductId: string; sku: string; name: string }[];
   onChange: (lines: BundleLine[]) => void;
   fieldErrors?: string[];
 }) {
   const t = useTranslations("catalog");
+  const tCommon = useTranslations("common");
+  const [labels, setLabels] = useState<Record<string, string>>(() => {
+    const seed: Record<string, string> = {};
+    for (const product of known) seed[product.id] = `${product.sku} — ${product.name}`;
+    for (const component of components) seed[component.componentProductId] = `${component.sku} — ${component.name}`;
+    return seed;
+  });
+
+  function pick(index: number, hit: ProductSearchHit) {
+    setLabels((current) => ({ ...current, [hit.id]: `${hit.sku} — ${hit.name}` }));
+    const next = [...lines];
+    const line = next[index];
+    if (!line) return;
+    next[index] = { ...line, componentProductId: hit.id };
+    onChange(next);
+  }
+
   return (
     <div className="space-y-2 rounded-md border p-3">
       {lines.map((line, idx) => (
-        <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_6rem_auto]">
-          <NativeSelect
-            value={line.componentProductId}
-            className="min-h-11"
-            onChange={(e) => {
-              const next = [...lines];
-              next[idx] = { ...line, componentProductId: e.target.value };
-              onChange(next);
-            }}
-          >
-            <option value="">{t("pickComponent")}</option>
-            {products.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.sku} — {p.name}
-              </option>
-            ))}
-          </NativeSelect>
-          <Input
-            value={line.quantity}
-            inputMode="decimal"
-            className="min-h-11 tabular-nums"
-            onChange={(e) => {
-              const next = [...lines];
-              next[idx] = { ...line, quantity: e.target.value };
-              onChange(next);
-            }}
-            placeholder={t("qty")}
-          />
-          <Button
-            type="button"
-            variant="outline"
-            className="min-h-11 cursor-pointer"
-            onClick={() => onChange(lines.filter((_, i) => i !== idx))}
-          >
-            ×
-          </Button>
+        <div key={`${line.componentProductId}-${idx}`} className="space-y-2">
+          <p className="font-mono text-xs tabular-nums">{labels[line.componentProductId] ?? t("pickComponent")}</p>
+          <SkuCombobox label={t("pickComponent")} onPick={(hit) => pick(idx, hit)} />
+          <div className="flex gap-2">
+            <Input
+              value={line.quantity}
+              inputMode="decimal"
+              aria-label={t("qty")}
+              className="min-h-11 tabular-nums"
+              onChange={(e) => {
+                const next = [...lines];
+                next[idx] = { ...line, quantity: e.target.value };
+                onChange(next);
+              }}
+            />
+            <Button type="button" variant="outline" className="min-h-11" onClick={() => onChange(lines.filter((_, i) => i !== idx))}>
+              {tCommon("remove")}
+            </Button>
+          </div>
         </div>
       ))}
-      <Button
-        type="button"
-        variant="outline"
-        className="min-h-11 cursor-pointer"
-        onClick={() => onChange([...lines, { componentProductId: "", quantity: "1" }])}
-      >
+      <Button type="button" variant="outline" className="min-h-11" onClick={() => onChange([...lines, { componentProductId: "", quantity: "1" }])}>
         {t("addBundleLine")}
       </Button>
       <FieldError id="bundle-errors" messages={fieldErrors} />
+    </div>
+  );
+}
+
+function VariantAttributes({
+  rows,
+  onChange,
+}: {
+  rows: { key: string; value: string }[];
+  onChange: (rows: { key: string; value: string }[]) => void;
+}) {
+  const t = useTranslations("catalog");
+  return (
+    <div className="space-y-2 rounded-md border p-3">
+      <p className="text-sm font-medium">{t("variantAttributes")}</p>
+      {rows.map((row, index) => (
+        <div key={index} className="grid gap-2 sm:grid-cols-2">
+          <Input aria-label={t("attributeName")} value={row.key} className="min-h-11" onChange={(e) => onChange(rows.map((item, i) => i === index ? { ...item, key: e.target.value } : item))} />
+          <Input aria-label={t("attributeValue")} value={row.value} className="min-h-11" onChange={(e) => onChange(rows.map((item, i) => i === index ? { ...item, value: e.target.value } : item))} />
+        </div>
+      ))}
+      <Button type="button" variant="outline" className="min-h-11" onClick={() => onChange([...rows, { key: "", value: "" }])}>
+        {t("addAttribute")}
+      </Button>
     </div>
   );
 }
