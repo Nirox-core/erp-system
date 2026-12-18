@@ -89,6 +89,7 @@ export function CrmDirectory({
   openNew,
   priceLists,
   canManage,
+  canAssign,
   nowMs,
   timeZone,
   historySlot,
@@ -109,6 +110,7 @@ export function CrmDirectory({
   openNew: boolean;
   priceLists: Pick<PriceListDto, "id" | "name" | "currency">[];
   canManage: boolean;
+  canAssign: boolean;
   nowMs: number;
   timeZone: string;
   historySlot: React.ReactNode;
@@ -358,6 +360,8 @@ export function CrmDirectory({
           nowMs={nowMs}
           timeZone={timeZone}
           historySlot={historySlot}
+          assignees={assignees}
+          canAssign={canAssign}
           onClose={() => push({ lead: undefined, account: undefined, party: undefined, new: undefined })}
         />
       ) : null}

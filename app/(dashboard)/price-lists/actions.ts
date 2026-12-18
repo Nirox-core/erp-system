@@ -21,7 +21,7 @@ export async function savePriceListAction(
   input: z.input<typeof priceListSaveSchema>
 ): Promise<ActionResultWith<{ id: string; itemCount: number | null }>> {
   return runCrmAction(
-    { permission: "pricelists.manage", target: "pricelists.save", schema: priceListSaveSchema, input, revalidate: ["/price-lists"] },
+    { permission: "pricelists.manage", target: "pricelists.save", schema: priceListSaveSchema, input, revalidate: ["/crm/price-lists"] },
     async (tx, v) => {
       const id = v.id ?? randomUUID();
       const rows = v.id

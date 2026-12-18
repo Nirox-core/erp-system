@@ -1019,7 +1019,8 @@ BEGIN
       accepted_via = p_via, buyer_message = coalesce(v_message, q.buyer_message)
     WHERE q.tenant_id = p_tenant AND q.id = p_quote;
     PERFORM app.quote_advance_deal(p_tenant, v_q.deal_id, 'won');
-    IF v_q.reserve_on_accept THEN
+    -- A sales_rep has read-only stock: their own recorded acceptance never moves it.
+    IF v_q.reserve_on_accept AND coalesce(app.current_role(), '') <> 'sales_rep' THEN
       PERFORM app.quote_reserve(p_tenant, p_quote, 'qr:' || pg_catalog.replace(p_quote::text, '-', '') || ':v' || v_q.revision::text);
     END IF;
   ELSE
@@ -1034,7 +1035,7 @@ BEGIN
     VALUES (p_tenant, CASE p_action WHEN 'accept' THEN 'quote.accepted' ELSE 'quote.revision_requested' END, v_q.quote_number,
       CASE p_action WHEN 'accept' THEN 'Quote ' || v_q.quote_number || ' accepted'
                     ELSE 'Changes requested on quote ' || v_q.quote_number END,
-      'Revision ' || v_q.revision::text, '/quotations?quote=' || p_quote::text,
+      'Revision ' || v_q.revision::text, '/quotations?quotationId=' || p_quote::text,
       'quote.' || p_action || ':' || p_quote::text || ':v' || v_q.revision::text)
     ON CONFLICT (tenant_id, dedupe_key) DO NOTHING;
   END IF;
@@ -1096,6 +1097,9 @@ BEGIN
     IF v_q.status IN ('sent', 'revision_requested', 'accepted') THEN
       IF NOT coalesce((p_quote->>'revise')::boolean, false) THEN
         RAISE EXCEPTION 'open a new revision to change a sent quote' USING ERRCODE = 'OM050', DETAIL = 'revision_required';
+      END IF;
+      IF v_role = 'sales_rep' AND v_q.reservation_state = 'reserved' THEN
+        RAISE EXCEPTION 'a manager must release the held stock first' USING ERRCODE = '42501';
       END IF;
       v_revise := true;
     ELSIF v_q.status NOT IN ('draft', 'pending_margin_approval', 'approved') THEN
@@ -1253,6 +1257,11 @@ BEGIN
   v_q := app.quote_lock(v_tenant, p_quotation_id, v_role, p_expected_updated_at);
   v_rel := 'qx:' || pg_catalog.replace(v_q.id::text, '-', '') || ':v' || v_q.revision::text;
 
+  IF v_role = 'sales_rep' AND (p_action = 'release_stock'
+       OR (p_action IN ('cancel', 'delete') AND v_q.reservation_state = 'reserved')) THEN
+    RAISE EXCEPTION 'only a manager can release held stock' USING ERRCODE = '42501';
+  END IF;
+
   IF p_action = 'submit_margin' THEN
     IF v_q.status <> 'draft' THEN
       RAISE EXCEPTION 'only a draft can be submitted' USING ERRCODE = 'OM050', DETAIL = v_q.status;
@@ -1353,7 +1362,8 @@ BEGIN
   IF v_q.status NOT IN ('draft', 'approved', 'sent', 'revision_requested', 'accepted') THEN
     RAISE EXCEPTION 'quotation cannot be sent' USING ERRCODE = 'OM050', DETAIL = v_q.status;
   END IF;
-  IF v_q.status IN ('draft', 'approved') THEN
+  IF v_q.status IN ('draft', 'approved')
+     OR (v_q.status <> 'accepted' AND (v_q.expires_at <= pg_catalog.now() OR p_expires_at > v_q.expires_at)) THEN
     -- Costs or the floor may have changed since the last save: judge the quote as of now.
     IF app.quote_apply_margin(v_tenant, v_q.id) = 'below_floor' AND v_q.margin_decision <> 'approved' THEN
       RAISE EXCEPTION 'margin approval required' USING ERRCODE = 'OM052', DETAIL = 'margin_approval';
@@ -1456,6 +1466,24 @@ BEGIN
   IF v_lines IS NULL THEN
     RAISE EXCEPTION 'quotation has no lines' USING ERRCODE = 'OM050', DETAIL = 'no_lines';
   END IF;
+
+  IF EXISTS (SELECT 1 FROM public.quotation_items i JOIN public.products p ON p.tenant_id = i.tenant_id AND p.id = i.product_id
+             WHERE i.tenant_id = v_tenant AND i.quotation_id = v_q.id AND p.deleted_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'a quoted product was deleted' USING ERRCODE = 'OM002', DETAIL = 'product_id';
+  END IF;
+
+  -- Same lock order as order create and invoice issue (B2B credit, number series, stock), so a
+  -- conversion cannot deadlock with them.
+  IF p_target IN ('tax_invoice', 'delivery_challan') AND v_q.b2b_account_id IS NOT NULL THEN
+    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('b2b_credit:' || v_q.b2b_account_id::text, 0));
+  END IF;
+  INSERT INTO public.invoice_number_series AS s (tenant_id, series_key, prefix, next_number)
+  SELECT v_tenant, k.series_key, app.document_series_default_prefix(k.series_key), 1
+  FROM (VALUES (1, 'sales_order'), (2, CASE p_target
+          WHEN 'proforma' THEN 'proforma' WHEN 'delivery_challan' THEN 'delivery_challan'
+          WHEN 'tax_invoice' THEN CASE WHEN v_q.b2b_account_id IS NOT NULL THEN 'b2b' ELSE 'tax_invoice' END END)) k(ord, series_key)
+  WHERE k.series_key IS NOT NULL ORDER BY k.ord
+  ON CONFLICT (tenant_id, series_key) DO UPDATE SET next_number = s.next_number;
 
   -- The quote's own hold goes back first, then the order takes the stock: same transaction, same
   -- balance locks, so nobody can slip in between and the ledger stays append-only.
@@ -2023,28 +2051,45 @@ BEGIN
       'AND assigned_user_id = (SELECT app.current_app_user_id())))', tbl || '_write_scope_update', tbl);
   END LOOP;
 END $$;
+-- The SELECT policy already limits which contacts / activities a rep can reach in an UPDATE.
 CREATE POLICY crm_contacts_write_scope_insert ON public.crm_contacts AS RESTRICTIVE FOR INSERT TO app_runtime
   WITH CHECK ((SELECT app.current_role()) IN ('tenant_admin', 'operations_manager')
     OR ((SELECT app.current_role()) = 'sales_rep' AND (lead_id IS NOT NULL OR b2b_account_id IS NOT NULL)
         AND (lead_id IS NULL OR EXISTS (SELECT 1 FROM public.crm_leads l WHERE l.tenant_id = crm_contacts.tenant_id AND l.id = crm_contacts.lead_id))
-        AND (b2b_account_id IS NULL OR EXISTS (SELECT 1 FROM public.b2b_accounts a WHERE a.tenant_id = crm_contacts.tenant_id
-             AND a.id = crm_contacts.b2b_account_id AND a.assigned_user_id = (SELECT app.current_app_user_id())))));
--- The SELECT policy already limits which contacts / activities a rep can reach in an UPDATE.
+        AND (b2b_account_id IS NULL
+          OR EXISTS (SELECT 1 FROM public.b2b_accounts a WHERE a.tenant_id = crm_contacts.tenant_id
+             AND a.id = crm_contacts.b2b_account_id AND a.assigned_user_id = (SELECT app.current_app_user_id()))
+          OR EXISTS (SELECT 1 FROM public.crm_leads l WHERE l.tenant_id = crm_contacts.tenant_id
+             AND l.id = crm_contacts.lead_id AND l.b2b_account_id = crm_contacts.b2b_account_id))));
 CREATE POLICY crm_contacts_write_scope_update ON public.crm_contacts AS RESTRICTIVE FOR UPDATE TO app_runtime
   USING ((SELECT app.current_role()) IN ('tenant_admin', 'operations_manager', 'sales_rep'))
   WITH CHECK ((SELECT app.current_role()) IN ('tenant_admin', 'operations_manager')
-    OR ((SELECT app.current_role()) = 'sales_rep' AND (
-          EXISTS (SELECT 1 FROM public.crm_leads l WHERE l.tenant_id = crm_contacts.tenant_id AND l.id = crm_contacts.lead_id)
+    OR ((SELECT app.current_role()) = 'sales_rep' AND (lead_id IS NOT NULL OR b2b_account_id IS NOT NULL)
+        AND (lead_id IS NULL OR EXISTS (SELECT 1 FROM public.crm_leads l WHERE l.tenant_id = crm_contacts.tenant_id AND l.id = crm_contacts.lead_id))
+        AND (b2b_account_id IS NULL
           OR EXISTS (SELECT 1 FROM public.b2b_accounts a WHERE a.tenant_id = crm_contacts.tenant_id
-             AND a.id = crm_contacts.b2b_account_id AND a.assigned_user_id = (SELECT app.current_app_user_id())))));
+             AND a.id = crm_contacts.b2b_account_id AND a.assigned_user_id = (SELECT app.current_app_user_id()))
+          OR EXISTS (SELECT 1 FROM public.crm_leads l WHERE l.tenant_id = crm_contacts.tenant_id
+             AND l.id = crm_contacts.lead_id AND l.b2b_account_id = crm_contacts.b2b_account_id))));
 CREATE POLICY crm_activities_write_scope_insert ON public.crm_activities AS RESTRICTIVE FOR INSERT TO app_runtime
   WITH CHECK ((SELECT app.current_role()) IN ('tenant_admin', 'operations_manager')
-    OR ((SELECT app.current_role()) = 'sales_rep'
-        AND (b2b_account_id IS NULL OR EXISTS (SELECT 1 FROM public.b2b_accounts a WHERE a.tenant_id = crm_activities.tenant_id
-             AND a.id = crm_activities.b2b_account_id AND a.assigned_user_id = (SELECT app.current_app_user_id())))));
+    OR ((SELECT app.current_role()) = 'sales_rep' AND (b2b_account_id IS NULL
+          OR EXISTS (SELECT 1 FROM public.b2b_accounts a WHERE a.tenant_id = crm_activities.tenant_id
+             AND a.id = crm_activities.b2b_account_id AND a.assigned_user_id = (SELECT app.current_app_user_id()))
+          OR EXISTS (SELECT 1 FROM public.crm_leads l WHERE l.tenant_id = crm_activities.tenant_id
+             AND l.id = crm_activities.lead_id AND l.b2b_account_id = crm_activities.b2b_account_id)
+          OR EXISTS (SELECT 1 FROM public.crm_deals d WHERE d.tenant_id = crm_activities.tenant_id
+             AND d.id = crm_activities.deal_id AND d.b2b_account_id = crm_activities.b2b_account_id))));
 CREATE POLICY crm_activities_write_scope_update ON public.crm_activities AS RESTRICTIVE FOR UPDATE TO app_runtime
   USING ((SELECT app.current_role()) IN ('tenant_admin', 'operations_manager', 'sales_rep'))
-  WITH CHECK ((SELECT app.current_role()) IN ('tenant_admin', 'operations_manager', 'sales_rep'));
+  WITH CHECK ((SELECT app.current_role()) IN ('tenant_admin', 'operations_manager')
+    OR ((SELECT app.current_role()) = 'sales_rep' AND (b2b_account_id IS NULL
+          OR EXISTS (SELECT 1 FROM public.b2b_accounts a WHERE a.tenant_id = crm_activities.tenant_id
+             AND a.id = crm_activities.b2b_account_id AND a.assigned_user_id = (SELECT app.current_app_user_id()))
+          OR EXISTS (SELECT 1 FROM public.crm_leads l WHERE l.tenant_id = crm_activities.tenant_id
+             AND l.id = crm_activities.lead_id AND l.b2b_account_id = crm_activities.b2b_account_id)
+          OR EXISTS (SELECT 1 FROM public.crm_deals d WHERE d.tenant_id = crm_activities.tenant_id
+             AND d.id = crm_activities.deal_id AND d.b2b_account_id = crm_activities.b2b_account_id))));
 
 -- Price lists: admin / ops write; every role that can quote or review reads. Warehouse staff do not.
 DO $$

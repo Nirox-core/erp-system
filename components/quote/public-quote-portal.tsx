@@ -24,7 +24,9 @@ export function PublicQuotePortal({
   tenantSlug,
   linkSecret,
   pdfHref,
+  timeZone,
 }: {
+  timeZone: string;
   quote: PublicQuoteDto;
   tenantSlug: string;
   linkSecret: string;
@@ -37,23 +39,25 @@ export function PublicQuotePortal({
       <main className="mx-auto min-h-screen max-w-3xl bg-zinc-50 px-4 py-10 text-zinc-950 print:bg-white">
         <h1 className="text-2xl font-semibold tracking-tight">{t("expiredTitle")}</h1>
         <p className="mt-3 text-sm">
-          {t("expiredBody", { number: quote.quoteNumber, date: formatDate(quote.expiresAt, locale) })}
+          {t("expiredBody", { number: quote.quoteNumber, date: formatDate(quote.expiresAt, locale, timeZone) })}
         </p>
         <p className="mt-6 text-sm text-zinc-600">{quote.seller.name}</p>
       </main>
     );
   }
   return (
-    <QuoteDocument quote={quote} tenantSlug={tenantSlug} linkSecret={linkSecret} pdfHref={pdfHref} />
+    <QuoteDocument timeZone={timeZone} quote={quote} tenantSlug={tenantSlug} linkSecret={linkSecret} pdfHref={pdfHref} />
   );
 }
 
 function QuoteDocument({
+  timeZone,
   quote,
   tenantSlug,
   linkSecret,
   pdfHref,
 }: {
+  timeZone: string;
   quote: Exclude<PublicQuoteDto, { state: "expired" }>;
   tenantSlug: string;
   linkSecret: string;
@@ -105,7 +109,7 @@ function QuoteDocument({
             <p className="text-sm tabular-nums text-zinc-600">{t("revision", { revision: quote.revision })}</p>
             {quote.expiresAt ? (
               <p className="text-sm tabular-nums text-zinc-600">
-                {t("expires")} <time dateTime={quote.expiresAt}>{formatDate(quote.expiresAt, locale)}</time>
+                {t("expires")} <time dateTime={quote.expiresAt}>{formatDate(quote.expiresAt, locale, timeZone)}</time>
               </p>
             ) : null}
           </div>

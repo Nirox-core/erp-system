@@ -1323,7 +1323,7 @@
     "creditHold": "Credit hold",
     "quotesTitle": "Quotations",
     "ordersTitle": "Orders",
-    "dealsTitle": "Deals",
+    "dealsTitle": "Deals pipeline",
     "noRows": "None yet.",
     "newQuote": "New quotation",
     "activities": "Activity",
@@ -1352,7 +1352,6 @@
     "validationDuplicate": "That quantity break is already on the list.",
     "validationLink": "Link the contact to a lead or an account.",
     "validationDiscount": "The discount is larger than the line.",
-    "dealsTitle": "Deals pipeline",
     "dealsSubtitle": "Move deals by stage. Outlook follows the stage and is not stored.",
     "viewBoard": "Board",
     "viewTable": "Table",
@@ -1414,7 +1413,8 @@
     "drawerCustomer": "Customer",
     "drawerParty": "Buyer",
     "drawerDeal": "Deal",
-    "drawerList": "Price list"
+    "drawerList": "Price list",
+    "accountOwner": "Account owner"
   },
   "quotations": {
     "title": "Quotations",
@@ -1550,7 +1550,14 @@
     "billing": "Billing address",
     "shipping": "Shipping address",
     "reverseCharge": "Reverse charge",
-    "openOrder": "Open order"
+    "openOrder": "Open order",
+    "submitForApproval": "Submit for approval",
+    "submittedForApproval": "Sent to a manager for margin approval.",
+    "unsavedBlock": "Save your changes before sending or acting on this quote.",
+    "discardTitle": "This quote has unsaved changes.",
+    "discard": "Discard changes",
+    "confirmAgain": "Click again to confirm",
+    "expiresOn": "Valid until"
   },
   "publicQuote": {
     "title": "Quotation",

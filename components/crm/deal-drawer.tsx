@@ -51,7 +51,9 @@ export function DealDrawer({
   timeZone,
   historySlot,
   onClose,
+  presetStage,
 }: {
+  presetStage: string | null;
   mode: "create" | "edit";
   deal: DealDto | null;
   leads: { id: string; title: string }[];
@@ -73,7 +75,7 @@ export function DealDrawer({
   const reportError = useActionErrorToast();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [stage, setStage] = useState(deal?.stage ?? "qualification");
+  const [stage, setStage] = useState(presetStage ?? deal?.stage ?? "qualification");
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   function fail(result: ActionFailure) {

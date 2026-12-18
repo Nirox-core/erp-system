@@ -136,6 +136,7 @@ export default async function CrmPage({
 
   return (
     <CrmDirectory
+      canAssign={canAssign}
       rows={pageRows}
       total={built.rows.length}
       page={filters.page}

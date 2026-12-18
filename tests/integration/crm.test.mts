@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, describe, it, mock } from "node:test";
 
 import { sql } from "drizzle-orm";
+import postgres from "postgres";
 
 import { RedirectSignal, requestState, signInJar } from "./helpers.mts";
 
@@ -44,6 +45,8 @@ const catalog = await import("@/app/(dashboard)/catalog/actions");
 const inventory = await import("@/app/(dashboard)/inventory/actions");
 const b2b = await import("@/app/(dashboard)/b2b/actions");
 const crm = await import("@/app/(dashboard)/crm/actions");
+const integrations = await import("@/app/(dashboard)/integrations/actions");
+const marketplace = await import("@/lib/marketplace/queries");
 const priceLists = await import("@/app/(dashboard)/price-lists/actions");
 const quotes = await import("@/app/(dashboard)/quotations/actions");
 const publicActions = await import("@/app/quote/[tenantSlug]/[token]/actions");
@@ -421,6 +424,84 @@ describe("phase 5B CRM, price lists and quotations (real sessions, real DB)", ()
     await as("viewer");
     assert.equal((await detail(id)).view, "restricted");
     denied(await save(), "forbidden");
+  });
+
+  it("buyer response moves the deal, notifies once, and an expired or foreign-slug link is refused", async () => {
+    await as("admin");
+    const deal = ok(await crm.saveDealAction({ name: `Signal ${RUN}`, leadId, b2bAccountId: accountId, amount: "100" })).id;
+    const { quotationId: id } = ok(await save({ dealId: deal }));
+    const link = await send(id);
+    const respond = (action: "accept" | "request_changes", message: string | null = null) =>
+      publicActions.respondToQuoteAction({ tenantSlug: link.slug, token: link.token, action, name: "Asha", message });
+    assert.deepEqual(await publicQuote.getPublicQuote("some-other-workspace", link.token), { ok: false, reason: "unavailable" });
+
+    const admin = postgres(process.env.MIGRATION_DATABASE_URL!, { max: 1, prepare: false, onnotice: () => {} });
+    try {
+      const stage = async () => (await admin<{ stage: string }[]>`select stage from public.crm_deals where id = ${deal}`)[0]!.stage;
+      assert.equal(await stage(), "proposal");
+      await admin`update public.quotations set expires_at = now() - interval '1 minute' where id = ${id}`;
+      const expired = await publicQuote.getPublicQuote(link.slug, link.token);
+      assert.ok(expired.ok && expired.quote.state === "expired" && !("lines" in expired.quote));
+      assert.deepEqual(await respond("accept"), { ok: false, reason: "expired" });
+      const pdf = await buyerPdf.GET(new Request("http://localhost/x"), { params: Promise.resolve({ tenantSlug: link.slug, token: link.token }) });
+      assert.equal(pdf.status, 410);
+
+      await admin`update public.quotations set expires_at = now() + interval '1 day' where id = ${id}`;
+      assert.ok((await respond("request_changes", "Lower, please")).ok);
+      assert.equal(await stage(), "negotiation");
+      assert.ok((await respond("accept")).ok);
+      assert.equal(await stage(), "won");
+      const notes = await admin<{ event_type: string; deep_link: string }[]>`
+        select event_type, deep_link from public.notifications where deep_link like ${"%" + id} order by event_type`;
+      assert.deepEqual(notes.map((n) => n.event_type), ["quote.accepted", "quote.revision_requested"]);
+      assert.equal(notes[0]!.deep_link, `/quotations?quotationId=${id}`);
+    } finally {
+      await admin.end();
+    }
+  });
+
+  it("conversion enqueues a marketplace stock push for a live listing; a rep cannot move held stock", async () => {
+    await as("admin");
+    const connections = await marketplace.listChannelConnections();
+    const connectionId =
+      connections.find((c) => c.connectorId === "amazon_in" && c.mode === "sandbox")?.id ??
+      ok(await integrations.createChannelConnectionAction({ connectorId: "amazon_in", region: "IN", mode: "sandbox", bufferStock: 0, stockWarehouseIds: [wh] }))
+        .connectionId;
+    ok(await integrations.updateChannelConnectionAction({ connectionId, bufferStock: 0, maxListingQty: null, stockWarehouseIds: [wh] }));
+    const listing = ok(
+      await integrations.saveListingDraftAction({
+        connectionId, productId: product.id, externalSku: product.sku, title: "Quoted Tee live", sellingPrice: "399", mrp: "499", currency: "INR",
+        attributes: { productType: "SHIRT", hsn: "6109" },
+      })
+    );
+    ok(await integrations.publishListingAction({ listingId: listing.listingId, idempotencyKey: key("pub") }));
+    ok(await integrations.runSandboxSyncAction());
+    assert.equal((await marketplace.getChannelListing(listing.listingId))?.status, "live");
+
+    const admin = postgres(process.env.MIGRATION_DATABASE_URL!, { max: 1, prepare: false, onnotice: () => {} });
+    const pushes = async () =>
+      (await admin<{ n: number }[]>`select count(*)::int as n from public.sync_jobs
+         where listing_id = ${listing.listingId} and job_type = 'inventory_push' and status = 'queued'`)[0]!.n;
+    try {
+      await as("sales");
+      const { quotationId: id } = ok(await save({ reserveOnAccept: true }));
+      await send(id);
+      const start = await (async () => { await as("admin"); const b = await balances(); await as("sales"); return b; })();
+      let d = await detail(id);
+      ok(await quotes.transitionQuotationAction({ quotationId: id, expectedUpdatedAt: d.updatedAt, action: "accept", note: "Asha" }));
+      await as("admin");
+      assert.deepEqual(await balances(), start, "a rep-recorded acceptance moves no stock");
+      await as("sales");
+      d = await detail(id);
+      denied(await quotes.transitionQuotationAction({ quotationId: id, expectedUpdatedAt: d.updatedAt, action: "release_stock", note: null }), "forbidden");
+
+      await as("admin");
+      await admin`delete from public.sync_jobs where listing_id = ${listing.listingId} and status = 'queued'`;
+      ok(await convert(id, "tax_invoice"));
+      assert.equal(await pushes(), 1);
+    } finally {
+      await admin.end();
+    }
   });
 
   it("non-session audit rows store JSON objects, not encoded strings", async () => {

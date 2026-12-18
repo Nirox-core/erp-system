@@ -498,6 +498,8 @@ export type QuotePreviewLine = {
   taxRate: string;
   taxAmount: string;
   lineTotal: string;
+  /** Sellable stock at the chosen location; null without a location or for custom lines. */
+  available: string | null;
 };
 export type QuotePreview = {
   currency: string;

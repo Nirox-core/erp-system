@@ -4,12 +4,14 @@ import { describe, it } from "node:test";
 import { deflateSync } from "node:zlib";
 
 import { buildQuoteDetail, buyerViewOfQuote, toPublicQuote } from "../../lib/crm/dto.ts";
+import { endOfDayIso } from "../../lib/crm/end-of-day.ts";
 import { evaluateMargin } from "../../lib/crm/margin-core.ts";
 import { applyDiscounts, baseToDocument, DiscountError, resolveUnitPrice, tierForQuantity, toBase } from "../../lib/crm/price-core.ts";
 import { quotationDocument } from "../../lib/crm/quote-document.ts";
 import { createRateLimiter } from "../../lib/crm/rate-limit.ts";
 import { generateQuoteToken, hashQuoteToken, isQuoteLinkShape, quoteLinkPath } from "../../lib/crm/token.ts";
 import { toPdfImage } from "../../lib/documents/pdf-image.ts";
+import { computeDocumentTax } from "../../lib/tax/engine.ts";
 import { renderA4 } from "../../lib/documents/render.ts";
 
 const FORBIDDEN = /cost|margin|internal|floor/i;
@@ -281,5 +283,31 @@ describe("quotation PDF", () => {
     bomb.writeUInt32BE(60000, 20);
     const bad = [Buffer.alloc(0), Buffer.from("RIFFxxxxWEBPVP8 "), good.subarray(0, 50), bomb, Buffer.from([0xff, 0xd8, 0xff, 0xda, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0])];
     for (const b of bad) assert.equal(toPdfImage(b), null);
+  });
+});
+
+describe("quotation vs invoice tax parity", () => {
+  const profile = { regime: "IN_GST", sellerCountry: "IN", sellerRegion: "27", pricesIncludeTax: false, config: { default_rate: "18" } };
+  const ctx = { currency: "INR", placeOfSupply: "27" };
+  it("an invoice built from the stored quote lines totals exactly as the quote did", () => {
+    const draft = [
+      { quantity: "10", unitPrice: "333.33", discount: "12.5" },
+      { quantity: "3", unitPrice: "0.07" },
+    ];
+    const quoted = computeDocumentTax(profile, ctx, draft);
+    // Conversion copies the stored line figures; nothing is re-read from a price list or catalog.
+    const stored = quoted.lines.map((l) => ({ quantity: l.quantity, unitPrice: l.unit_price, discount: l.discount }));
+    const invoiced = computeDocumentTax(profile, ctx, stored);
+    assert.deepEqual(invoiced.totals, quoted.totals);
+    assert.deepEqual(invoiced.lines.map((l) => l.tax_components), quoted.lines.map((l) => l.tax_components));
+  });
+});
+
+describe("quote expiry date", () => {
+  it("ends the picked day in the workspace time zone, across offsets and daylight saving", () => {
+    assert.equal(endOfDayIso("2026-03-10", "Asia/Kolkata"), "2026-03-10T18:29:59.000Z");
+    assert.equal(endOfDayIso("2026-03-10", "UTC"), "2026-03-10T23:59:59.000Z");
+    assert.equal(endOfDayIso("2026-03-08", "America/New_York"), "2026-03-09T03:59:59.000Z");
+    assert.equal(endOfDayIso("2026-11-01", "America/New_York"), "2026-11-02T04:59:59.000Z");
   });
 });

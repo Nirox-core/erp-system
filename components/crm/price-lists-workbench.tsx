@@ -259,8 +259,9 @@ function PriceListDrawer({
           <SheetTitle>{detail?.name ?? t("createList")}</SheetTitle>
           <SheetDescription>{detail ? t("currencyLocked") : t("priceSubtitle")}</SheetDescription>
         </SheetHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto">
         <form
-          className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4"
+          className="space-y-4 px-6 py-4"
           onSubmit={(event) => {
             event.preventDefault();
             const fd = new FormData(event.currentTarget);
@@ -441,6 +442,7 @@ function PriceListDrawer({
           </section>
         ) : null}
         <div className="px-6 pb-6">{historySlot}</div>
+        </div>
       </SheetContent>
     </Sheet>
   );

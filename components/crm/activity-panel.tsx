@@ -142,6 +142,7 @@ export function ActivityPanel({
           className="space-y-3 rounded-md border p-3"
           onSubmit={(event) => {
             event.preventDefault();
+            const form = event.currentTarget;
             const fd = new FormData(event.currentTarget);
             const activityType = String(fd.get("activityType") ?? "note");
             const subject = String(fd.get("subject") ?? "");
@@ -170,7 +171,7 @@ export function ActivityPanel({
                 return;
               }
               setError(null);
-              event.currentTarget.reset();
+              form.reset();
               router.refresh();
             });
           }}

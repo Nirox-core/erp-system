@@ -116,7 +116,7 @@ export function QuotationsWorkbench({
   const push = useQueryPatch("/quotations");
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const [banner, setBanner] = useState<string | null>(null);
-  const [issued, setIssued] = useState<{ id: string; path: string } | null>(null);
+  const [issued, setIssued] = useState<{ id: string; revision: number; path: string } | null>(null);
 
   const columns = useMemo<ColumnDef<QuoteListItem>[]>(
     () => [
@@ -185,7 +185,9 @@ export function QuotationsWorkbench({
     getRowId: (row) => row.id,
   });
 
-  const issuedLink = issued && quote && issued.id === quote.id ? issued.path : null;
+  // A revoked or superseded link must not stay on offer.
+  const issuedLink =
+    issued && quote && issued.id === quote.id && issued.revision === quote.revision && quote.hasPublicLink ? issued.path : null;
 
   return (
     <div className="space-y-4">
@@ -293,10 +295,12 @@ export function QuotationsWorkbench({
           canConvert={canConvert}
           canAssign={canAssign}
           issuedLink={issuedLink}
-          onIssued={(path) => { if (quote) setIssued({ id: quote.id, path }); }}
+          onIssued={(path) => { if (quote) setIssued({ id: quote.id, revision: quote.revision, path }); }}
           onBanner={setBanner}
+          notice={banner}
+          defaultReserve={settings.reserveOnAccept}
           historySlot={openNew ? null : historySlot}
-          onClose={() => push({ quotationId: undefined, new: undefined, leadId: undefined, accountId: undefined, dealId: undefined })}
+          onClose={() => { setBanner(null); push({ quotationId: undefined, new: undefined, leadId: undefined, accountId: undefined, dealId: undefined }); }}
         />
       ) : null}
     </div>

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 
-import { deleteLeadAction, saveContactAction, saveLeadAction } from "@/app/(dashboard)/crm/actions";
+import { assignB2bAccountAction, deleteLeadAction, saveContactAction, saveLeadAction } from "@/app/(dashboard)/crm/actions";
 import { ActivityPanel } from "@/components/crm/activity-panel";
 import type { PartySnapshot } from "@/components/crm/directory-model";
 import { useActionMessage } from "@/components/settings/use-action-message";
@@ -104,8 +104,12 @@ export function Customer360Drawer({
   timeZone,
   historySlot,
   onClose,
+  assignees,
+  canAssign,
 }: {
   mode: "create" | "profile" | "party";
+  assignees: { userId: string; name: string }[];
+  canAssign: boolean;
   profile: Customer360 | null;
   party: PartySnapshot | null;
   priceLists: Pick<PriceListDto, "id" | "name" | "currency">[];
@@ -223,14 +227,14 @@ export function Customer360Drawer({
                     notes: String(fd.get("notes") ?? ""),
                     b2bAccountId: account?.id ?? lead?.b2bAccountId ?? null,
                     priceListId: String(fd.get("priceListId") ?? "") || null,
-                    assignedUserId: lead?.assignedUserId ?? null,
+                    assignedUserId: canAssign ? String(fd.get("assignedUserId") ?? "") || null : lead?.assignedUserId ?? null,
                   });
                   if (!result.ok) {
                     fail(result);
                     return;
                   }
                   setError(null);
-                  if (mode === "create") router.push(`/crm?lead=${result.data.id}`, { scroll: false });
+                  if (!lead) router.push(`/crm?lead=${result.data.id}`, { scroll: false });
                   router.refresh();
                 });
               }}
@@ -282,6 +286,19 @@ export function Customer360Drawer({
                     ))}
                   </NativeSelect>
                 </div>
+                {canAssign ? (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="lead-owner">{t("colAssignee")}</Label>
+                    <NativeSelect id="lead-owner" name="assignedUserId" className="min-h-11" defaultValue={lead?.assignedUserId ?? ""}>
+                      <option value="">{t("unassigned")}</option>
+                      {assignees.map((person) => (
+                        <option key={person.userId} value={person.userId}>
+                          {person.name}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </div>
+                ) : null}
                 <div className="space-y-1.5">
                   <Label htmlFor="lead-notes">{t("notes")}</Label>
                   <Textarea id="lead-notes" name="notes" maxLength={4000} defaultValue={lead?.notes ?? ""} />
@@ -293,6 +310,42 @@ export function Customer360Drawer({
                 ) : null}
               </fieldset>
             </form>
+          ) : null}
+
+          {account && canAssign ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="account-owner">{t("accountOwner")}</Label>
+              <NativeSelect
+                id="account-owner"
+                className="min-h-11"
+                disabled={pending}
+                value={account.assignedUserId ?? ""}
+                onChange={(event) => {
+                  const assignedUserId = event.target.value || null;
+                  startTransition(async () => {
+                    const result = await assignB2bAccountAction({
+                      accountId: account.id,
+                      expectedUpdatedAt: account.updatedAt,
+                      priceListId: account.priceListId,
+                      assignedUserId,
+                    });
+                    if (!result.ok) {
+                      fail(result);
+                      return;
+                    }
+                    setError(null);
+                    router.refresh();
+                  });
+                }}
+              >
+                <option value="">{t("unassigned")}</option>
+                {assignees.map((person) => (
+                  <option key={person.userId} value={person.userId}>
+                    {person.name}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
           ) : null}
 
           {lead && canManage ? (
@@ -407,6 +460,7 @@ export function Customer360Drawer({
                   className="space-y-3 rounded-md border p-3"
                   onSubmit={(event) => {
                     event.preventDefault();
+                    const form = event.currentTarget;
                     const fd = new FormData(event.currentTarget);
                     startTransition(async () => {
                       const result = await saveContactAction({
@@ -423,7 +477,7 @@ export function Customer360Drawer({
                         return;
                       }
                       setError(null);
-                      event.currentTarget.reset();
+                      form.reset();
                       router.refresh();
                     });
                   }}

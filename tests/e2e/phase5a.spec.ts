@@ -198,6 +198,16 @@ test.describe("operations flow (tenant admin)", () => {
     await account.getByLabel("Add SKU").fill(sku);
     await account.getByLabel("Add SKU").press("Enter");
     await expect(account.getByLabel("Quantity", { exact: true })).toBeVisible({ timeout: 30_000 });
+    // Draft prices typed in one currency must not survive a change of the account currency.
+    await account.getByLabel("Unit price").fill("999");
+    await account.getByLabel("Currency", { exact: true }).fill("USD");
+    await account.getByRole("button", { name: "Save changes" }).click();
+    await expect(account.getByLabel("Unit price")).toHaveValue("", { timeout: 30_000 });
+    await account.getByLabel("Currency", { exact: true }).fill("");
+    await account.getByRole("button", { name: "Save changes" }).click();
+    await page.waitForLoadState("networkidle");
+    await account.getByLabel("Unit price").fill("100");
+
     await account.getByLabel("Document", { exact: true }).selectOption("tax_invoice");
     await account.getByRole("button", { name: "Create document" }).click();
     await expect(account.getByText(/^Issued /)).toBeVisible({ timeout: 60_000 });

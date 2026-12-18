@@ -30,6 +30,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Textarea } from "@/components/ui/textarea";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import type { QuoteDetail, QuotePreview } from "@/lib/crm/dto";
+import { endOfDayIso } from "@/lib/crm/end-of-day";
 import { QUOTE_CONVERT_TARGETS } from "@/lib/crm/schemas";
 import type { ActionFailure } from "@/lib/db/errors";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
@@ -63,7 +64,8 @@ function linesFrom(quote: QuoteDetail | null): DraftLine[] {
     sku: line.sku,
     description: line.description,
     quantity: line.quantity,
-    unitPrice: line.unitPrice,
+    // Only a typed override stays fixed; list and catalog prices re-resolve so quantity breaks keep applying.
+    unitPrice: line.priceSource === "override" ? line.unitPrice : "",
     discount: /^0+(\.0+)?$/.test(line.discount) ? "" : line.discount,
     available: null,
     uom: line.uom,
@@ -72,6 +74,11 @@ function linesFrom(quote: QuoteDetail | null): DraftLine[] {
 
 function qtyOk(value: string): boolean {
   return /^\d{1,10}(\.\d{1,4})?$/.test(value) && !/^0+(\.0+)?$/.test(value);
+}
+
+/** yyyy-mm-dd in the workspace time zone, so server and browser render the same value. */
+function dayIn(iso: string | null | undefined, timeZone: string): string {
+  return iso ? new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date(iso)) : "";
 }
 
 export function QuotationDrawer({
@@ -95,6 +102,8 @@ export function QuotationDrawer({
   onBanner,
   onClose,
   historySlot,
+  defaultReserve,
+  notice,
 }: {
   quote: QuoteDetail | null;
   preset: { leadId?: string; accountId?: string; dealId?: string } | null;
@@ -116,6 +125,8 @@ export function QuotationDrawer({
   onBanner: (message: string) => void;
   onClose: () => void;
   historySlot: React.ReactNode;
+  defaultReserve: boolean;
+  notice: string | null;
 }) {
   const t = useTranslations("quotations");
   const tCrm = useTranslations("crm");
@@ -148,7 +159,7 @@ export function QuotationDrawer({
   const [discountValue, setDiscountValue] = useState("");
   const [showMrp, setShowMrp] = useState(quote?.showMrp ?? true);
   const [showImages, setShowImages] = useState(quote?.showImages ?? false);
-  const [reserveOnAccept, setReserveOnAccept] = useState(quote?.reserveOnAccept ?? false);
+  const [reserveOnAccept, setReserveOnAccept] = useState(quote?.reserveOnAccept ?? defaultReserve);
   const [assignee, setAssignee] = useState(quote?.assignedUserId ?? "");
   const [preview, setPreview] = useState<QuotePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -158,6 +169,12 @@ export function QuotationDrawer({
   const [rejectNote, setRejectNote] = useState("");
   const [acceptName, setAcceptName] = useState("");
   const [changeSummary, setChangeSummary] = useState("");
+  const savedExpiry = dayIn(quote?.expiresAt, timeZone);
+  const [expiresOn, setExpiresOn] = useState(savedExpiry);
+  // Actions act on the saved quote, so they are blocked while the form holds unsaved edits.
+  const [dirty, setDirty] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [confirming, setConfirming] = useState<"cancel" | "delete" | "revoke_link" | null>(null);
   const idempotencyKey = useRef(newIdempotencyKey());
   const convertKey = useRef(newIdempotencyKey());
   const formRef = useRef<HTMLFormElement>(null);
@@ -177,7 +194,9 @@ export function QuotationDrawer({
     }
     if (currencyRef.current !== documentCurrency) {
       currencyRef.current = documentCurrency;
-      setLines((current) => current.map((line) => ({ ...line, unitPrice: "" })));
+      // Amounts typed in the old currency are meaningless in the new one.
+      setLines((current) => current.map((line) => ({ ...line, unitPrice: "", discount: "" })));
+      setDiscountValue("");
     }
   }, [documentCurrency]);
 
@@ -216,7 +235,8 @@ export function QuotationDrawer({
     return {
       dealId: dealId || null,
       leadId: leadId || null,
-      contactId: quote?.contactId ?? null,
+      // A contact belongs to one customer: drop it when the customer changes.
+      contactId: quote && leadId === (quote.leadId ?? "") && accountId === (quote.b2bAccountId ?? "") ? quote.contactId : null,
       b2bAccountId: accountId || null,
       priceListId: priceListId || null,
       warehouseId: warehouseId || null,
@@ -234,13 +254,20 @@ export function QuotationDrawer({
       billingAddress: addr.billingAddress,
       shippingAddress: addr.shippingAddress,
       discount: discountType && discountValue.trim() ? { type: discountType, value: discountValue.trim() } : undefined,
-      expiresAt: null,
+      // Cleared means "use the default validity"; untouched keeps the saved instant while it is ahead.
+      expiresAt: !expiresOn
+        ? null
+        : expiresOn !== savedExpiry
+          ? endOfDayIso(expiresOn, timeZone)
+          : quote?.expiresAt && Date.parse(quote.expiresAt) > Date.now()
+            ? quote.expiresAt
+            : null,
       buyerNotes: String(new FormData(formRef.current ?? undefined).get("buyerNotes") ?? "") || null,
       internalNotes: String(new FormData(formRef.current ?? undefined).get("internalNotes") ?? "") || null,
       terms: String(new FormData(formRef.current ?? undefined).get("terms") ?? "") || null,
       showImages,
       showMrp,
-      reserveOnAccept,
+      reserveOnAccept: warehouseId ? reserveOnAccept : false,
       lines: lines.map((line) => ({
         productId: line.productId,
         description: line.description.trim() || null,
@@ -275,7 +302,9 @@ export function QuotationDrawer({
   });
 
   useEffect(() => {
-    if (lines.length === 0 || lines.some((line) => !qtyOk(line.quantity) || (!line.productId && !line.unitPrice.trim()))) {
+    // A read-only quote shows its saved figures: re-pricing it would use today's rates and tax.
+    if (locked || lines.length === 0 || lines.some((line) => !qtyOk(line.quantity) || (!line.productId && !line.unitPrice.trim()))) {
+      previewSeq.current += 1;
       setPreview(null);
       return;
     }
@@ -286,6 +315,7 @@ export function QuotationDrawer({
         if (seq !== previewSeq.current) return;
         if (!result.ok) {
           setError(message(result));
+          setPreview(null);
           return;
         }
         setError(null);
@@ -309,10 +339,11 @@ export function QuotationDrawer({
     setShipping(next.shippingAddress);
     setAddressKey(next.id);
     if (next.currency) setCurrency(next.currency);
-    if (next.priceListId) setPriceListId(next.priceListId);
+    setPriceListId(next.priceListId ?? "");
   }
 
   function addProduct(hit: ProductSearchHit) {
+    setDirty(true);
     setLines((current) => [
       ...current,
       {
@@ -329,8 +360,12 @@ export function QuotationDrawer({
     ]);
   }
 
-  const liveMargin = preview?.margin ?? null;
+  // An untouched saved quote shows its stored figures, the ones Send and Approve act on; live
+  // re-pricing appears once the form is edited. Stock badges stay live either way.
+  const live = quote && !dirty ? null : preview;
+  const liveMargin = live?.margin ?? null;
   const savedStaff = quote?.view === "staff" ? quote : null;
+  const totals = live ?? (quote && !dirty ? quote : null);
 
   async function afterSave(quotationId: string, text: string) {
     idempotencyKey.current = newIdempotencyKey();
@@ -340,7 +375,14 @@ export function QuotationDrawer({
   }
 
   return (
-    <Sheet open onOpenChange={(next) => { if (!next && !pending) onClose(); }}>
+    <Sheet
+      open
+      onOpenChange={(next) => {
+        if (next || pending) return;
+        if (dirty) setConfirmClose(true);
+        else onClose();
+      }}
+    >
       <SheetContent className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
         <SheetHeader className="shrink-0 border-b px-6 py-4 pr-14">
           <SheetTitle className="font-mono tabular-nums">
@@ -358,7 +400,16 @@ export function QuotationDrawer({
           </SheetDescription>
         </SheetHeader>
         <form ref={formRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4" onSubmit={(event) => event.preventDefault()}>
+          {notice ? <Alert variant="success">{notice}</Alert> : null}
           {error ? <Alert variant="destructive">{error}</Alert> : null}
+          {confirmClose ? (
+            <Alert variant="destructive">
+              <p>{t("discardTitle")}</p>
+              <Button type="button" variant="outline" className="mt-2 min-h-11 cursor-pointer" onClick={onClose}>
+                {t("discard")}
+              </Button>
+            </Alert>
+          ) : null}
           {locked ? <Alert>{canManage ? t("readOnly") : t("viewer")}</Alert> : null}
           {quote?.buyerMessage ? (
             <Alert>
@@ -371,7 +422,7 @@ export function QuotationDrawer({
           {preview?.priceListIgnored === "currency" ? <Alert>{t("priceIgnoredCurrency")}</Alert> : null}
           {preview?.priceListIgnored === "inactive" ? <Alert>{t("priceIgnoredInactive")}</Alert> : null}
           {preview?.priceListIgnored === "feature_disabled" ? <Alert>{t("priceIgnoredFeature")}</Alert> : null}
-          <fieldset className="space-y-4" disabled={pending || locked}>
+          <fieldset className="space-y-4" disabled={pending || locked} onChange={() => setDirty(true)}>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="q-lead">{t("lead")}</Label>
@@ -409,7 +460,10 @@ export function QuotationDrawer({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="q-warehouse">{t("warehouse")}</Label>
-                <NativeSelect id="q-warehouse" className="min-h-11" value={warehouseId} onChange={(event) => setWarehouseId(event.target.value)}>
+                <NativeSelect id="q-warehouse" className="min-h-11" value={warehouseId} onChange={(event) => {
+                  setWarehouseId(event.target.value);
+                  setLines((current) => current.map((line) => ({ ...line, available: null })));
+                }}>
                   <option value="">{t("none")}</option>
                   {warehouses.map((warehouse) => (
                     <option key={warehouse.id} value={warehouse.id}>
@@ -473,17 +527,21 @@ export function QuotationDrawer({
             </div>
             {!locked ? (
               <div className="space-y-2">
-                <SkuCombobox label={t("addProduct")} warehouseId={warehouseId || null} stockLabel={t("available")} onPick={addProduct} />
+                {/* Typing in the search box is not an edit. */}
+                <div onChange={(event) => event.stopPropagation()}>
+                  <SkuCombobox label={t("addProduct")} warehouseId={warehouseId || null} stockLabel={t("available")} onPick={addProduct} />
+                </div>
                 <Button
                   type="button"
                   variant="outline"
                   className="min-h-11 cursor-pointer"
-                  onClick={() =>
+                  onClick={() => {
+                    setDirty(true);
                     setLines((current) => [
                       ...current,
                       { key: crypto.randomUUID(), productId: null, sku: null, description: "", quantity: "1", unitPrice: "", discount: "", available: null, uom: "ea" },
-                    ])
-                  }
+                    ]);
+                  }}
                 >
                   {t("customLine")}
                 </Button>
@@ -491,7 +549,8 @@ export function QuotationDrawer({
             ) : null}
             <ul className="space-y-3">
               {lines.map((line, index) => {
-                const resolved = preview?.lines[index];
+                const resolved = live ? live.lines[index] : quote && !dirty ? quote.lines[index] : undefined;
+                const available = preview?.lines[index] ? preview.lines[index]!.available : line.available;
                 const savedLine = savedStaff && lines.length === savedStaff.lines.length ? savedStaff.lines[index] : undefined;
                 const cost = liveMargin ? (liveMargin.lines[index] ?? null) : savedLine ? { costPrice: savedLine.costPrice, marginPct: savedLine.marginPct } : null;
                 return (
@@ -502,9 +561,9 @@ export function QuotationDrawer({
                         {line.sku ? " · " : null}
                         {line.description}
                       </p>
-                      {line.available != null ? (
-                        <StatusBadge tone={Number(line.available) > 0 ? "success" : "warning"}>
-                          {t("available")} <span className="tabular-nums">{formatNumber(line.available, locale)}</span>
+                      {available != null ? (
+                        <StatusBadge tone={Number(available) >= Number(line.quantity) && Number(available) > 0 ? "success" : "warning"}>
+                          {t("available")} <span className="tabular-nums">{formatNumber(available, locale)}</span>
                         </StatusBadge>
                       ) : null}
                     </div>
@@ -521,7 +580,7 @@ export function QuotationDrawer({
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor={`price-${line.key}`}>{t("unitPrice")}</Label>
-                        <Input id={`price-${line.key}`} inputMode="decimal" value={line.unitPrice} placeholder={resolved ? formatMoney(resolved.unitPrice, preview?.currency, locale) : undefined} className="min-h-11 tabular-nums" onChange={(event) => setLines((current) => current.map((item) => (item.key === line.key ? { ...item, unitPrice: event.target.value } : item)))} />
+                        <Input id={`price-${line.key}`} inputMode="decimal" value={line.unitPrice} placeholder={resolved ? formatMoney(resolved.unitPrice, totals?.currency, locale) : undefined} className="min-h-11 tabular-nums" onChange={(event) => setLines((current) => current.map((item) => (item.key === line.key ? { ...item, unitPrice: event.target.value } : item)))} />
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor={`disc-${line.key}`}>{t("discount")}</Label>
@@ -530,16 +589,16 @@ export function QuotationDrawer({
                     </div>
                     {resolved ? (
                       <p className="text-sm tabular-nums text-muted-foreground">
-                        {t("resolved")}: {formatMoney(resolved.unitPrice, preview?.currency, locale)} · {formatMoney(resolved.lineTotal, preview?.currency, locale)}
+                        {t("resolved")}: {formatMoney(resolved.unitPrice, totals?.currency, locale)} · {formatMoney(resolved.lineTotal, totals?.currency, locale)}
                       </p>
                     ) : null}
                     {cost ? (
                       <p className="text-sm tabular-nums">
-                        {t("cost")}: {formatMoney(cost.costPrice, preview?.baseCurrency ?? savedStaff?.baseCurrency ?? baseCurrency, locale)} · {t("margin")}: {cost.marginPct ? `${formatNumber(cost.marginPct, locale)}%` : "—"}
+                        {t("cost")}: {formatMoney(cost.costPrice, live?.baseCurrency ?? savedStaff?.baseCurrency ?? baseCurrency, locale)} · {t("margin")}: {cost.marginPct ? `${formatNumber(cost.marginPct, locale)}%` : "—"}
                       </p>
                     ) : null}
                     {!locked ? (
-                      <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}>
+                      <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={() => { setDirty(true); setLines((current) => current.filter((item) => item.key !== line.key)); }}>
                         {t("removeLine")}
                       </Button>
                     ) : null}
@@ -563,18 +622,22 @@ export function QuotationDrawer({
                 <Input id="q-discount-value" inputMode="decimal" value={discountValue} onChange={(event) => setDiscountValue(event.target.value)} className="min-h-11 tabular-nums" />
               </div>
             </div>
-            {preview ? (
+            {totals ? (
               <div className="space-y-1 rounded-md border p-3 text-sm">
-                <p className="flex justify-between tabular-nums"><span>{t("subtotal")}</span><span>{formatMoney(preview.subtotal, preview.currency, locale)}</span></p>
-                <p className="flex justify-between tabular-nums"><span>{t("discount")}</span><span>{formatMoney(preview.discountTotal, preview.currency, locale)}</span></p>
-                <p className="flex justify-between tabular-nums"><span>{t("tax")}</span><span>{formatMoney(preview.taxTotal, preview.currency, locale)}</span></p>
-                <p className="flex justify-between tabular-nums"><span>{t("rounding")}</span><span>{formatMoney(preview.roundingAdjustment, preview.currency, locale)}</span></p>
-                <p className="flex justify-between font-medium tabular-nums"><span>{t("grandTotal")}</span><span>{formatMoney(preview.grandTotal, preview.currency, locale)}</span></p>
+                <p className="flex justify-between tabular-nums"><span>{t("subtotal")}</span><span>{formatMoney(totals.subtotal, totals.currency, locale)}</span></p>
+                <p className="flex justify-between tabular-nums"><span>{t("discount")}</span><span>{formatMoney(totals.discountTotal, totals.currency, locale)}</span></p>
+                <p className="flex justify-between tabular-nums"><span>{t("tax")}</span><span>{formatMoney(totals.taxTotal, totals.currency, locale)}</span></p>
+                <p className="flex justify-between tabular-nums"><span>{t("rounding")}</span><span>{formatMoney(totals.roundingAdjustment, totals.currency, locale)}</span></p>
+                <p className="flex justify-between font-medium tabular-nums"><span>{t("grandTotal")}</span><span>{formatMoney(totals.grandTotal, totals.currency, locale)}</span></p>
                 {liveMargin?.marginPct ? (
                   <p className="flex justify-between tabular-nums"><span>{t("margin")}</span><span>{formatNumber(liveMargin.marginPct, locale)}%</span></p>
                 ) : null}
               </div>
             ) : null}
+            <div className="space-y-1.5">
+              <Label htmlFor="q-expires">{t("expiresOn")}</Label>
+              <Input id="q-expires" type="date" value={expiresOn} onChange={(event) => setExpiresOn(event.target.value)} className="min-h-11 tabular-nums" />
+            </div>
             <div className="space-y-1.5">
               <Label htmlFor="q-buyer-notes">{t("buyerNotes")}</Label>
               <Textarea id="q-buyer-notes" name="buyerNotes" maxLength={2000} defaultValue={quote?.buyerNotes ?? ""} />
@@ -650,9 +713,34 @@ export function QuotationDrawer({
             ) : null}
           </fieldset>
 
-          {quote && canManage ? (
+          {quote && !canManage ? (
             <div className="flex flex-wrap gap-2">
-              {quote.requiresMarginApproval && canApprove ? (
+              {!quote.requiresMarginApproval ? (
+                <a className="inline-flex min-h-11 cursor-pointer items-center rounded-md border px-4 text-sm" href={`/quotations/${quote.id}/pdf`} target="_blank" rel="noreferrer">
+                  {t("downloadPdf")}
+                </a>
+              ) : null}
+              {quote.convertedOrderId ? (
+                <Link href={`/orders?orderId=${quote.convertedOrderId}`} className="inline-flex min-h-11 items-center text-sm underline-offset-2 hover:underline">
+                  {t("openOrder")}
+                </Link>
+              ) : null}
+            </div>
+          ) : null}
+          {quote && canManage && dirty ? <Alert>{t("unsavedBlock")}</Alert> : null}
+          {quote && canManage && !dirty ? (
+            <div className="flex flex-wrap gap-2">
+              {quote.status === "draft" && quote.requiresMarginApproval ? (
+                <Button type="button" className="min-h-11 cursor-pointer" disabled={pending} onClick={() => startTransition(async () => {
+                  const result = await transitionQuotationAction({ quotationId: quote.id, expectedUpdatedAt: quote.updatedAt, action: "submit_margin" });
+                  if (!result.ok) { fail(result); return; }
+                  onBanner(t("submittedForApproval"));
+                  router.refresh();
+                })}>
+                  {t("submitForApproval")}
+                </Button>
+              ) : null}
+              {quote.status === "pending_margin_approval" && canApprove ? (
                 <>
                   <Button type="button" className="min-h-11 cursor-pointer" disabled={pending} onClick={() => startTransition(async () => {
                     const result = await decideQuotationMarginAction({ quotationId: quote.id, expectedUpdatedAt: quote.updatedAt, approve: true, note: null });
@@ -731,7 +819,7 @@ export function QuotationDrawer({
                     {t("simulateAccept")}
                   </Button>
                   <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={pending} onClick={() => startTransition(async () => {
-                    const result = await simulateBuyerResponseAction({ quotationId: quote.id, action: "request_changes", message: t("buyerMessage") });
+                    const result = await simulateBuyerResponseAction({ quotationId: quote.id, action: "request_changes", message: t("simulateChanges") });
                     if (!result.ok) { fail(result); return; }
                     onBanner(t("simulateChanges"));
                     router.refresh();
@@ -764,16 +852,16 @@ export function QuotationDrawer({
                 </Link>
               ) : null}
               {quote.hasPublicLink ? (
-                <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={pending} onClick={() => startTransition(async () => {
+                <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={pending} onClick={() => confirming !== "revoke_link" ? setConfirming("revoke_link") : startTransition(async () => {
                   const result = await transitionQuotationAction({ quotationId: quote.id, expectedUpdatedAt: quote.updatedAt, action: "revoke_link" });
                   if (!result.ok) { fail(result); return; }
                   onBanner(t("revokeLink"));
                   router.refresh();
                 })}>
-                  {t("revokeLink")}
+                  {confirming === "revoke_link" ? t("confirmAgain") : t("revokeLink")}
                 </Button>
               ) : null}
-              {(quote.reservationState === "reserved" || quote.reservationState === "short") ? (
+              {canConvert && quote.reservationState === "reserved" ? (
                 <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={pending} onClick={() => startTransition(async () => {
                   const result = await transitionQuotationAction({ quotationId: quote.id, expectedUpdatedAt: quote.updatedAt, action: "release_stock" });
                   if (!result.ok) { fail(result); return; }
@@ -784,23 +872,23 @@ export function QuotationDrawer({
                 </Button>
               ) : null}
               {quote.status === "draft" ? (
-                <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={pending} onClick={() => startTransition(async () => {
+                <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={pending} onClick={() => confirming !== "delete" ? setConfirming("delete") : startTransition(async () => {
                   const result = await transitionQuotationAction({ quotationId: quote.id, expectedUpdatedAt: quote.updatedAt, action: "delete" });
                   if (!result.ok) { fail(result); return; }
                   onClose();
                   router.refresh();
                 })}>
-                  {t("deleteQuote")}
+                  {confirming === "delete" ? t("confirmAgain") : t("deleteQuote")}
                 </Button>
               ) : null}
               {!["converted", "cancelled"].includes(quote.status) ? (
-                <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={pending} onClick={() => startTransition(async () => {
+                <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={pending} onClick={() => confirming !== "cancel" ? setConfirming("cancel") : startTransition(async () => {
                   const result = await transitionQuotationAction({ quotationId: quote.id, expectedUpdatedAt: quote.updatedAt, action: "cancel" });
                   if (!result.ok) { fail(result); return; }
                   onBanner(t("cancelQuote"));
                   router.refresh();
                 })}>
-                  {t("cancelQuote")}
+                  {confirming === "cancel" ? t("confirmAgain") : t("cancelQuote")}
                 </Button>
               ) : null}
             </div>
@@ -827,6 +915,7 @@ export function QuotationDrawer({
         </form>
         <ConvertDialog
           open={convertOpen && quote != null}
+          defaultWarehouseId={quote?.warehouseId ?? ""}
           pending={pending}
           warehouses={warehouses}
           onClose={() => setConvertOpen(false)}
@@ -861,12 +950,14 @@ export function QuotationDrawer({
 
 function ConvertDialog({
   open,
+  defaultWarehouseId,
   pending,
   warehouses,
   onClose,
   onConfirm,
 }: {
   open: boolean;
+  defaultWarehouseId: string;
   pending: boolean;
   warehouses: WarehouseDTO[];
   onClose: () => void;
@@ -874,13 +965,13 @@ function ConvertDialog({
 }) {
   const t = useTranslations("quotations");
   const [target, setTarget] = useState<(typeof QUOTE_CONVERT_TARGETS)[number]>("sales_order");
-  const [warehouseId, setWarehouseId] = useState("");
+  const [warehouseId, setWarehouseId] = useState(defaultWarehouseId);
   const [dueDate, setDueDate] = useState("");
   const [overrideCredit, setOverrideCredit] = useState(false);
   const [notes, setNotes] = useState("");
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && !pending) onClose(); }}>
-      <DialogContent className="space-y-3 p-4">
+      <DialogContent className="max-h-[90dvh] space-y-3 overflow-y-auto p-4">
         <DialogTitle>{t("convertTitle")}</DialogTitle>
         <DialogDescription>{t("convert")}</DialogDescription>
         <fieldset className="space-y-3" disabled={pending}>

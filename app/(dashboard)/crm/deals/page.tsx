@@ -9,7 +9,7 @@ import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
-import { getDealPipeline, listAssignees, listLeads, listOpenFollowUps, listQuotations } from "@/lib/crm/queries";
+import { getDeal, getDealPipeline, listAssignees, listDealActivities, listLeads, listQuotations } from "@/lib/crm/queries";
 import { OrdersForbiddenError, listB2bAccounts } from "@/lib/orders/queries";
 import { getShellData } from "@/lib/tenant/queries";
 
@@ -59,11 +59,11 @@ export default async function DealsPage({
     if (err instanceof OrdersForbiddenError) forbidden();
     throw err;
   }
-  const openDeal = dealId ? pipeline.deals.find((deal) => deal.id === dealId) ?? null : null;
+  const openDeal = dealId ? await getDeal(dealId) : null;
   if (dealId && !openDeal) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
   const canAssign = can(session.role, "crm.assign");
-  const [leads, accounts, sampleQuotes, linked, assignees, followUps, shell] = await Promise.all([
+  const [leads, accounts, sampleQuotes, linked, assignees, activities, shell] = await Promise.all([
     listLeads({ q, page: 1, pageSize: 100 }),
     listB2bAccounts().catch((err: unknown) => {
       if (err instanceof OrdersForbiddenError) return [];
@@ -77,7 +77,7 @@ export default async function DealsPage({
           throw err;
         })
       : Promise.resolve([]),
-    listOpenFollowUps(),
+    dealId ? listDealActivities(dealId) : Promise.resolve([]),
     getShellData(),
   ]);
 
@@ -119,7 +119,7 @@ export default async function DealsPage({
       quotesByDeal={quotesByDeal}
       openDeal={openNew ? null : openDeal}
       linkedQuotes={linked.rows}
-      activities={followUps.filter((item) => item.dealId === openDeal?.id)}
+      activities={activities}
       leads={leadOptions}
       accounts={accountOptions}
       canManage={can(session.role, "crm.manage")}

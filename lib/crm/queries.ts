@@ -185,6 +185,16 @@ async function queryDeals(tx: DbTx, conds: SQL[], limit: number): Promise<DealDt
   }));
 }
 
+/** One deal by id, so a deep link works even when the board's filters or caps leave it out. */
+export async function getDeal(id: string): Promise<DealDto | null> {
+  return withOrdersRead("crm.view", async (tx) => (await queryDeals(tx, [sql`d.id = ${id}::uuid`], 1))[0] ?? null);
+}
+
+/** The whole timeline of one deal: notes and completed items included. */
+export async function listDealActivities(dealId: string): Promise<ActivityDto[]> {
+  return withOrdersRead("crm.view", (tx) => queryActivities(tx, sql`a.deal_id = ${dealId}::uuid`, sql`a.created_at desc`, 100));
+}
+
 export const PIPELINE_LIMIT = 500;
 
 /** Kanban source: open deals plus deals closed in the last 30 days, with count / value per stage. */

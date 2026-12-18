@@ -24,5 +24,5 @@ export default async function PublicQuotePage({ params }: PublicQuotePageProps) 
   const result = await getPublicQuote(tenantSlug, token);
   if (!result.ok) return <PublicQuoteUnavailable reason={result.reason} />;
   const pdfHref = result.quote.state === "expired" ? null : `/quote/${tenantSlug}/${token}/pdf`;
-  return <PublicQuotePortal quote={result.quote} tenantSlug={tenantSlug} linkSecret={token} pdfHref={pdfHref} />;
+  return <PublicQuotePortal quote={result.quote} timeZone={result.timeZone} tenantSlug={tenantSlug} linkSecret={token} pdfHref={pdfHref} />;
 }

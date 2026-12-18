@@ -45,18 +45,20 @@ export async function loadPublicQuoteForPdf(slug: string, token: string): Promis
 }
 
 /** For the portal page: buyer DTO with 10-minute signed logo / thumbnail URLs. */
-export async function getPublicQuote(slug: string, token: string): Promise<{ ok: true; quote: PublicQuoteDto } | PublicQuoteFailure> {
+export async function getPublicQuote(slug: string, token: string): Promise<{ ok: true; quote: PublicQuoteDto; timeZone: string } | PublicQuoteFailure> {
   if (!isQuoteLinkShape(slug, token)) return { ok: false, reason: "unavailable" };
   if (!readsPerClient.take(await clientFingerprint())) return { ok: false, reason: "rate_limited" };
   const res = await fetchQuote(slug, hashQuoteToken(token));
   if (!res.ok) return res;
   const { quote, server } = res;
   const seller = { ...quote.seller, logoUrl: await signBrandingUrl(server.tenantId, server.logoPath) };
-  if (quote.state === "expired" || !("lines" in quote)) return { ok: true, quote: { ...quote, seller } };
+  const timeZone = server.timeZone ?? "UTC";
+  if (quote.state === "expired" || !("lines" in quote)) return { ok: true, timeZone, quote: { ...quote, seller } };
   const signed = await signProductImageUrls(server.tenantId, [...new Set(server.images.map((i) => i.path))]);
   const byLine = new Map(server.images.map((i) => [i.lineNo, signed.get(i.path) ?? null]));
   return {
     ok: true,
+    timeZone,
     quote: { ...quote, seller, lines: quote.lines.map((l) => ({ ...l, imageUrl: byLine.get(l.lineNo) ?? null })) },
   };
 }

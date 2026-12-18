@@ -94,6 +94,24 @@ export type PricedQuote = {
   pricesIncludeTax: boolean;
 };
 
+/** Read-only availability (RLS scoped). A bundle can sell as many sets as its scarcest component allows. */
+async function loadAvailable(tx: DbTx, warehouseId: string | null | undefined, ids: string[]): Promise<Map<string, string>> {
+  if (!warehouseId || ids.length === 0) return new Map();
+  const list = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
+  const rows = await tx.execute<{ id: string; available: string | null }>(sql`
+    select p.id, (case when p.is_bundle then (
+        select min(floor(coalesce(b.available, 0) / x.quantity)) from public.product_bundle_items x
+        left join public.stock_balances b on b.tenant_id = x.tenant_id and b.product_id = x.component_product_id
+          and b.warehouse_id = ${warehouseId}::uuid
+        where x.tenant_id = p.tenant_id and x.bundle_product_id = p.id)
+      else coalesce((select b.available from public.stock_balances b
+        where b.tenant_id = p.tenant_id and b.product_id = p.id and b.warehouse_id = ${warehouseId}::uuid), 0)
+      end)::text as available
+    from public.products p where p.tenant_id = app.current_tenant_id() and p.id in (${list})
+  `);
+  return new Map(rows.flatMap((r) => (r.available === null ? [] : [[r.id, r.available] as const])));
+}
+
 /**
  * Prices a quotation draft inside the caller's tenant transaction. Prices, tax and the FX rate are
  * resolved here from RLS-scoped rows; the client only supplies quantities, overrides and discounts.
@@ -171,6 +189,7 @@ export async function priceQuotation(tx: DbTx, d: QuoteDraftInput): Promise<Pric
     from public.tax_profiles where id = ${priced.taxProfileId}::uuid
   `);
 
+  const stock = await loadAvailable(tx, d.warehouseId, ids);
   const lines = priced.lines.map((l, i) => {
     const productId = d.lines[i].productId;
     const mrp = productId ? mrps.get(productId) : undefined;
@@ -235,6 +254,7 @@ export async function priceQuotation(tx: DbTx, d: QuoteDraftInput): Promise<Pric
         taxRate: l.tax_rate,
         taxAmount: l.tax_amount,
         lineTotal: l.line_total,
+        available: (l.product_id && stock.get(l.product_id)) || null,
       })),
       subtotal: priced.totals.subtotal,
       discountTotal: priced.totals.discount_total,

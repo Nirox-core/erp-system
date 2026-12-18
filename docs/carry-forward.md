@@ -6,11 +6,7 @@
 > - **New deferrals:** Append every new non-blocking follow-up, `KNOWN BOUNDARY`, or "later phase" item as a single line under the right heading before declaring a phase complete.
 
 ## Before / During Phase 5B (CRM & Quotations)
-- [Due: Phase 5B] [From: Phase 1 audit] Look up public `/quote/[tenant-slug]/[token]` links by token through buyer-safe functions (never expose `cost_price` or `margin_pct`).
-- [Due: Phase 5B] [From: Phase 1 audit] Add role-aware RLS for `sales_rep` on CRM records.
-- [Due: Phase 5B] [From: Action Log review] Verify `entity_history_assigned` includes quotes linked directly to a lead or B2B account without a deal row yet.
-- [Due: Phase 5B] [From: Phase 5B Part 1] Replace the Phase 1 stub `app/quote/[tenantSlug]/[token]/page.tsx` (it prints the link token in the page) with the real portal, including `Referrer-Policy: no-referrer` and noindex on the page itself.
-- [Due: Phase 5B] [From: Phase 5B Part 1] Confirm with the product owner: 10% default margin floor, 15-day default validity, buyer acceptance moves the deal to `won`, and custom (non-catalog) quote lines have no cost so they skip the margin check.
+- [Due: Launch] [From: Phase 5B Part 1] Confirm with the product owner: 10% default margin floor, 15-day default validity, buyer acceptance moves the deal to `won`, and custom (non-catalog) quote lines have no cost so they skip the margin check.
 
 ## Before / During Phase 6 (Logistics & Couriers)
 - [Due: Phase 6] [From: Phase 1 audit] Read stored courier credentials through a controlled DB function instead of direct table access.
@@ -92,3 +88,10 @@
 - [Due: Launch] [From: Phase 5B Part 1] Quote PDF thumbnails support JPEG and 8-bit non-interlaced PNG only; generate JPEG thumbnails at upload so WebP, 16-bit and interlaced images appear too.
 - [Due: Launch] [From: Phase 5B Part 1] The `price_lists` feature flag is enforced but no plan sets it (missing = enabled); wire it to plan entitlements.
 - [Due: Launch] [From: Phase 5B Part 1] Audit rows for failed logins and denied access written before 5B Part 1 hold their JSON as an encoded string; readers of old rows must accept both forms (rows are immutable).
+- [Due: Launch] [From: Phase 5B] Confirm with the product owner: accepted / converted quote links never expire (revocable only), a sales_rep may quote any B2B account and link it to their own lead, and a rep holding a sent link can accept it on the public page (which holds stock).
+- [Due: Launch] [From: Phase 5B] KNOWN BOUNDARY: conversion lock ordering (B2B credit, number series, stock) has no two-session deadlock test.
+- [Due: Launch] [From: Phase 5B] CRM, deals, price list and quote tables need header sorting, row selection and bulk actions.
+- [Due: Launch] [From: Phase 5B] Audit staff quote PDF downloads.
+- [Due: Launch] [From: Phase 5B] Quote builder: name the field in validation errors, search leads beyond the first 100, merge a re-scanned SKU into its line, and do not offer reserve-on-accept without a location.
+- [Due: Launch] [From: Phase 5B] CRM / portal polish: translated order status and deal stage in Customer 360, checkbox state in column menus, per-line discount / HSN and place of supply on the public page, `aria-pressed` on the accept / request toggles.
+- [Due: Phase 7] [From: Phase 5B] Deliver quote accepted / change-requested notifications and overdue CRM follow-ups through `NotificationAdapter`.

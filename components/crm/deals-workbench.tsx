@@ -115,11 +115,15 @@ export function DealsWorkbench({
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const [page, setPage] = useState(1);
   const pageSize = 25;
-  const pageRows = deals.slice((page - 1) * pageSize, page * pageSize);
+  // Filtering can shrink the list under the current page.
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(deals.length / pageSize)));
+  const pageRows = deals.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const [lostDealId, setLostDealId] = useState<string | null>(null);
 
   function move(deal: DealDto, stage: string) {
     if (stage === deal.stage) return;
     if (stage === "lost") {
+      setLostDealId(deal.id);
       push({ deal: deal.id, new: undefined });
       return;
     }
@@ -133,6 +137,8 @@ export function DealsWorkbench({
       if (!result.ok) {
         setError(message(result));
         reportError(result);
+        // A stale card is why most moves fail: reload it.
+        router.refresh();
         return;
       }
       setError(null);
@@ -262,7 +268,8 @@ export function DealsWorkbench({
       </form>
 
       {view === "board" ? (
-        <div className="flex gap-3 overflow-x-auto pb-2">
+        // relative: keeps the cards' screen-reader labels inside this scroller instead of widening the page.
+        <div className="relative flex gap-3 overflow-x-auto pb-2">
           {DEAL_STAGES.map((stage) => {
             const meta = stageMeta.get(stage);
             const cards = deals.filter((deal) => deal.stage === stage);
@@ -344,7 +351,7 @@ export function DealsWorkbench({
             </Table>
           </div>
           <Pager
-            page={page}
+            page={currentPage}
             pageSize={pageSize}
             total={deals.length}
             previous={t("previous")}
@@ -369,11 +376,12 @@ export function DealsWorkbench({
           assignees={assignees}
           quotes={linkedQuotes}
           activities={activities}
+          presetStage={openDeal && openDeal.id === lostDealId ? "lost" : null}
           canManage={canManage}
           canAssign={canAssign}
           timeZone={timeZone}
           historySlot={historySlot}
-          onClose={() => push({ deal: undefined, new: undefined })}
+          onClose={() => { setLostDealId(null); push({ deal: undefined, new: undefined }); }}
         />
       ) : null}
     </div>

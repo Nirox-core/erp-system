@@ -53,11 +53,10 @@ export async function signIn(page: Page, key: UserKey, next?: string): Promise<v
 
 /** No horizontal page overflow at the current viewport. */
 export async function expectNoHorizontalOverflow(page: Page): Promise<void> {
-  const { scrollWidth, innerWidth } = await page.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
-    innerWidth: window.innerWidth,
-  }));
-  expect(scrollWidth, `page is ${scrollWidth}px wide at a ${innerWidth}px viewport`).toBeLessThanOrEqual(innerWidth);
+  const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+  // Not window.innerWidth: a mobile browser widens it to fit overflowing content, hiding the overflow.
+  const width = page.viewportSize()!.width;
+  expect(scrollWidth, `page is ${scrollWidth}px wide at a ${width}px viewport`).toBeLessThanOrEqual(width);
 }
 
 export async function screenCheck(page: Page): Promise<void> {

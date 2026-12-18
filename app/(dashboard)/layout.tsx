@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { NextIntlClientProvider } from "next-intl";
 import { getTranslations } from "next-intl/server";
 
 import { AppShell, SIDEBAR_COOKIE } from "@/components/shell/app-shell";
@@ -37,6 +38,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   }
 
   return (
+    <NextIntlClientProvider>
     <AppShell
       accentVars={accentStyle(shell.tenant.accentColor)}
       navItems={NAV_ITEMS.filter((item) => can(session.role, item.permission))}
@@ -54,5 +56,6 @@ export default async function DashboardLayout({ children }: { children: React.Re
     >
       {children}
     </AppShell>
+    </NextIntlClientProvider>
   );
 }
