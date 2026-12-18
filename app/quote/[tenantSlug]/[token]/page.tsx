@@ -1,17 +1,28 @@
+import type { Metadata } from "next";
+import { getTranslations } from "next-intl/server";
+
+import { PublicQuotePortal, PublicQuoteUnavailable } from "@/components/quote/public-quote-portal";
+import { getPublicQuote } from "@/lib/crm/public-quote";
+
+export const dynamic = "force-dynamic";
+
 type PublicQuotePageProps = {
   params: Promise<{ tenantSlug: string; token: string }>;
 };
 
-/** Phase 5B: Public quotation portal — no cost/margin fields. Shell in Phase 1. */
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations("publicQuote");
+  return {
+    title: t("title"),
+    robots: { index: false, follow: false, nocache: true },
+    referrer: "no-referrer",
+  };
+}
+
 export default async function PublicQuotePage({ params }: PublicQuotePageProps) {
   const { tenantSlug, token } = await params;
-  return (
-    <main className="mx-auto max-w-2xl p-8">
-      <h1 className="text-lg font-medium">Quotation</h1>
-      <p className="mt-2 text-sm text-muted-foreground">
-        {tenantSlug} — token preview (Phase 5B)
-      </p>
-      <p className="sr-only tabular-nums">{token}</p>
-    </main>
-  );
+  const result = await getPublicQuote(tenantSlug, token);
+  if (!result.ok) return <PublicQuoteUnavailable reason={result.reason} />;
+  const pdfHref = result.quote.state === "expired" ? null : `/quote/${tenantSlug}/${token}/pdf`;
+  return <PublicQuotePortal quote={result.quote} tenantSlug={tenantSlug} linkSecret={token} pdfHref={pdfHref} />;
 }

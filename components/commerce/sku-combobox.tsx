@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, useTransition } from "react";
 
 import { searchProductsAction, type ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
 import { useActionMessage } from "@/components/settings/use-action-message";
+import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,6 +18,7 @@ export function SkuCombobox({
   onPick,
   autoFocus,
   placeholder,
+  stockLabel,
 }: {
   id?: string;
   label: string;
@@ -24,6 +26,8 @@ export function SkuCombobox({
   onPick: (hit: ProductSearchHit) => void;
   autoFocus?: boolean;
   placeholder?: string;
+  /** When set, available stock is a text+color badge (quotation builder). */
+  stockLabel?: string;
 }) {
   const t = useTranslations("catalog");
   const message = useActionMessage();
@@ -134,8 +138,14 @@ export function SkuCombobox({
                   <span className="font-mono tabular-nums">{hit.sku}</span>
                   <span className="text-muted-foreground"> · {hit.name}</span>
                 </span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">
-                  {formatNumber(hit.available, locale)}
+                <span className="shrink-0">
+                  {stockLabel ? (
+                    <StatusBadge tone={Number(hit.available) > 0 ? "success" : "warning"}>
+                      {stockLabel} <span className="tabular-nums">{formatNumber(hit.available, locale)}</span>
+                    </StatusBadge>
+                  ) : (
+                    <span className="tabular-nums text-muted-foreground">{formatNumber(hit.available, locale)}</span>
+                  )}
                 </span>
               </button>
             </li>

@@ -10,10 +10,12 @@ export function AddressFields({
   prefix,
   legend,
   defaults,
+  onChange,
 }: {
   prefix: string;
   legend: string;
   defaults?: AddressDto | null;
+  onChange?: () => void;
 }) {
   const t = useTranslations("orders");
   const fields: { name: string; label: string; value: string | null | undefined; max?: number }[] = [
@@ -38,6 +40,7 @@ export function AddressFields({
               maxLength={field.max}
               autoComplete="off"
               className="min-h-11"
+              onChange={onChange}
             />
           </div>
         ))}

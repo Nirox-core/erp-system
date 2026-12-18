@@ -4,7 +4,10 @@ import {
   Boxes,
   Building2,
   CreditCard,
+  ContactRound,
+  FileSpreadsheet,
   FileText,
+  Kanban,
   LayoutDashboard,
   Menu,
   Package,
@@ -14,6 +17,7 @@ import {
   ScrollText,
   Settings,
   ShoppingCart,
+  Tags,
   Users,
   Unplug,
 } from "lucide-react";
@@ -42,6 +46,10 @@ const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   orders: ShoppingCart,
   pos: ScanBarcode,
   b2b: Building2,
+  crm: ContactRound,
+  deals: Kanban,
+  priceLists: Tags,
+  quotations: FileSpreadsheet,
   invoices: FileText,
   integrations: Unplug,
   workspace: Settings,
@@ -70,7 +78,7 @@ export type ShellProps = {
 };
 
 function isActive(pathname: string, href: string): boolean {
-  if (href === "/settings") return pathname === "/settings";
+  if (href === "/settings" || href === "/crm") return pathname === href;
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
