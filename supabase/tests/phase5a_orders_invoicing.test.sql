@@ -214,8 +214,10 @@ BEGIN
   IF (v_job.result->'ingest'->>'created')::int <> 1 OR (v_job.result->'ingest'->>'failed')::int <> 1 THEN
     RAISE EXCEPTION 'FAIL: ingest summary %', v_job.result->'ingest';
   END IF;
-  IF (SELECT orders_cursor FROM public.channel_connections WHERE id = '75000000-0000-4000-8000-000000000001') <> 'sbx:1' THEN
-    RAISE EXCEPTION 'FAIL: cursor not stored';
+  -- One order failed to ingest: the cursor is held so the next poll fetches it again.
+  IF (SELECT orders_cursor IS NOT NULL OR orders_synced_at IS NOT NULL OR orders_polled_at IS NULL OR orders_failed_polls <> 1
+      FROM public.channel_connections WHERE id = '75000000-0000-4000-8000-000000000001') THEN
+    RAISE EXCEPTION 'FAIL: cursor advanced past a failed order';
   END IF;
   PERFORM set_config('t5a.mko', v_o.id::text, false);
   -- Invoice fetch job for this order (as the transition would enqueue on ship).
@@ -259,6 +261,13 @@ BEGIN
   IF v_seen <> 2 THEN RAISE EXCEPTION 'FAIL: expected the status page and the invoice fetch, handled %', v_seen; END IF;
 END $$;
 RESET ROLE;
+DO $$
+BEGIN
+  IF (SELECT orders_cursor IS DISTINCT FROM 'sbx:2' OR orders_failed_polls <> 0
+      FROM public.channel_connections WHERE id = '75000000-0000-4000-8000-000000000001') THEN
+    RAISE EXCEPTION 'FAIL: clean page did not advance the cursor';
+  END IF;
+END $$;
 DO $$
 DECLARE
   b public.stock_balances := public.t5a_bal('35000000-0000-4000-8000-000000000001', '45000000-0000-4000-8000-000000000002');
@@ -375,6 +384,20 @@ BEGIN
   EXCEPTION WHEN SQLSTATE 'OM043' THEN NULL;
   END;
 
+  -- Restock before dispatch is refused (the shipment would otherwise post no sale).
+  BEGIN
+    PERFORM app.rpc_credit_note_issue(
+      current_setting('t5a.inv1')::uuid,
+      jsonb_build_array(jsonb_build_object('invoice_item_id',
+        (SELECT id FROM public.invoice_items WHERE invoice_id = current_setting('t5a.inv1')::uuid), 'quantity', 1)),
+      'too early', 'resellable', 'p5a-cn-early');
+    RAISE EXCEPTION 'FAIL: restocked goods that never left';
+  EXCEPTION WHEN SQLSTATE 'OM043' THEN NULL;
+  END;
+  PERFORM app.rpc_order_transition(o.id, 'shipped', o.updated_at, NULL, NULL, 'Delhivery', 'AWB0', 'p5a-ship-inv1')
+  FROM public.orders o
+  WHERE o.id = (SELECT order_id FROM public.invoices WHERE id = current_setting('t5a.inv1')::uuid);
+
   -- Credit note for one unit with restock.
   n := (public.t5a_bal(W1, P1)).available;
   SELECT * INTO r2 FROM app.rpc_credit_note_issue(
@@ -415,6 +438,27 @@ BEGIN
   END;
   SELECT * INTO r2 FROM app.rpc_invoice_issue(r.order_id, 'tax_invoice', NULL, true, NULL, 'p5a-b2b-inv-03');
   IF NOT r2.credit_overridden THEN RAISE EXCEPTION 'FAIL: override not flagged'; END IF;
+
+  -- Uninvoiced challans count toward the limit: room for one more 236 order, not two. Rolled back.
+  BEGIN
+    UPDATE public.b2b_accounts SET credit_limit = 472 + 300 WHERE id = '55000000-0000-4000-8000-000000000001';
+    SELECT * INTO r FROM app.rpc_order_create(jsonb_build_object('channel', 'b2b_wholesale', 'warehouse_id', W1, 'confirm', true,
+      'b2b_account_id', '55000000-0000-4000-8000-000000000001', 'payment_type', 'credit',
+      'lines', d->'lines', 'totals', d->'totals'), 'p5a-chal-order-01');
+    PERFORM app.rpc_invoice_issue(r.order_id, 'delivery_challan', NULL, false, NULL, 'p5a-chal-doc-01');
+    SELECT * INTO r2 FROM app.rpc_order_create(jsonb_build_object('channel', 'b2b_wholesale', 'warehouse_id', W1, 'confirm', true,
+      'b2b_account_id', '55000000-0000-4000-8000-000000000001', 'payment_type', 'credit',
+      'lines', d->'lines', 'totals', d->'totals'), 'p5a-chal-order-02');
+    BEGIN
+      PERFORM app.rpc_invoice_issue(r2.order_id, 'delivery_challan', NULL, false, NULL, 'p5a-chal-doc-02');
+      RAISE EXCEPTION 'FAIL: second challan exceeded the credit limit';
+    EXCEPTION WHEN SQLSTATE 'OM042' THEN NULL;
+    END;
+    -- Invoicing the first challan must not count that order twice.
+    PERFORM app.rpc_invoice_issue(r.order_id, 'tax_invoice', NULL, false, NULL, 'p5a-chal-doc-03');
+    RAISE EXCEPTION 'probe done' USING ERRCODE = 'P9999';
+  EXCEPTION WHEN SQLSTATE 'P9999' THEN NULL;
+  END;
 
   -- Soft-deleted B2B account: hidden from default reads and refused on new orders.
   UPDATE public.b2b_accounts SET deleted_at = now() WHERE id = '55000000-0000-4000-8000-000000000002';

@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useId, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 
 import { searchProductsAction, type ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
 import { useActionMessage } from "@/components/settings/use-action-message";
@@ -35,9 +35,27 @@ export function SkuCombobox({
   const [hits, setHits] = useState<ProductSearchHit[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const [active, setActive] = useState(0);
+  const searchSeq = useRef(0);
+  const pickOnArrival = useRef(false);
+
+  function pick(hit: ProductSearchHit) {
+    pickOnArrival.current = false;
+    onPick(hit);
+    setQ("");
+    setHits([]);
+  }
+
+  /** Exact code first (what a scanner sends), otherwise the highlighted row. */
+  function choose(list: ProductSearchHit[], query: string): ProductSearchHit | undefined {
+    const code = query.trim().toLowerCase();
+    return list.find((hit) => hit.sku.toLowerCase() === code) ?? list[active] ?? list[0];
+  }
 
   useEffect(() => {
     const query = q.trim();
+    const seq = ++searchSeq.current;
+    setHits([]);
     if (query.length < 1) {
       setHits([]);
       return;
@@ -45,16 +63,26 @@ export function SkuCombobox({
     const timer = setTimeout(() => {
       startTransition(async () => {
         const result = await searchProductsAction({ q: query, warehouseId: warehouseId ?? undefined });
+        if (seq !== searchSeq.current) return;
         if (!result.ok) {
           setError(message(result));
           setHits([]);
           return;
         }
         setError(null);
+        setActive(0);
+        const exact = result.data.find((hit) => hit.sku.toLowerCase() === query.toLowerCase());
+        // Enter arrived before the results did: take the only sensible match.
+        if (pickOnArrival.current && (exact ?? (result.data.length === 1 ? result.data[0] : undefined))) {
+          pick((exact ?? result.data[0])!);
+          return;
+        }
+        pickOnArrival.current = false;
         setHits(result.data);
       });
     }, 250);
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a search reruns on query / warehouse, not on each new onPick
   }, [q, warehouseId, message]);
 
   return (
@@ -71,7 +99,23 @@ export function SkuCombobox({
         aria-autocomplete="list"
         placeholder={placeholder ?? t("searchSku")}
         className="min-h-11 font-mono"
-        onChange={(e) => setQ(e.target.value)}
+        aria-activedescendant={hits[active] ? `${listId}-${active}` : undefined}
+        onChange={(e) => {
+          pickOnArrival.current = false;
+          setQ(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            const hit = choose(hits, q);
+            if (hit) pick(hit);
+            else pickOnArrival.current = q.trim().length > 0;
+          } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            const step = e.key === "ArrowDown" ? 1 : -1;
+            setActive((index) => (hits.length ? (index + step + hits.length) % hits.length : 0));
+          }
+        }}
       />
       {error ? <Alert variant="destructive">{error}</Alert> : null}
       {q.trim() && !pending && hits.length === 0 && !error ? (
@@ -79,16 +123,12 @@ export function SkuCombobox({
       ) : null}
       {hits.length > 0 ? (
         <ul id={listId} role="listbox" className="max-h-60 overflow-y-auto rounded-md border bg-popover">
-          {hits.map((hit) => (
-            <li key={hit.id} role="option" aria-selected={false}>
+          {hits.map((hit, index) => (
+            <li key={hit.id} id={`${listId}-${index}`} role="option" aria-selected={index === active} className={index === active ? "bg-accent" : undefined}>
               <button
                 type="button"
                 className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 px-3 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                onClick={() => {
-                  onPick(hit);
-                  setQ("");
-                  setHits([]);
-                }}
+                onClick={() => pick(hit)}
               >
                 <span>
                   <span className="font-mono tabular-nums">{hit.sku}</span>

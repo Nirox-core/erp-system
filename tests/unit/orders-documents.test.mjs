@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { SandboxMarketplaceAdapter } from "../../adapters/marketplace/sandbox.ts";
 import { looksLikePdf, PdfDocument, pdfSafeText, wrapText } from "../../lib/documents/pdf.ts";
-import { packingSlipDocument, picklistDocument, renderA4, renderThermal } from "../../lib/documents/render.ts";
+import { localDay, packingSlipDocument, picklistDocument, renderA4, renderThermal } from "../../lib/documents/render.ts";
 import { buildAccountingExport, gstDate, gstPlaceOfSupply } from "../../lib/exports/accounting.ts";
 import { buildZip, crc32, safeZipName } from "../../lib/exports/zip.ts";
 import { parseUnits, sumUnits } from "../../lib/money/decimal.ts";
@@ -186,6 +186,33 @@ test("GSTR-1 HSN summary aggregates quantity, value and CGST/SGST; rates sort nu
   assert.equal(rows.length, 2);
   assert.match(rows[0], /^8471,Widget,NOS-NUMBERS,2,210\.00,5,200\.00/);
   assert.match(rows[1], /^8471,Widget,NOS-NUMBERS,4,472\.00,18,400\.00,0\.00,36\.00,36\.00,0\.00$/);
+});
+
+test("sales register: proformas, challans and void documents are never exported as sales", () => {
+  const docs = [
+    exportDoc({ number: "INV-KEEP" }),
+    exportDoc({ number: "PI-SKIP", invoiceType: "proforma" }),
+    exportDoc({ number: "DC-SKIP", invoiceType: "delivery_challan" }),
+    exportDoc({ number: "VOID-SKIP", status: "void" }),
+  ];
+  for (const format of ["generic", "tally", "zoho_books", "xero", "quickbooks"]) {
+    const csv = buildAccountingExport("register", format, docs);
+    assert.ok(csv.includes("INV-KEEP"), format);
+    assert.equal(/SKIP/.test(csv), false, format);
+  }
+});
+
+test("exports keep three-decimal currencies exact (KWD)", () => {
+  const doc = exportDoc({ currency: "KWD" });
+  doc.lines = [{ ...doc.lines[0], unitPrice: "1.2350" }];
+  assert.ok(buildAccountingExport("register", "tally", [doc]).includes(",1.235,"));
+});
+
+test("document dates are the calendar day in the tenant time zone", () => {
+  assert.equal(localDay("2026-03-31T20:00:00.000Z", "Asia/Kolkata"), "2026-04-01");
+  assert.equal(localDay("2026-03-31T20:00:00.000Z"), "2026-03-31");
+  assert.equal(localDay("2026-03-31", "Asia/Kolkata"), "2026-03-31");
+  assert.equal(localDay(null, "Asia/Kolkata"), null);
 });
 
 test("sales register: credit notes are negative in every format", () => {

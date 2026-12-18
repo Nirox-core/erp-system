@@ -508,7 +508,7 @@ export async function listLedgerEntries(
 ): Promise<LedgerEntryDTO[]> {
   const f = ledgerFiltersSchema.parse(input);
   return withCatalogRead("inventory.ledger", async (tx) => {
-    const parts: SQL[] = [sql`p.deleted_at is null`];
+    const parts: SQL[] = [sql`true`];
     if (f.productId) parts.push(sql`sl.product_id = ${f.productId}`);
     if (f.warehouseId) parts.push(sql`sl.warehouse_id = ${f.warehouseId}`);
     if (f.transferId) parts.push(sql`sl.transfer_id = ${f.transferId}`);
@@ -521,6 +521,7 @@ export async function listLedgerEntries(
       warehouse_code: string;
       product_id: string;
       sku: string;
+      product_deleted: boolean;
       bucket: LedgerEntryDTO["bucket"];
       quantity_delta: string;
       balance_after: string;
@@ -536,10 +537,11 @@ export async function listLedgerEntries(
       transfer_id: string | null;
     }>(sql`
       select sl.id, sl.seq::text as seq, sl.created_at, sl.warehouse_id, w.code as warehouse_code,
-             sl.product_id, p.sku, sl.bucket, sl.quantity_delta::text as quantity_delta,
+             sl.product_id, p.sku, p.deleted_at is not null as product_deleted, sl.bucket, sl.quantity_delta::text as quantity_delta,
              sl.balance_after::text as balance_after, sl.movement_type, sl.reason, sl.notes,
              sl.reference_type, sl.reference_id, sl.channel, sl.actor_user_id,
-             coalesce(u.full_name, u.email) as actor_name, sl.movement_group_id, sl.transfer_id
+             case when app.current_role() = 'warehouse_staff' then u.full_name
+                  else coalesce(u.full_name, u.email) end as actor_name, sl.movement_group_id, sl.transfer_id
       from public.stock_ledger sl
       join public.warehouses w on w.tenant_id = sl.tenant_id and w.id = sl.warehouse_id
       join public.products p on p.tenant_id = sl.tenant_id and p.id = sl.product_id
@@ -556,6 +558,7 @@ export async function listLedgerEntries(
       warehouseCode: r.warehouse_code,
       productId: r.product_id,
       sku: r.sku,
+      productDeleted: r.product_deleted,
       bucket: r.bucket,
       quantityDelta: r.quantity_delta,
       balanceAfter: r.balance_after,
@@ -593,6 +596,7 @@ export async function listTransfers(
       product_id: string;
       sku: string;
       name: string;
+      product_deleted: boolean;
       quantity: string;
       received_quantity: string | null;
       damaged_quantity: string | null;
@@ -602,14 +606,14 @@ export async function listTransfers(
       cancelled_at: DbTimestamp | null;
     }>(sql`
       select t.id, t.status, t.from_warehouse_id, fw.code as from_code, t.to_warehouse_id, tw.code as to_code,
-             t.product_id, p.sku, p.name, t.quantity::text as quantity,
+             t.product_id, p.sku, p.name, p.deleted_at is not null as product_deleted, t.quantity::text as quantity,
              t.received_quantity::text as received_quantity, t.damaged_quantity::text as damaged_quantity,
              t.notes, t.created_at, t.received_at, t.cancelled_at
       from public.stock_transfers t
       join public.warehouses fw on fw.tenant_id = t.tenant_id and fw.id = t.from_warehouse_id
       join public.warehouses tw on tw.tenant_id = t.tenant_id and tw.id = t.to_warehouse_id
       join public.products p on p.tenant_id = t.tenant_id and p.id = t.product_id
-      where p.deleted_at is null and ${sql.join(parts, sql` and `)}
+      where ${sql.join(parts, sql` and `)}
       order by t.created_at desc, t.id
       limit ${f.limit}
     `);
@@ -623,6 +627,7 @@ export async function listTransfers(
       productId: r.product_id,
       sku: r.sku,
       name: r.name,
+      productDeleted: r.product_deleted,
       quantity: r.quantity,
       receivedQuantity: r.received_quantity,
       damagedQuantity: r.damaged_quantity,

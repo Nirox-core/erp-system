@@ -18,6 +18,7 @@ import {
   OrdersForbiddenError,
 } from "@/lib/orders/queries";
 import { getShellData } from "@/lib/tenant/queries";
+import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
@@ -57,6 +58,9 @@ export default async function InvoicesPage({
   }
 
   const invoiceId = one(raw.invoiceId);
+  if (invoiceId && !z.string().uuid().safeParse(invoiceId).success) {
+    return <Alert variant="destructive">{t("notFound")}</Alert>;
+  }
   const invoice = invoiceId ? await getInvoice(invoiceId) : null;
   if (invoiceId && !invoice) return <Alert variant="destructive">{t("notFound")}</Alert>;
 

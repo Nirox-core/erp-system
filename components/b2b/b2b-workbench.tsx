@@ -33,6 +33,7 @@ export function B2bWorkbench({
   warehouses,
   canManage,
   canInvoice,
+  baseCurrency,
   historySlot,
 }: {
   rows: B2bAccountDto[];
@@ -44,6 +45,7 @@ export function B2bWorkbench({
   warehouses: WarehouseDTO[];
   canManage: boolean;
   canInvoice: boolean;
+  baseCurrency: string | null;
   historySlot: React.ReactNode;
 }) {
   const t = useTranslations("b2b");
@@ -59,7 +61,7 @@ export function B2bWorkbench({
         if (!value) next.delete(key);
         else next.set(key, value);
       }
-      router.push(`/b2b?${next.toString()}`);
+      router.push(`/b2b?${next.toString()}`, { scroll: false });
     },
     [router, searchParams]
   );
@@ -80,21 +82,21 @@ export function B2bWorkbench({
       {
         id: "limit",
         header: t("creditLimit"),
-        cell: ({ row }) => <span className="tabular-nums">{formatMoney(row.original.creditLimit, row.original.currency, locale)}</span>,
+        cell: ({ row }) => <span className="tabular-nums">{formatMoney(row.original.creditLimit, baseCurrency, locale)}</span>,
       },
       {
         id: "balance",
         header: t("outstanding"),
         cell: ({ row }) => (
           <span className="inline-flex items-center gap-2 tabular-nums">
-            {formatMoney(row.original.outstanding, row.original.currency, locale)}
+            {formatMoney(row.original.outstanding, baseCurrency, locale)}
             {row.original.creditWarning ? <StatusBadge tone="warning">{t("creditWarningShort")}</StatusBadge> : null}
             {row.original.creditHold ? <StatusBadge tone="danger">{t("creditHold")}</StatusBadge> : null}
           </span>
         ),
       },
     ],
-    [locale, push, t]
+    [baseCurrency, locale, push, t]
   );
 
   const table = useReactTable({
@@ -175,6 +177,7 @@ export function B2bWorkbench({
           warehouses={warehouses}
           canManage={canManage}
           canInvoice={canInvoice}
+          baseCurrency={baseCurrency}
           historySlot={historySlot}
           onClose={() => push({ accountId: undefined, new: undefined })}
         />

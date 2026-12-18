@@ -20,6 +20,7 @@ export const DEV_USERS = [
   { key: "ops", email: "ops@founder.test", fullName: "Ops Manager", role: "operations_manager" },
   { key: "sales", email: "sales@founder.test", fullName: "Sales Rep", role: "sales_rep" },
   { key: "viewer", email: "viewer@founder.test", fullName: "Read Only", role: "viewer" },
+  { key: "warehouse", email: "warehouse@founder.test", fullName: "Warehouse Staff", role: "warehouse_staff" },
   { key: "newbie", email: "newbie@example.test", fullName: "New Merchant", role: null },
 ];
 

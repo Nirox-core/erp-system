@@ -1841,7 +1841,9 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'order not found' USING ERRCODE = 'OM002', DETAIL = 'order_id';
   END IF;
-  IF p_expected_updated_at IS NULL OR v_o.updated_at <> p_expected_updated_at THEN
+  -- Compared at millisecond precision: that is what a client can round-trip.
+  IF p_expected_updated_at IS NULL
+     OR pg_catalog.date_trunc('milliseconds', v_o.updated_at) <> pg_catalog.date_trunc('milliseconds', p_expected_updated_at) THEN
     RAISE EXCEPTION 'order changed since it was loaded' USING ERRCODE = 'OM041';
   END IF;
   IF NOT (
@@ -1984,6 +1986,9 @@ BEGIN
   SELECT s.* INTO v_s FROM public.pos_sessions s WHERE s.tenant_id = v_tenant AND s.id = p_session_id FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'session not found' USING ERRCODE = 'OM002', DETAIL = 'session_id';
+  END IF;
+  IF app.current_role() = 'sales_rep' AND v_s.opened_by IS DISTINCT FROM app.current_app_user_id() THEN
+    RAISE EXCEPTION 'only the opener or a manager can close this session' USING ERRCODE = '42501';
   END IF;
   IF v_s.status <> 'open' THEN
     RAISE EXCEPTION 'session is closed' USING ERRCODE = 'OM048', DETAIL = 'session_closed';
@@ -2209,10 +2214,19 @@ BEGIN
     v_due := coalesce(v_due, (pg_catalog.now() AT TIME ZONE 'UTC')::date + app.credit_terms_days(v_acct.credit_terms));
   END IF;
 
-  IF p_document_type = 'tax_invoice' AND v_o.payment_type = 'credit' AND v_acct.id IS NOT NULL THEN
+  IF p_document_type IN ('tax_invoice', 'delivery_challan') AND v_o.payment_status <> 'paid' AND v_acct.id IS NOT NULL THEN
     -- Serialise credit checks per account (two invoices cannot both fit under the limit).
     PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('b2b_credit:' || v_acct.id::text, 0));
     v_outstanding := app.b2b_outstanding(v_tenant, v_acct.id);
+    -- Goods already dispatched on a challan but not yet invoiced are exposure too.
+    v_outstanding := v_outstanding + coalesce((
+      SELECT sum(coalesce(o.base_grand_total, o.grand_total)) FROM public.orders o
+      WHERE o.tenant_id = v_tenant AND o.b2b_account_id = v_acct.id AND o.id <> v_o.id AND o.deleted_at IS NULL
+        AND o.payment_status <> 'paid' AND o.status NOT IN ('cancelled', 'return_rto')
+        AND EXISTS (SELECT 1 FROM public.invoices c WHERE c.tenant_id = v_tenant AND c.order_id = o.id
+                    AND c.invoice_type = 'delivery_challan' AND c.status <> 'void' AND c.deleted_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM public.invoices t WHERE t.tenant_id = v_tenant AND t.order_id = o.id
+                        AND t.invoice_type = 'tax_invoice' AND t.status <> 'void' AND t.deleted_at IS NULL)), 0);
     IF v_acct.credit_hold OR (v_acct.credit_limit IS NOT NULL
         AND v_outstanding + coalesce(v_o.base_grand_total, v_o.grand_total) > v_acct.credit_limit) THEN
       IF NOT coalesce(p_override_credit, false) THEN
@@ -2343,6 +2357,14 @@ BEGIN
   IF p_restock_condition IS NOT NULL AND p_restock_condition NOT IN ('resellable', 'damaged') THEN
     RAISE EXCEPTION 'invalid restock condition' USING ERRCODE = '22023', DETAIL = 'condition';
   END IF;
+  -- Restocking goods that have not left yet would let the later shipment post no sale. The order row
+  -- is locked before the invoice (same order as invoice issue), so returns cannot deadlock with it.
+  IF p_restock_condition IS NOT NULL THEN
+    PERFORM 1 FROM public.orders o
+    WHERE o.tenant_id = v_tenant
+      AND o.id = (SELECT i.order_id FROM public.invoices i WHERE i.tenant_id = v_tenant AND i.id = p_invoice_id)
+    FOR UPDATE;
+  END IF;
   IF p_lines IS NULL OR jsonb_typeof(p_lines) <> 'array' OR jsonb_array_length(p_lines) NOT BETWEEN 1 AND 200 THEN
     RAISE EXCEPTION 'lines required' USING ERRCODE = '22023', DETAIL = 'lines';
   END IF;
@@ -2350,6 +2372,11 @@ BEGIN
   IF v_prior IS NOT NULL THEN
     RETURN QUERY SELECT (v_prior->>'credit_note_id')::uuid, v_prior->>'credit_number', (v_prior->>'amount')::numeric, true;
     RETURN;
+  END IF;
+  IF p_restock_condition IS NOT NULL AND EXISTS (
+       SELECT 1 FROM public.invoices i JOIN public.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+       WHERE i.tenant_id = v_tenant AND i.id = p_invoice_id AND o.status NOT IN ('shipped', 'delivered', 'return_rto')) THEN
+    RAISE EXCEPTION 'goods have not been dispatched; issue the credit note without restock' USING ERRCODE = 'OM043', DETAIL = 'order_state';
   END IF;
 
   SELECT i.* INTO v_i FROM public.invoices i
@@ -2385,8 +2412,10 @@ BEGIN
       v_taxable := v_item.taxable_value - v_prev_taxable;
       v_tax := v_item.tax_amount - v_prev_tax;
     ELSE
-      v_taxable := pg_catalog.round(v_item.taxable_value * v_qty / v_item.quantity, v_minor);
+      -- Round the gross share once, then the tax: taxable is the remainder, so a tax-inclusive
+      -- line never credits more than the price of the units returned.
       v_tax := pg_catalog.round(v_item.tax_amount * v_qty / v_item.quantity, v_minor);
+      v_taxable := pg_catalog.round((v_item.taxable_value + v_item.tax_amount) * v_qty / v_item.quantity, v_minor) - v_tax;
     END IF;
     -- Components follow the line proportionally; the last one absorbs the rounding remainder.
     SELECT coalesce(jsonb_agg(jsonb_build_object('code', x.code, 'rate', x.rate,
@@ -2567,6 +2596,14 @@ BEGIN
   ON CONFLICT (tenant_id, series_key) DO NOTHING;
   SELECT s.prefix, s.padding INTO v_old FROM public.invoice_number_series s
   WHERE s.tenant_id = v_tenant AND s.series_key = p_series_key FOR UPDATE;
+  IF EXISTS (
+       SELECT 1 FROM unnest(ARRAY['sales_order', 'tax_invoice', 'b2b', 'pos', 'proforma', 'delivery_challan',
+                                  'credit_note', 'receipt']) AS k(series_key)
+       LEFT JOIN public.invoice_number_series s ON s.tenant_id = v_tenant AND s.series_key = k.series_key
+       WHERE k.series_key <> p_series_key
+         AND coalesce(s.prefix, app.document_series_default_prefix(k.series_key)) = p_prefix) THEN
+    RAISE EXCEPTION 'another series already uses this prefix' USING ERRCODE = '23505';
+  END IF;
   UPDATE public.invoice_number_series s SET prefix = p_prefix, padding = p_padding
   WHERE s.tenant_id = v_tenant AND s.series_key = p_series_key;
   old_prefix := v_old.prefix;
@@ -2799,7 +2836,9 @@ CREATE UNIQUE INDEX sync_jobs_fetch_inflight_key ON public.sync_jobs (tenant_id,
 -- Incremental order polling (Flipkart polling fallback / Amazon Orders API LastUpdatedAfter).
 ALTER TABLE public.channel_connections
   ADD COLUMN orders_cursor text,
-  ADD COLUMN orders_synced_at timestamptz;
+  ADD COLUMN orders_synced_at timestamptz,
+  ADD COLUMN orders_polled_at timestamptz,
+  ADD COLUMN orders_failed_polls smallint NOT NULL DEFAULT 0;
 ALTER TABLE public.channel_connections
   ADD CONSTRAINT channel_connections_orders_cursor_check CHECK (
     orders_cursor IS NULL OR (orders_cursor ~ '^[[:print:]]+$' AND char_length(orders_cursor) <= 500));
@@ -3581,10 +3620,18 @@ BEGIN
           last_sync_at = pg_catalog.now(), last_error_code = NULL, last_error_at = NULL
       WHERE id = v_job.channel_connection_id AND tenant_id = v_job.tenant_id AND status <> 'disconnected';
     ELSIF v_job.job_type = 'order_fetch' THEN
-      UPDATE public.channel_connections
-      SET last_sync_at = pg_catalog.now(), orders_synced_at = pg_catalog.now(),
-          orders_cursor = coalesce(v_cursor, orders_cursor)
-      WHERE id = v_job.channel_connection_id AND tenant_id = v_job.tenant_id;
+      -- An order that failed to ingest is fetched again (ingest is idempotent). After 5 polls the
+      -- cursor moves on; the failed references stay in sync_logs.
+      UPDATE public.channel_connections c
+      SET last_sync_at = pg_catalog.now(),
+          orders_polled_at = pg_catalog.now(),
+          orders_synced_at = CASE WHEN x.retry THEN c.orders_synced_at ELSE pg_catalog.now() END,
+          orders_cursor = CASE WHEN x.retry THEN c.orders_cursor ELSE coalesce(v_cursor, c.orders_cursor) END,
+          orders_failed_polls = CASE WHEN x.retry THEN c.orders_failed_polls + 1 ELSE 0 END
+      FROM (SELECT coalesce((v_summary->>'failed')::integer, 0) > 0 AND k.orders_failed_polls < 4 AS retry
+            FROM public.channel_connections k
+            WHERE k.id = v_job.channel_connection_id AND k.tenant_id = v_job.tenant_id) x
+      WHERE c.id = v_job.channel_connection_id AND c.tenant_id = v_job.tenant_id;
     ELSE
       UPDATE public.channel_connections
       SET last_sync_at = pg_catalog.now()
@@ -3745,12 +3792,12 @@ BEGIN
   FOR v_conn IN
     SELECT c.tenant_id, c.id FROM public.channel_connections c
     WHERE c.status IN ('connected', 'sandbox') AND c.channel <> 'pos'
-      AND coalesce(c.orders_synced_at, '-infinity'::timestamptz) < pg_catalog.now() - pg_catalog.make_interval(secs => p_interval_seconds)
+      AND coalesce(c.orders_polled_at, c.orders_synced_at, '-infinity'::timestamptz) < pg_catalog.now() - pg_catalog.make_interval(secs => p_interval_seconds)
       AND NOT EXISTS (
         SELECT 1 FROM public.sync_jobs j
         WHERE j.tenant_id = c.tenant_id AND j.channel_connection_id = c.id AND j.order_id IS NULL
           AND j.job_type = 'order_fetch' AND j.status IN ('queued', 'running'))
-    ORDER BY c.orders_synced_at NULLS FIRST, c.id
+    ORDER BY coalesce(c.orders_polled_at, c.orders_synced_at) NULLS FIRST, c.id
     LIMIT p_limit
   LOOP
     v_id := app.sync_enqueue_order_job(v_conn.tenant_id, v_conn.id, NULL, 'order_fetch',
@@ -3802,11 +3849,12 @@ ALTER FUNCTION app.rpc_stock_transfer_receive(uuid, numeric, numeric, text, text
 ALTER FUNCTION app.order_ingest_one(uuid, uuid, text, uuid, jsonb) OWNER TO ledger_writer;
 ALTER FUNCTION app.marketplace_document_ingest(uuid, uuid, text, uuid, jsonb) OWNER TO ledger_writer;
 ALTER FUNCTION app.order_apply_sync_result(uuid, uuid, uuid, text, jsonb) OWNER TO ledger_writer;
+-- Calls require_role_locked and reads orders under the caller's tenant, like the other document RPCs.
+ALTER FUNCTION app.rpc_sync_enqueue_order_job(text, uuid, text) OWNER TO ledger_writer;
 REVOKE CREATE ON SCHEMA app FROM ledger_writer;
 
 GRANT CREATE ON SCHEMA app TO sync_runner;
 ALTER FUNCTION app.sync_enqueue_order_job(uuid, uuid, uuid, text, text) OWNER TO sync_runner;
-ALTER FUNCTION app.rpc_sync_enqueue_order_job(text, uuid, text) OWNER TO sync_runner;
 ALTER FUNCTION app.tg_products_deactivate_listings() OWNER TO sync_runner;
 ALTER FUNCTION app.sync_schedule_order_polls(integer, integer) OWNER TO sync_runner;
 REVOKE CREATE ON SCHEMA app FROM sync_runner;
@@ -3897,7 +3945,8 @@ GRANT UPDATE (lost_quantity) ON public.stock_transfers TO ledger_writer;
 GRANT SELECT (id, tenant_id, external_order_id, status, external_status, carrier, tracking_number, shipped_at,
   source, channel_connection_id) ON public.orders TO sync_runner;
 GRANT SELECT (id, tenant_id, order_id, line_no, external_line_id, external_sku, quantity) ON public.order_items TO sync_runner;
-GRANT UPDATE (orders_cursor, orders_synced_at) ON public.channel_connections TO sync_runner;
+GRANT UPDATE (orders_cursor, orders_synced_at, orders_polled_at, orders_failed_polls) ON public.channel_connections TO sync_runner;
+GRANT SELECT (orders_polled_at, orders_failed_polls) ON public.channel_connections TO sync_runner;
 DO $$
 DECLARE
   tbl text;
@@ -4012,7 +4061,8 @@ CREATE POLICY credit_note_items_read_scope ON public.credit_note_items AS RESTRI
   USING ((SELECT app.current_role()) IN ('tenant_admin', 'operations_manager', 'viewer'));
 CREATE POLICY pos_sessions_read_scope ON public.pos_sessions AS RESTRICTIVE FOR SELECT TO app_runtime
   USING ((SELECT app.current_role()) IN ('tenant_admin', 'operations_manager', 'viewer')
-         OR ((SELECT app.current_role()) = 'sales_rep' AND opened_by = (SELECT app.current_app_user_id())));
+         OR ((SELECT app.current_role()) = 'sales_rep'
+             AND (status = 'open' OR opened_by = (SELECT app.current_app_user_id()))));
 CREATE POLICY b2b_accounts_read_scope ON public.b2b_accounts AS RESTRICTIVE FOR SELECT TO app_runtime
   USING ((SELECT app.current_role()) IN ('tenant_admin', 'operations_manager', 'sales_rep', 'viewer'));
 CREATE POLICY invoice_number_series_read_scope ON public.invoice_number_series AS RESTRICTIVE FOR SELECT TO app_runtime

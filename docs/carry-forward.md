@@ -5,30 +5,6 @@
 > - **Phase complete:** Delete each line that you actually implemented and verified with passing checks. Never delete an unfinished item.
 > - **New deferrals:** Append every new non-blocking follow-up, `KNOWN BOUNDARY`, or "later phase" item as a single line under the right heading before declaring a phase complete.
 
-## Before / During Phase 5A (Orders, POS & Invoicing)
-- [Due: Phase 5A] [From: Phase 3 Part 1] Add reservation / sale / release movement types (extend `stock_ledger_movement_type_check`) and order RPCs on top of `app.stock_post_leg`; the `reserved` bucket is intentionally not manually adjustable in Phase 3.
-
-- [Due: Phase 5A] [From: Phase 3] Move `cost_price` behind a `product_costs` table (or cost-free view) with a role RLS policy and add a test failing on `p.*` selects of `products`, so new quote/order queries cannot leak cost to `sales_rep`/`viewer`/`warehouse_staff`.
-- [Due: Phase 5A] [From: Phase 3] Validate returns (`rpc_stock_return`) against shipped order quantity and add a "lost in transit" path to transfer receive (`good + damaged` must currently equal quantity).
-- [Due: Phase 5A] [From: Phase 3] Make `expectedUpdatedAt` required (not optional) on product update/delete so non-UI callers cannot silently overwrite.
-- [Due: Phase 5A] [From: Phase 3] Replace the 100-row bundle component picker with server-side SKU search; show soft-deleted SKUs (labelled) in ledger/transfer views; hide member emails from `warehouse_staff` in ledger `actor_name`.
-- [Due: Phase 5A] [From: Phase 3] Align the dashboard low-stock widget (`lib/dashboard/queries.ts`) with `stock_alerts` / per-warehouse reorder overrides.
-- [Due: Phase 5A] [From: Phase 3] Converge `addLocationAction` (settings) and `createWarehouseAction` (catalog) into one role-locked action.
-
-- [Due: Phase 5A] [From: Phase 4 Part 1] Queue `listing_deactivate` for live channel listings when a product is soft-deleted or archived.
-- [Due: Phase 5A] [From: Phase 4 Part 1] Implement `fetchOrders` / `updateFulfillment` / `fetchInvoices` / `fetchCreditNotes` job types (contract exists; no job types yet).
-
-- [Due: Phase 5A] [From: Phase 3 Part 2] Post-create variants UI: add/edit variants on an existing product (create-time only today).
-- [Due: Phase 5A] [From: Phase 3 Part 2] Post-create bundle component editing UI (bundles are only composed at create time).
-- [Due: Phase 5A] [From: Phase 3 Part 2] Per-warehouse reorder-point and bin UI (the `setReorderSettingsAction` backend exists; no screen).
-- [Due: Phase 5A] [From: Phase 3 Part 2] Returns UI on top of `recordReturnAction`.
-- [Due: Phase 5A] [From: Phase 3 Part 2] Bin deactivate / rename UI.
-- [Due: Phase 5A] [From: Phase 3 Part 2] Warehouse edit UI (name, address, deactivate); only create exists.
-- [Due: Phase 5A] [From: Phase 4 Part 3] Replace the 100-product native select in the cross-listing wizard with a server-searched combobox, and let `?wizard=1&productId=` preselect from the product Channels tab.
-
-- [Due: Phase 5A] [From: Phase 5A Part 1] Part 2 UI on top of the Part 1 contract: orders table + order drawer, POS screen (barcode input, split tender, session open/close), invoice/credit-note drawers with PDF links, B2B accounts, numbering series + FX rate settings, accounting export / PDF ZIP dialogs.
-- [Due: Phase 5A] [From: Phase 5A Part 1] Populate picklist bins (`picklistDocument` accepts a bin map; the order documents route passes none yet).
-
 ## Before / During Phase 5B (CRM & Quotations)
 - [Due: Phase 5B] [From: Phase 1 audit] Look up public `/quote/[tenant-slug]/[token]` links by token through buyer-safe functions (never expose `cost_price` or `margin_pct`).
 - [Due: Phase 5B] [From: Phase 1 audit] Add role-aware RLS for `sales_rep` on CRM records.
@@ -96,3 +72,16 @@
 - [Due: Launch] [From: Phase 5A Part 1] SQL `doc_validate_lines` / `doc_check_totals` verify tax arithmetic, not that the rate matches `tax_profiles`; add a server-side rate re-resolution check in the RPCs.
 - [Due: Launch] [From: Phase 5A Part 1] Returns / cancellations touching soft-deleted products are refused by the ledger trigger; decide whether to allow compensating movements for deleted SKUs.
 - [Due: Launch] [From: Phase 5A Part 1] Marketplace order poll: tune `MARKETPLACE_ORDER_POLL_SECONDS` per channel rate limits and add it to `.env.example`; add per-tenant fairness to `sync_schedule_order_polls`.
+- [Due: Launch] [From: Phase 5A] KNOWN BOUNDARY: ingested marketplace invoices have no `invoice_items`/tax regime, so they are omitted from the sales register and GSTR-1; ingest line-level tax before relying on either for marketplace sales.
+- [Due: Launch] [From: Phase 5A] GSTR-1 export is not filing-ready: add CDNR netting, INR conversion for foreign-currency documents, keep export supplies out of B2CS, and hide GSTR options from non-India tenants.
+- [Due: Launch] [From: Phase 5A] KNOWN BOUNDARY: the PDF renderer prints non-Latin-1 text (Indic, Arabic) as `?` and labels are English-only; embed Unicode fonts and localize document labels.
+- [Due: Launch] [From: Phase 5A] Record POS and credit-note cash refunds in the register session, and have credit notes update invoice/order payment status (today `balance_due` can go negative).
+- [Due: Launch] [From: Phase 5A] POS: a checkout retried after its session closed shows an error instead of the stored bill; replay by idempotency key before the session check.
+- [Due: Launch] [From: Phase 5A] Verify with the product owner: viewer sees invoice amounts, sales_rep/viewer see every B2B credit limit, and a rep's B2B outstanding counts only their own invoices.
+- [Due: Launch] [From: Phase 5A] Accounting exports: verify Xero discount columns and QuickBooks credit-note sign against real imports.
+- [Due: Launch] [From: Phase 5A] Invoice ZIP export downloads Storage files inside the DB transaction; move downloads outside it, and write an audit row for single PDF downloads too.
+- [Due: Launch] [From: Phase 5A] Orders bulk print opens one tab per order (popup blockers); produce a single merged PDF.
+- [Due: Launch] [From: Phase 5A] 5A UI polish: table header sorting, B2B and credit-note pagination (credit notes list only the first 25), visible labels for aria-only inputs, field-level errors in 5A forms, formatted rates/quantities, unused `pos.print`/`downloadPdf` message keys, product drawer tab switch discards unsaved edits, and tenant-timezone date formatting in connections-hub/sync-workbench.
+- [Due: Launch] [From: Phase 5A] Add a `super_admin`/tenant setting for `tenants.sandbox_mode` (no app code sets it, so Simulate sandbox orders and Fetch marketplace invoices stay hidden; E2E sets it directly), and decide whether live connections need a manual invoice fetch button.
+- [Due: Launch] [From: Phase 5A] Local E2E on a 7.9 GB Windows laptop hits `CONNECT_TIMEOUT` when under ~1 GB RAM is free; run phase suites separately and stop unused Supabase containers (analytics, studio, pg_meta, vector).
+- [Due: Launch] [From: Phase 5A] Credit hold/limit is enforced when a tax invoice or delivery challan is issued, not on order confirm/ship, so a held B2B account's order can ship without a document; confirm the rule with the product owner or add the check to `rpc_order_transition`.

@@ -37,9 +37,14 @@ async function ensureSandboxConnection(page: Page, connector: string): Promise<v
   await page.goto(`/integrations?connector=${connector}`);
   const drawer = page.getByRole("dialog");
   const mode = drawer.getByLabel("Connection mode");
+  await expect(drawer.getByRole("button", { name: "Connect channel" })).toBeVisible();
   if ((await mode.count()) > 0) await mode.selectOption("sandbox");
   await drawer.getByRole("button", { name: "Connect channel" }).click();
-  await expect(drawer.getByRole("alert").or(drawer.getByText("Masked credential preview")).or(page.locator("[role=status]"))).toBeVisible({ timeout: 30_000 }).catch(() => undefined);
+  // The drawer closes on success and shows an alert when the connection already exists. Leaving
+  // earlier would abort the request.
+  await expect
+    .poll(async () => (await drawer.count()) === 0 || (await drawer.getByRole("alert").count()) > 0, { timeout: 30_000 })
+    .toBe(true);
 }
 
 test.describe("unauthenticated", () => {
@@ -119,8 +124,8 @@ test.describe("operations manager flow (tenant admin)", () => {
     const wizard = page.getByRole("dialog");
     await expect(wizard.getByText("Cross-listing wizard")).toBeVisible();
 
-    const option = wizard.locator("#wiz-product option", { hasText: okSku });
-    await wizard.locator("#wiz-product").selectOption((await option.getAttribute("value"))!);
+    await wizard.getByRole("combobox").fill(okSku);
+    await wizard.getByRole("option", { name: okSku }).getByRole("button").click();
     await wizard.getByRole("button", { name: "Continue" }).click();
     for (const label of [/Sandbox simulator/, /Amazon India.*Sandbox/]) {
       await wizard.locator("label", { hasText: label }).first().check();
@@ -161,8 +166,8 @@ test.describe("operations manager flow (tenant admin)", () => {
     await page.goto("/integrations/listings");
     await page.getByRole("button", { name: "Create & publish" }).click();
     const wizard = page.getByRole("dialog");
-    const option = wizard.locator("#wiz-product option", { hasText: sku });
-    await wizard.locator("#wiz-product").selectOption((await option.getAttribute("value"))!);
+    await wizard.getByRole("combobox").fill(sku);
+    await wizard.getByRole("option", { name: sku }).getByRole("button").click();
     await wizard.getByRole("button", { name: "Continue" }).click();
     await wizard.locator("label", { hasText: /Sandbox simulator/ }).first().check();
     await wizard.getByRole("button", { name: "Continue" }).click();

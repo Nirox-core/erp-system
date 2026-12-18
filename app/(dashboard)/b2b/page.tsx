@@ -10,6 +10,7 @@ import { can } from "@/lib/auth/rbac";
 import { listWarehouses } from "@/lib/catalog/queries";
 import { getTranslations } from "next-intl/server";
 import { listB2bAccounts, listInvoices, OrdersForbiddenError } from "@/lib/orders/queries";
+import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +47,7 @@ export default async function B2bPage({
     : { rows: [], total: 0, page: 1, pageSize: 50 };
 
   const warehouses = can(session.role, "b2b.manage") ? await listWarehouses() : [];
+  const { tenant } = await getShellData();
   const historySlot = account ? (
     <Suspense fallback={<Skeleton className="h-16 w-full" />}>
       <EntityHistoryTab entityType="b2b_account" entityId={account.id} />
@@ -64,6 +66,7 @@ export default async function B2bPage({
         warehouses={warehouses}
         canManage={can(session.role, "b2b.manage")}
         canInvoice={can(session.role, "invoices.manage")}
+        baseCurrency={tenant.baseCurrency}
         historySlot={historySlot}
       />
     </div>

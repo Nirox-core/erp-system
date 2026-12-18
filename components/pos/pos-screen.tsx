@@ -24,7 +24,7 @@ import { useActionErrorToast } from "@/components/ui/toaster";
 import type { ActionFailure } from "@/lib/db/errors";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import { formatMoney, formatNumber } from "@/lib/format";
-import { formatUnits, isPlainDecimal, lineGross, parseUnits, shareOf, sumUnits } from "@/lib/money/decimal";
+import { currencyMinorUnits, formatUnits, isPlainDecimal, lineGross, parseUnits, shareOf, sumUnits } from "@/lib/money/decimal";
 import type { PosRegisterDto } from "@/lib/orders/dto";
 import { POS_PAYMENT_METHODS } from "@/lib/orders/schemas";
 
@@ -68,6 +68,10 @@ export function PosScreen({
   const locale = useLocale();
   const router = useRouter();
   const scanRef = useRef<HTMLInputElement>(null);
+  const scanQueue = useRef<Promise<void>>(Promise.resolve());
+  const previewSeq = useRef(0);
+  const [stale, setStale] = useState(false);
+  const [scanning, setScanning] = useState(0);
   const checkoutKey = useRef(newIdempotencyKey());
   const sessionKey = useRef(newIdempotencyKey());
   const [registerId, setRegisterId] = useState(registers.find((item) => item.openSession)?.id ?? registers[0]?.id ?? "");
@@ -75,7 +79,8 @@ export function PosScreen({
   const session = register?.openSession ?? null;
   const [lines, setLines] = useState<CartLine[]>([]);
   const [cartDiscount, setCartDiscount] = useState("0");
-  const [payments, setPayments] = useState<Tender[]>([{ method: "cash", amount: "", tendered: "", reference: "" }]);
+  const [placeOfSupply, setPlaceOfSupply] = useState("");
+  const [payments, setPayments] = useState<Tender[]>([emptyTender()]);
   const [preview, setPreview] = useState<PreviewDocumentResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -84,9 +89,11 @@ export function PosScreen({
   const [pending, startTransition] = useTransition();
   const [, startPreview] = useTransition();
 
+  const sessionId = session?.id ?? null;
+  const minorUnits = session ? currencyMinorUnits(session.currency) : 2;
   useEffect(() => {
     scanRef.current?.focus();
-  }, [registerId, receipt]);
+  }, [registerId, receipt, sessionId]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -104,11 +111,15 @@ export function PosScreen({
   }, []);
 
   useEffect(() => {
+    // Every change invalidates older in-flight previews.
+    const seq = ++previewSeq.current;
     if (!session || lines.length === 0) {
       setPreview(null);
+      setStale(false);
       return;
     }
-    const payload = documentLines(lines, cartDiscount, canOverridePrice);
+    setStale(true);
+    const payload = documentLines(lines, cartDiscount, canOverridePrice, minorUnits);
     const timer = setTimeout(() => {
       startPreview(async () => {
         const result = await previewDocumentAction({
@@ -116,10 +127,12 @@ export function PosScreen({
           registerId: registerId,
           taxProfileId: null,
           b2bAccountId: null,
-          placeOfSupply: null,
+          placeOfSupply: placeOfSupply.trim() || null,
           reverseCharge: false,
           lines: payload,
         });
+        if (seq !== previewSeq.current) return;
+        setStale(false);
         if (!result.ok) {
           setPreview(null);
           setError(message(result));
@@ -130,7 +143,7 @@ export function PosScreen({
       });
     }, 250);
     return () => clearTimeout(timer);
-  }, [lines, cartDiscount, registerId, session, canOverridePrice, message]);
+  }, [lines, cartDiscount, placeOfSupply, registerId, session, minorUnits, canOverridePrice, message]);
 
   function fail(result: ActionFailure) {
     setError(message(result));
@@ -140,15 +153,24 @@ export function PosScreen({
   function onScan(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const code = scanRef.current?.value.trim() ?? "";
+    if (scanRef.current) scanRef.current.value = "";
     if (!code || !register) return;
-    startTransition(async () => {
-      const result = await lookupProductAction({ code, warehouseId: register.warehouseId });
+    const warehouseId = register.warehouseId;
+    setScanning((count) => count + 1);
+    // Scans are applied one at a time, in the order they were read.
+    scanQueue.current = scanQueue.current.then(async () => {
+      const result = await lookupProductAction({ code, warehouseId }).catch(() => null);
+      setScanning((count) => count - 1);
+      if (!result) {
+        setError(t("scanFailed", { code }));
+        return;
+      }
       if (!result.ok) {
         fail(result);
         return;
       }
       if (!result.data) {
-        setError(t("noProduct"));
+        setError(t("noProductCode", { code }));
         return;
       }
       const hit = result.data;
@@ -175,22 +197,36 @@ export function PosScreen({
           },
         ];
       });
-      if (scanRef.current) scanRef.current.value = "";
       scanRef.current?.focus();
     });
   }
 
+  function changeRegister(next: string) {
+    // The cart holds the previous warehouse's availability and prices.
+    setRegisterId(next);
+    setLines([]);
+    setCartDiscount("0");
+    setPayments([emptyTender()]);
+    setReceipt(null);
+    setError(null);
+  }
+
   function checkout(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!session || lines.length === 0) return;
+    if (!session || lines.length === 0 || stale || scanning > 0 || !preview) return;
+    // One tender left blank means "the whole bill".
+    const tenders =
+      payments.length === 1 && payments[0] && !payments[0].amount.trim()
+        ? [{ ...payments[0], amount: preview.grandTotal }]
+        : payments;
     const fd = new FormData(event.currentTarget);
     setError(null);
     const snapshot = lines.map((line) => ({ ...line }));
     startTransition(async () => {
       const result = await posCheckoutAction({
         registerId,
-        lines: documentLines(lines, cartDiscount, canOverridePrice),
-        payments: payments
+        lines: documentLines(lines, cartDiscount, canOverridePrice, minorUnits),
+        payments: tenders
           .filter((payment) => isPlainDecimal(payment.amount))
           .map((payment) => ({
             method: payment.method,
@@ -204,7 +240,7 @@ export function PosScreen({
           email: String(fd.get("customerEmail") ?? "") || null,
           taxId: null,
         },
-        placeOfSupply: String(fd.get("placeOfSupply") ?? "") || null,
+        placeOfSupply: placeOfSupply.trim() || null,
         notes: String(fd.get("notes") ?? "") || null,
         idempotencyKey: checkoutKey.current,
       });
@@ -224,7 +260,8 @@ export function PosScreen({
       checkoutKey.current = newIdempotencyKey();
       setLines([]);
       setCartDiscount("0");
-      setPayments([{ method: "cash", amount: "", tendered: "", reference: "" }]);
+      setPlaceOfSupply("");
+      setPayments([emptyTender()]);
       setPreview(null);
       router.refresh();
     });
@@ -247,7 +284,7 @@ export function PosScreen({
       <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-1.5">
           <Label htmlFor="pos-register">{t("register")}</Label>
-          <NativeSelect id="pos-register" className="min-h-11" value={registerId} onChange={(e) => setRegisterId(e.target.value)}>
+          <NativeSelect id="pos-register" className="min-h-11" value={registerId} onChange={(e) => changeRegister(e.target.value)}>
             {registers.map((item) => (
               <option key={item.id} value={item.id}>{item.code} — {item.name}</option>
             ))}
@@ -261,7 +298,7 @@ export function PosScreen({
       </div>
 
       {canRegisters ? (
-        <RegisterForms warehouses={warehouses} register={register} onDone={(text) => { setNotice(text); router.refresh(); }} onError={fail} />
+        <RegisterForms key={register ? `${register.id}:${register.updatedAt}` : "none"} warehouses={warehouses} register={register} onDone={(text) => { setNotice(text); router.refresh(); }} onError={fail} />
       ) : null}
 
       {register && !session ? (
@@ -335,13 +372,20 @@ export function PosScreen({
         <p className="text-xs text-muted-foreground">{t("shortcuts")}</p>
       </form>
 
-      <form onSubmit={checkout} className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <form
+        onSubmit={checkout}
+        onKeyDown={(event) => {
+          // Enter (every barcode scanner sends one) must never complete a sale; use the button or F8.
+          if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) event.preventDefault();
+        }}
+        className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]"
+      >
         <fieldset disabled={pending || !session} className="space-y-3">
           <ul className="divide-y rounded-md border">
             {lines.map((line) => (
               <li key={line.productId} className="space-y-2 px-3 py-2 text-sm">
                 <div className="flex justify-between gap-2">
-                  <span><span className="font-mono tabular-nums">{line.sku}</span> · {line.name}</span>
+                  <span className="min-w-0 break-all"><span className="font-mono tabular-nums">{line.sku}</span> · {line.name}</span>
                   <span className="tabular-nums text-muted-foreground">{t("available")} {formatNumber(line.available, locale)}</span>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -388,9 +432,12 @@ export function PosScreen({
               ) : (
                 <Input aria-label={t("reference")} value={payment.reference} placeholder={t("reference")} className="min-h-11" onChange={(e) => patchPay(setPayments, index, { reference: e.target.value })} />
               )}
+              {payments.length > 1 ? (
+                <Button type="button" variant="ghost" className="min-h-11" onClick={() => setPayments((current) => current.filter((_, i) => i !== index))}>{tCommon("remove")}</Button>
+              ) : null}
             </div>
           ))}
-          <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setPayments((current) => [...current, { method: "upi", amount: "", tendered: "", reference: "" }])}>{t("addTender")}</Button>
+          <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setPayments((current) => [...current, emptyTender("upi")])}>{t("addTender")}</Button>
           <div className="space-y-1.5">
             <Label htmlFor="pos-name">{t("customerName")}</Label>
             <Input id="pos-name" name="customerName" className="min-h-11" />
@@ -405,24 +452,22 @@ export function PosScreen({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="pos-supply">{t("placeOfSupply")}</Label>
-            <Input id="pos-supply" name="placeOfSupply" className="min-h-11 font-mono uppercase" />
+            <Input id="pos-supply" value={placeOfSupply} onChange={(e) => setPlaceOfSupply(e.target.value)} readOnly={!canOverridePrice} className="min-h-11 font-mono uppercase" />
           </div>
-          <Button id="pos-checkout" type="submit" className="min-h-11 w-full" disabled={!session || lines.length === 0}>{t("checkout")}</Button>
+          <Button id="pos-checkout" type="submit" className="min-h-11 w-full" disabled={!session || lines.length === 0 || stale || scanning > 0 || !preview}>{t("checkout")}</Button>
         </fieldset>
       </form>
 
       {receipt ? (
-        <section className={`receipt-print space-y-3 rounded-md border p-4 ${layout === "thermal" ? "thermal max-w-[80mm]" : ""}`}>
-          <style>{PRINT_CSS}</style>
-          <div className="no-print flex flex-wrap gap-2">
+        <section data-testid="pos-receipt" className={`space-y-3 rounded-md border p-4 ${layout === "thermal" ? "max-w-[80mm]" : ""}`}>
+          <div className="flex flex-wrap gap-2">
             <Button type="button" variant={layout === "a4" ? "default" : "outline"} className="min-h-11" onClick={() => setLayout("a4")}>{t("printA4")}</Button>
             <Button type="button" variant={layout === "thermal" ? "default" : "outline"} className="min-h-11" onClick={() => setLayout("thermal")}>{t("printThermal")}</Button>
             <Button type="button" variant="outline" className="min-h-11" asChild>
-              <a href={`/invoices/${receipt.invoiceId}/pdf?format=${layout}`}>{t("downloadPdf")}</a>
+              <a href={`/invoices/${receipt.invoiceId}/pdf?format=${layout}`} target="_blank" rel="noopener">{t("printPdf")}</a>
             </Button>
-            <Button type="button" variant="outline" className="min-h-11" onClick={() => window.print()}>{t("print")}</Button>
             <Button type="button" variant="outline" className="min-h-11" asChild>
-              <a href={`https://wa.me/?text=${encodeURIComponent(shareText)}`}>{t("shareWhatsapp")}</a>
+              <a href={`https://wa.me/?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noopener noreferrer">{t("shareWhatsapp")}</a>
             </Button>
             <Button type="button" variant="outline" className="min-h-11" asChild>
               <a href={`mailto:?subject=${encodeURIComponent(t("shareSubject", { number: receipt.invoiceNumber }))}&body=${encodeURIComponent(shareText)}`}>{t("shareEmail")}</a>
@@ -530,8 +575,12 @@ function RegisterForms({
   );
 }
 
-function documentLines(lines: CartLine[], cartDiscount: string, allowOverride: boolean) {
-  const discounts = allocate(lines, allowOverride ? cartDiscount : "0");
+function emptyTender(method: Tender["method"] = "cash"): Tender {
+  return { method, amount: "", tendered: "", reference: "" };
+}
+
+function documentLines(lines: CartLine[], cartDiscount: string, allowOverride: boolean, minorUnits: number) {
+  const discounts = allocate(lines, allowOverride ? cartDiscount : "0", minorUnits);
   return lines.map((line, index) => ({
     productId: line.productId,
     quantity: line.quantity,
@@ -543,7 +592,7 @@ function documentLines(lines: CartLine[], cartDiscount: string, allowOverride: b
   }));
 }
 
-function allocate(lines: CartLine[], cartDiscount: string): string[] {
+function allocate(lines: CartLine[], cartDiscount: string, minorUnits: number): string[] {
   const zero = BigInt(0);
   const bases = lines.map((line) => (isPlainDecimal(line.discount) ? parseUnits(line.discount) : zero));
   if (!isPlainDecimal(cartDiscount) || /^0+(\.0+)?$/.test(cartDiscount)) return bases.map((value) => formatUnits(value));
@@ -559,7 +608,7 @@ function allocate(lines: CartLine[], cartDiscount: string): string[] {
   if (whole === zero) return bases.map((value, index) => formatUnits(index === 0 ? value + extra : value));
   let used = zero;
   return lines.map((_, index) => {
-    const share = index === lines.length - 1 ? extra - used : shareOf(extra, grosses[index] ?? zero, whole, 4);
+    const share = index === lines.length - 1 ? extra - used : shareOf(extra, grosses[index] ?? zero, whole, minorUnits);
     if (index !== lines.length - 1) used += share;
     return formatUnits((bases[index] ?? zero) + share);
   });
@@ -589,13 +638,3 @@ function patchLine(setLines: React.Dispatch<React.SetStateAction<CartLine[]>>, p
 function patchPay(setPayments: React.Dispatch<React.SetStateAction<Tender[]>>, index: number, patch: Partial<Tender>) {
   setPayments((current) => current.map((payment, i) => (i === index ? { ...payment, ...patch } : payment)));
 }
-
-const PRINT_CSS = `
-@media print {
-  body * { visibility: hidden !important; }
-  .receipt-print, .receipt-print * { visibility: visible !important; }
-  .receipt-print { position: absolute; left: 0; top: 0; width: 100%; background: white; color: black; }
-  .receipt-print.thermal { width: 80mm; }
-  .no-print { display: none !important; }
-}
-`;

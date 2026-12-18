@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
 import { withVerifiedTenant } from "@/lib/db/pool";
-import { loadCreditNoteLines, loadZipCandidates } from "@/lib/documents/queries";
+import { loadCreditNoteLines, loadZipCandidates, loadTenantTimeZone } from "@/lib/documents/queries";
 import { creditNoteDocument, documentFileName, invoiceDocument, renderA4 } from "@/lib/documents/render";
 import { binaryResponse, guardRoute, textResponse } from "@/lib/documents/route-helpers";
 import { buildZip, type ZipEntry } from "@/lib/exports/zip";
@@ -32,6 +32,7 @@ export async function GET(request: Request): Promise<Response> {
     if (candidates.length > PDF_ZIP_MAX) return { tooLarge: true as const };
     const entries: ZipEntry[] = [];
     const missing: string[] = [];
+    const timeZone = await loadTenantTimeZone(tx);
     for (const c of candidates) {
       const modified = new Date(c.issuedAt);
       if (c.source === "marketplace") {
@@ -43,14 +44,14 @@ export async function GET(request: Request): Promise<Response> {
       if (c.kind === "invoice") {
         const inv = await loadInvoiceDetail(tx, c.id);
         if (!inv) continue;
-        const model = invoiceDocument(inv);
+        const model = invoiceDocument(inv, timeZone);
         entries.push({ name: documentFileName(model), data: renderA4(model), modified });
       } else {
         const data = await loadCreditNoteLines(tx, c.id);
         const inv = data ? await loadInvoiceDetail(tx, data.invoiceId) : null;
         const note = (await listCreditNotes(tx, [sql`c.id = ${c.id}::uuid`], 1))[0];
         if (!data || !inv || !note) continue;
-        const model = creditNoteDocument(inv, note, data.lines);
+        const model = creditNoteDocument(inv, note, data.lines, timeZone);
         entries.push({ name: documentFileName(model), data: renderA4(model), modified });
       }
     }
@@ -68,10 +69,14 @@ export async function GET(request: Request): Promise<Response> {
       metadata: { from: v.from, to: v.to, source: v.source, documents: candidates.length, missing: missing.length },
     });
     return { tooLarge: false as const, zip: buildZip(entries) };
+  }).catch((err: unknown) => {
+    // Size cap inside buildZip (the audit row rolls back with the transaction).
+    if (err instanceof RangeError) return { tooLarge: true as const };
+    throw err;
   });
 
   if (result.tooLarge) {
-    return textResponse(413, `More than ${PDF_ZIP_MAX} documents in this range; narrow the dates`);
+    return textResponse(413, `Export too large (limit ${PDF_ZIP_MAX} documents); narrow the dates`);
   }
   return binaryResponse(result.zip, "application/zip", `documents-${v.from}-${v.to}.zip`, "attachment", {
     "x-audit-action": AUDIT_ACTIONS.exportPdfZip,

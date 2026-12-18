@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { withVerifiedTenant } from "@/lib/db/pool";
+import { loadTenantTimeZone } from "@/lib/documents/queries";
 import { documentFileName, invoiceDocument, renderDocument } from "@/lib/documents/render";
 import { binaryResponse, guardRoute, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
 import { loadInvoiceDetail } from "@/lib/orders/queries";
@@ -35,7 +36,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ invoiceId: 
       return { kind: "stored" as const, path: row.pdf_storage_path, number: row.invoice_number };
     }
     const invoice = await loadInvoiceDetail(tx, id.data);
-    return invoice ? { kind: "render" as const, invoice } : null;
+    return invoice ? { kind: "render" as const, invoice, timeZone: await loadTenantTimeZone(tx) } : null;
   });
   if (!result) return textResponse(404, "Not found");
 
@@ -45,6 +46,6 @@ export async function GET(request: Request, ctx: { params: Promise<{ invoiceId: 
     if (!url) return textResponse(502, "Document storage is unavailable");
     return new Response(null, { status: 302, headers: { ...NO_STORE, location: url } });
   }
-  const model = invoiceDocument(result.invoice);
+  const model = invoiceDocument(result.invoice, result.timeZone);
   return binaryResponse(renderDocument(model, query.data.format), "application/pdf", documentFileName(model), "inline");
 }

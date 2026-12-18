@@ -149,6 +149,7 @@ export type LedgerEntryDTO = {
   warehouseCode: string;
   productId: string;
   sku: string;
+  productDeleted: boolean;
   bucket: "available" | "reserved" | "damaged" | "in_transit";
   quantityDelta: string;
   balanceAfter: string;
@@ -173,6 +174,7 @@ export type TransferDTO = {
   toWarehouseCode: string;
   productId: string;
   sku: string;
+  productDeleted: boolean;
   name: string;
   quantity: string;
   receivedQuantity: string | null;

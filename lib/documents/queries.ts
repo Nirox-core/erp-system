@@ -24,6 +24,13 @@ export class ExportTooLargeError extends Error {
   }
 }
 
+export async function loadTenantTimeZone(tx: DbTx): Promise<string> {
+  const rows = await tx.execute<{ timezone: string | null }>(sql`
+    select timezone from public.tenants where id = app.current_tenant_id()
+  `);
+  return rows[0]?.timezone ?? "UTC";
+}
+
 export async function loadSellerHeader(tx: DbTx, warehouseId: string | null): Promise<SellerHeader> {
   const rows = await tx.execute<{ name: string; legal_name: string | null; wh_name: string | null; wh_address: unknown }>(sql`
     select t.name, t.legal_name, w.name as wh_name, w.address as wh_address
@@ -136,11 +143,14 @@ export const EXPORT_MAX_DOCUMENTS = 5000;
  * Throws ExportTooLargeError above EXPORT_MAX_DOCUMENTS (the route answers 413, nothing logged as success).
  */
 export async function loadExportDocuments(tx: DbTx, from: string, to: string): Promise<ExportDocument[]> {
-  const range = (col: SQL) => sql`${col} >= ${from}::date and ${col} < ${to}::date + 1`;
+  // Document dates are calendar days in the tenant's time zone, not UTC (filing periods).
+  const tz = await loadTenantTimeZone(tx);
+  const local = (col: SQL) => sql`(${col} at time zone ${tz})`;
+  const range = (col: SQL) => sql`${local(col)} >= ${from}::date and ${local(col)} < ${to}::date + 1`;
   const docs = await tx.execute<DocRow>(sql`
     select * from (
       select i.id, 'invoice' as doc_type, i.invoice_number as number, i.invoice_type,
-        coalesce(i.issued_at, i.created_at)::date::text as doc_date, i.due_date::text as due_date, i.status, i.source,
+        ${local(sql`coalesce(i.issued_at, i.created_at)`)}::date::text as doc_date, i.due_date::text as due_date, i.status, i.source,
         i.channel, i.buyer->>'name' as buyer_name, i.buyer->>'tax_id' as buyer_tax_id, i.place_of_supply, i.supply_type,
         i.reverse_charge, i.tax_regime, i.currency::text as currency, i.exchange_rate::text as exchange_rate,
         i.subtotal::text as subtotal, i.tax_total::text as tax_total, i.grand_total::text as grand_total,
@@ -148,7 +158,7 @@ export async function loadExportDocuments(tx: DbTx, from: string, to: string): P
       from public.invoices i
       where i.deleted_at is null and i.status <> 'draft' and ${range(sql`coalesce(i.issued_at, i.created_at)`)}
       union all
-      select c.id, 'credit_note', c.credit_number, 'credit_note', coalesce(c.issued_at, c.created_at)::date::text, null,
+      select c.id, 'credit_note', c.credit_number, 'credit_note', ${local(sql`coalesce(c.issued_at, c.created_at)`)}::date::text, null,
         c.status, c.source, i.channel, i.buyer->>'name', i.buyer->>'tax_id', i.place_of_supply, i.supply_type,
         i.reverse_charge, i.tax_regime, c.currency::text, c.exchange_rate::text, c.subtotal::text, c.tax_total::text,
         c.amount::text, c.base_amount::text, i.invoice_number

@@ -59,11 +59,13 @@ export async function posCheckoutAction(
       if (!currency) {
         throw Object.assign(new Error("no open POS session"), { code: "OM048", detail: "session_closed" });
       }
+      // Only price-override roles may move the sale to another tax jurisdiction.
+      const placeOfSupply = allowPriceOverride ? v.placeOfSupply : null;
       const priced = await priceForDocument(tx, {
         taxProfileId: null,
         currency,
         lines: v.lines,
-        placeOfSupply: v.placeOfSupply,
+        placeOfSupply,
         buyerCountry: null,
         buyerTaxId: v.customer.taxId,
         reverseCharge: false,
@@ -75,7 +77,7 @@ export async function posCheckoutAction(
       const payload = {
         register_id: v.registerId,
         tax_profile_id: priced.taxProfileId,
-        place_of_supply: v.placeOfSupply,
+        place_of_supply: placeOfSupply,
         customer: {
           name: v.customer.name,
           phone: v.customer.phone,

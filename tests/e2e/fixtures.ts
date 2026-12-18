@@ -1,6 +1,6 @@
 import { test as base, expect, type Page } from "@playwright/test";
 
-export type UserKey = "admin" | "ops" | "sales" | "viewer" | "newbie";
+export type UserKey = "admin" | "ops" | "sales" | "viewer" | "warehouse" | "newbie";
 
 type Credentials = { email: string; password: string };
 

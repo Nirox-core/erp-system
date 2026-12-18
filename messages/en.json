@@ -62,7 +62,8 @@
     "totals_mismatch": "The totals changed while you were editing ({detail}). Review the bill and try again.",
     "pos_session": "The register session isn't ready ({detail}).",
     "return_exceeds": "You can't return more than was shipped ({detail}).",
-    "tax_config": "The tax profile is missing a rate for one of these items. Ask a Tenant Admin to update it."
+    "tax_config": "The tax profile is missing a rate for one of these items. Ask a Tenant Admin to update it.",
+    "price_currency": "Catalog prices are in your base currency. Enter a unit price for each line in the document currency."
   },
   "roles": {
     "super_admin": "Super Admin",
@@ -632,7 +633,8 @@
     "compensateAction": "Compensate",
     "compensateReason": "Compensating entry for ledger #{seq}",
     "warehouseUsage": "{used} of {limit} locations",
-    "warehouseUsageUnlimited": "{used} locations"
+    "warehouseUsageUnlimited": "{used} locations",
+    "deletedSku": "deleted"
   },
   "integrations": {
     "subnav": "Integrations sections",
@@ -829,6 +831,7 @@
     "selectRow": "Select {number}",
     "untitled": "Unnumbered",
     "createOrder": "New order",
+    "submitOrder": "Create order",
     "createTitle": "Manual order",
     "createHint": "Phone, WhatsApp, or wholesale. Stock is reserved only when you confirm.",
     "bulkPicklist": "Pick lists",
@@ -926,6 +929,17 @@
       "manual": "Phone / WhatsApp",
       "b2b_wholesale": "B2B wholesale",
       "crm_direct": "Direct / CRM"
+    },
+    "documentType": "Document type",
+    "dueDate": "Due date",
+    "overrideCredit": "Issue even over the credit limit or hold",
+    "issueDocument": "Issue document",
+    "documentIssued": "{number} issued.",
+    "reverseCharge": "Reverse charge",
+    "doc": {
+      "tax_invoice": "Tax invoice",
+      "proforma": "Proforma invoice",
+      "delivery_challan": "Delivery challan"
     }
   },
   "pos": {
@@ -989,7 +1003,10 @@
     "registerActive": "Register is active",
     "saveRegister": "Save register",
     "registerCreated": "Register created.",
-    "saved": "Register saved."
+    "saved": "Register saved.",
+    "noProductCode": "No product matches {code}.",
+    "scanFailed": "Could not look up {code}. Scan it again.",
+    "printPdf": "Open PDF to print"
   },
   "b2b": {
     "title": "Wholesale accounts",
@@ -1075,7 +1092,8 @@
       "tax_invoice": "Tax invoice",
       "proforma": "Proforma",
       "delivery_challan": "Delivery challan"
-    }
+    },
+    "unitPrice": "Unit price"
   },
   "invoices": {
     "title": "Invoice vault",
@@ -1195,10 +1213,20 @@
       "zoho_books": "Zoho Books",
       "xero": "Xero",
       "quickbooks": "QuickBooks"
-    }
+    },
+    "confirmVoid": "Confirm void",
+    "exportTooLarge": "Too many documents in this range. Choose a shorter period.",
+    "exportBadRange": "Check the date range (up to 366 days, start before end).",
+    "exportFailed": "The export could not be created. Try again."
   },
   "landing": {
     "title": "Omnichannel ERP",
     "subtitle": "Inventory, orders, CRM, invoicing, and logistics for merchants selling everywhere."
+  },
+  "history": {
+    "label": "Change history",
+    "title": "History",
+    "empty": "No history yet.",
+    "forbidden": "History is not available for this role."
   }
 }

@@ -6,7 +6,7 @@ import type { DbTx } from "@/lib/db";
 import type { DocumentLineInput } from "@/lib/orders/schemas";
 import { TAX_REGIMES, type TaxProfile, type TaxProfileConfig, type TaxRegime } from "@/lib/tax/engine";
 
-import { priceDocument, type PricedDocument, type PricedProduct } from "./pricing-core";
+import { priceDocument, PricingError, type PricedDocument, type PricedProduct } from "./pricing-core";
 
 /**
  * Server-side pricing inside the caller's tenant transaction (RLS-scoped reads only). Products,
@@ -143,6 +143,13 @@ export async function priceForDocument(
   // Sequential: one connection per transaction.
   const { id, profile } = await loadTaxProfile(tx, input.taxProfileId);
   const products = await loadPricedProducts(tx, input.lines);
+  // Catalog prices are in the tenant base currency: a foreign-currency line needs an explicit price.
+  if (
+    input.lines.some((l) => l.productId && (l.unitPrice === undefined || !input.allowPriceOverride)) &&
+    input.currency !== (await tenantBaseCurrency(tx))
+  ) {
+    throw new PricingError("price_missing", "unit_price_currency");
+  }
   const priced = priceDocument({
     profile,
     context: {

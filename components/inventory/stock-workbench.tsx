@@ -372,7 +372,10 @@ export function StockWorkbench({
           <ul className="divide-y text-sm">
             {inTransitTransfers.map((tr) => (
               <li key={tr.id} className="flex flex-wrap items-center justify-between gap-2 py-2 tabular-nums">
-                <span className="font-mono">{tr.sku}</span>
+                <span className="font-mono">
+                  {tr.sku}
+                  {tr.productDeleted ? <span className="text-muted-foreground"> ({t("deletedSku")})</span> : null}
+                </span>
                 <span>
                   {tr.fromWarehouseCode} → {tr.toWarehouseCode} · {formatNumber(tr.quantity, locale)}
                 </span>

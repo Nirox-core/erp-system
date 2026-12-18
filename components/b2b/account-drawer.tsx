@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 
 import { createB2bAccountAction, deleteB2bAccountAction, updateB2bAccountAction } from "@/app/(dashboard)/b2b/actions";
 import type { ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
@@ -25,6 +25,7 @@ import { useActionErrorToast } from "@/components/ui/toaster";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import type { ActionFailure } from "@/lib/db/errors";
 import { formatMoney } from "@/lib/format";
+import { formatUnits, isPlainDecimal, parseUnits } from "@/lib/money/decimal";
 import type { B2bAccountDto, InvoiceListItem } from "@/lib/orders/dto";
 import { CREDIT_TERMS, DOCUMENT_TYPES, PAYMENT_METHODS, TAX_ID_TYPES } from "@/lib/orders/schemas";
 
@@ -38,6 +39,7 @@ export function AccountDrawer({
   warehouses,
   canManage,
   canInvoice,
+  baseCurrency,
   historySlot,
   onClose,
 }: {
@@ -48,6 +50,8 @@ export function AccountDrawer({
   warehouses: WarehouseDTO[];
   canManage: boolean;
   canInvoice: boolean;
+  /** Credit limit and outstanding are kept in the tenant base currency. */
+  baseCurrency: string | null;
   historySlot: React.ReactNode;
   onClose: () => void;
 }) {
@@ -62,9 +66,18 @@ export function AccountDrawer({
   const [notice, setNotice] = useState<string | null>(null);
   const [lines, setLines] = useState<Draft[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // An order that was saved while its document failed: retries issue the document only.
+  const [savedOrder, setSavedOrder] = useState<{ id: string; number: string } | null>(null);
   const orderKey = useRef(newIdempotencyKey());
   const invoiceKey = useRef(newIdempotencyKey());
-  const payKey = useRef(newIdempotencyKey());
+  const payKeys = useRef(new Map<string, string>());
+  const currency = account?.currency ?? baseCurrency;
+  const foreignCurrency = !!account?.currency && account.currency !== baseCurrency;
+
+  // Draft prices are in the previous currency once the account currency changes.
+  useEffect(() => {
+    setLines((current) => current.map((line) => ({ ...line, unitPrice: "" })));
+  }, [currency]);
 
   function fail(result: ActionFailure) {
     setError(message(result));
@@ -105,7 +118,7 @@ export function AccountDrawer({
 
   function issue(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!account || lines.length === 0) {
+    if (!account || (lines.length === 0 && !savedOrder)) {
       setError(t("lineRequired"));
       return;
     }
@@ -113,37 +126,42 @@ export function AccountDrawer({
     const documentType = String(fd.get("documentType") ?? "tax_invoice") as "tax_invoice" | "proforma" | "delivery_challan";
     setError(null);
     startTransition(async () => {
-      const created = await createOrderAction({
-        channel: "b2b_wholesale",
-        warehouseId: String(fd.get("warehouseId") ?? ""),
-        b2bAccountId: account.id,
-        paymentType: "credit",
-        customer: { name: account.name, phone: account.phone, email: account.email, taxId: account.taxId },
-        billingAddress: account.billingAddress,
-        shippingAddress: account.shippingAddress,
-        placeOfSupply: account.placeOfSupply,
-        currency: account.currency ?? undefined,
-        taxProfileId: null,
-        slaDueAt: null,
-        reverseCharge: false,
-        notes: null,
-        confirm: true,
-        lines: lines.map((line) => ({
-          productId: line.productId,
-          quantity: line.quantity,
-          unitPrice: line.unitPrice || undefined,
-          description: null,
-          hsnSac: null,
-          taxCode: null,
-        })),
-        idempotencyKey: orderKey.current,
-      });
-      if (!created.ok) {
-        fail(created);
-        return;
+      let order = savedOrder;
+      if (!order) {
+        const created = await createOrderAction({
+          channel: "b2b_wholesale",
+          warehouseId: String(fd.get("warehouseId") ?? ""),
+          b2bAccountId: account.id,
+          paymentType: "credit",
+          customer: { name: account.name, phone: account.phone, email: account.email, taxId: account.taxId },
+          billingAddress: account.billingAddress,
+          shippingAddress: account.shippingAddress,
+          placeOfSupply: account.placeOfSupply,
+          currency: account.currency ?? undefined,
+          taxProfileId: null,
+          slaDueAt: null,
+          reverseCharge: false,
+          notes: null,
+          // A proforma is a price offer: it must not reserve stock.
+          confirm: documentType !== "proforma",
+          lines: lines.map((line) => ({
+            productId: line.productId,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice || undefined,
+            description: null,
+            hsnSac: null,
+            taxCode: null,
+          })),
+          idempotencyKey: orderKey.current,
+        });
+        if (!created.ok) {
+          fail(created);
+          return;
+        }
+        order = { id: created.data.orderId, number: created.data.orderNumber };
       }
       const issued = await issueInvoiceAction({
-        orderId: created.data.orderId,
+        orderId: order.id,
         documentType,
         dueDate: String(fd.get("dueDate") ?? "") || null,
         overrideCredit: fd.get("overrideCredit") === "on",
@@ -151,12 +169,14 @@ export function AccountDrawer({
         idempotencyKey: invoiceKey.current,
       });
       if (!issued.ok) {
-        setNotice(t("orderSavedInvoiceFailed", { number: created.data.orderNumber }));
+        setSavedOrder(order);
+        setNotice(t("orderSavedInvoiceFailed", { number: order.number }));
         fail(issued);
         return;
       }
       orderKey.current = newIdempotencyKey();
       invoiceKey.current = newIdempotencyKey();
+      setSavedOrder(null);
       setLines([]);
       setNotice(issued.data.replayed ? t("replayed") : t("issued", { number: issued.data.invoiceNumber }));
       router.refresh();
@@ -167,19 +187,21 @@ export function AccountDrawer({
     event.preventDefault();
     const form = event.currentTarget;
     const fd = new FormData(form);
+    const paymentKey = payKeys.current.get(invoiceId) ?? newIdempotencyKey();
+    payKeys.current.set(invoiceId, paymentKey);
     startTransition(async () => {
       const result = await recordPaymentAction({
         invoiceId,
         method: String(fd.get("method") ?? "bank_transfer") as "cash" | "upi" | "card" | "bank_transfer" | "cheque" | "other",
         amount: String(fd.get("amount") ?? ""),
         reference: String(fd.get("reference") ?? "") || null,
-        idempotencyKey: payKey.current,
+        idempotencyKey: paymentKey,
       });
       if (!result.ok) {
         fail(result);
         return;
       }
-      payKey.current = newIdempotencyKey();
+      payKeys.current.delete(invoiceId);
       setNotice(result.data.replayed ? t("replayed") : t("paymentSaved"));
       form.reset();
       router.refresh();
@@ -187,13 +209,22 @@ export function AccountDrawer({
   }
 
   function addHit(hit: ProductSearchHit) {
-    setLines((current) => [
-      ...current,
-      { productId: hit.id, sku: hit.sku, name: hit.name, quantity: "1", unitPrice: hit.sellingPrice ?? "" },
-    ]);
+    setLines((current) => {
+      if (current.some((line) => line.productId === hit.id)) {
+        return current.map((line) =>
+          line.productId === hit.id && isPlainDecimal(line.quantity)
+            ? { ...line, quantity: formatUnits(parseUnits(line.quantity) + parseUnits("1")) }
+            : line
+        );
+      }
+      const unitPrice = foreignCurrency ? "" : (hit.sellingPrice ?? "");
+      return [...current, { productId: hit.id, sku: hit.sku, name: hit.name, quantity: "1", unitPrice }];
+    });
   }
 
-  const currency = account?.currency;
+  function patchDraft(productId: string, patch: Partial<Draft>) {
+    setLines((current) => current.map((item) => (item.productId === productId ? { ...item, ...patch } : item)));
+  }
 
   return (
     <Sheet open onOpenChange={(next) => { if (!next) onClose(); }}>
@@ -208,8 +239,19 @@ export function AccountDrawer({
         {account ? (
           <p className="mt-3 flex justify-between text-sm tabular-nums">
             <span>{t("outstanding")}</span>
-            <span>{formatMoney(account.outstanding, currency, locale)} / {formatMoney(account.creditLimit, currency, locale)}</span>
+            <span>{formatMoney(account.outstanding, baseCurrency, locale)} / {formatMoney(account.creditLimit, baseCurrency, locale)}</span>
           </p>
+        ) : null}
+
+        {account && !canManage ? (
+          <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
+            {([[t("legalName"), account.legalName], [t("taxId"), account.taxId], [t("email"), account.email], [t("phone"), account.phone], [t("currency"), currency], [t("creditTerms"), t(`terms.${account.creditTerms}` as "terms.net_30")]] as const).map(([label, value]) => (
+              <div key={label} className="min-w-0">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="break-words">{value || "—"}</dd>
+              </div>
+            ))}
+          </dl>
         ) : null}
 
         {canManage ? (
@@ -280,7 +322,7 @@ export function AccountDrawer({
                     <span className="tabular-nums">{formatMoney(invoice.balanceDue, invoice.currency, locale)}</span>
                     {invoiceIsOverdue(invoice, today) ? <StatusBadge tone="danger">{t("overdue")}</StatusBadge> : null}
                   </div>
-                  {canInvoice && invoice.status !== "void" && invoice.status !== "paid" ? (
+                  {canInvoice && invoice.invoiceType === "tax_invoice" && invoice.status !== "void" && invoice.status !== "paid" ? (
                     <form className="grid gap-2 sm:grid-cols-4" onSubmit={(event) => pay(invoice.id, event)}>
                       <fieldset disabled={pending} className="contents">
                         <NativeSelect name="method" aria-label={t("methodLabel")} className="min-h-11" defaultValue="bank_transfer">
@@ -303,15 +345,27 @@ export function AccountDrawer({
           <form onSubmit={issue} className="mt-4 space-y-3 rounded-md border p-3">
             <fieldset disabled={pending} className="space-y-3">
               <h3 className="text-sm font-medium">{t("documents")}</h3>
-              <SkuCombobox label={t("addSku")} warehouseId={warehouses[0]?.id} onPick={addHit} />
-              <ul className="text-sm">
-                {lines.map((line) => (
-                  <li key={line.productId} className="flex justify-between gap-2 py-1">
-                    <span className="font-mono tabular-nums">{line.sku}</span>
-                    <Input aria-label={t("qty")} value={line.quantity} className="min-h-11 w-24 tabular-nums" onChange={(e) => setLines((current) => current.map((item) => item.productId === line.productId ? { ...item, quantity: e.target.value } : item))} />
-                  </li>
-                ))}
-              </ul>
+              {savedOrder ? (
+                <p className="text-sm">
+                  <a className="inline-flex min-h-11 items-center underline" href={`/orders?orderId=${savedOrder.id}`}>{savedOrder.number}</a>
+                </p>
+              ) : (
+                <>
+                  <SkuCombobox label={t("addSku")} warehouseId={warehouses[0]?.id} onPick={addHit} />
+                  <ul className="divide-y text-sm">
+                    {lines.map((line) => (
+                      <li key={line.productId} className="space-y-1 py-2">
+                        <span className="block break-all font-mono tabular-nums">{line.sku}</span>
+                        <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
+                          <Input aria-label={t("qty")} value={line.quantity} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => patchDraft(line.productId, { quantity: e.target.value })} />
+                          <Input aria-label={t("unitPrice")} placeholder={t("unitPrice")} value={line.unitPrice} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => patchDraft(line.productId, { unitPrice: e.target.value })} />
+                          <Button type="button" variant="ghost" className="min-h-11" onClick={() => setLines((current) => current.filter((item) => item.productId !== line.productId))}>{tCommon("remove")}</Button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
               <NativeSelect name="warehouseId" aria-label={t("warehouse")} className="min-h-11" defaultValue={warehouses[0]?.id}>
                 {warehouses.map((warehouse) => <option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>)}
               </NativeSelect>

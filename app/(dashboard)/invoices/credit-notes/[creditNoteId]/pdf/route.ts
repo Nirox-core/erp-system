@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { withVerifiedTenant } from "@/lib/db/pool";
-import { loadCreditNoteLines } from "@/lib/documents/queries";
+import { loadCreditNoteLines, loadTenantTimeZone } from "@/lib/documents/queries";
 import { creditNoteDocument, documentFileName, renderDocument } from "@/lib/documents/render";
 import { binaryResponse, guardRoute, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
 import { listCreditNotes, loadInvoiceDetail } from "@/lib/orders/queries";
@@ -32,7 +32,8 @@ export async function GET(request: Request, ctx: { params: Promise<{ creditNoteI
     if (!data) return null;
     const invoice = await loadInvoiceDetail(tx, data.invoiceId);
     const note = (await listCreditNotes(tx, [sql`c.id = ${id.data}::uuid`], 1))[0];
-    return invoice && note ? { kind: "render" as const, invoice, note, lines: data.lines } : null;
+    if (!invoice || !note) return null;
+    return { kind: "render" as const, invoice, note, lines: data.lines, timeZone: await loadTenantTimeZone(tx) };
   });
   if (!result) return textResponse(404, "Not found");
 
@@ -42,6 +43,6 @@ export async function GET(request: Request, ctx: { params: Promise<{ creditNoteI
     if (!url) return textResponse(502, "Document storage is unavailable");
     return new Response(null, { status: 302, headers: { ...NO_STORE, location: url } });
   }
-  const model = creditNoteDocument(result.invoice, result.note, result.lines);
+  const model = creditNoteDocument(result.invoice, result.note, result.lines, result.timeZone);
   return binaryResponse(renderDocument(model, query.data.format), "application/pdf", documentFileName(model), "inline");
 }

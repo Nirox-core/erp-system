@@ -74,7 +74,12 @@ export function LedgerWorkbench({
       {
         accessorKey: "sku",
         header: t("colSku"),
-        cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.sku}</span>,
+        cell: ({ row }) => (
+          <span className="font-mono tabular-nums">
+            {row.original.sku}
+            {row.original.productDeleted ? <span className="text-muted-foreground"> ({t("deletedSku")})</span> : null}
+          </span>
+        ),
       },
       {
         accessorKey: "warehouseCode",

@@ -64,7 +64,7 @@ function n(value: string | bigint): string {
 /** Money at 2 dp for filing / accounting tools (values are already currency-exact). */
 function m2(value: string | bigint): string {
   const units = typeof value === "bigint" ? value : parseUnits(value);
-  return n(formatUnits(units, 2));
+  return n(formatUnits(units, units % BigInt(100) === BigInt(0) ? 2 : 3));
 }
 
 const t = (value: string | null | undefined): string => csvCell(value ?? "");
@@ -253,7 +253,11 @@ function componentSum(l: ExportLine, codes: string[]): bigint {
 }
 
 export function salesRegister(docs: readonly ExportDocument[], format: AccountingFormat): string {
-  const live = docs.filter((d) => !["draft"].includes(d.status));
+  const live = docs.filter(
+    (d) =>
+      !["void", "draft", "cancelled"].includes(d.status) &&
+      (d.docType === "credit_note" || !["proforma", "delivery_challan"].includes(d.invoiceType))
+  );
   switch (format) {
     case "tally": {
       const header = [

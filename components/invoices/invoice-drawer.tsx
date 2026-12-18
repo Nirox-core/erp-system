@@ -42,7 +42,21 @@ export function InvoiceDrawer({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [qty, setQty] = useState<Record<string, string>>({});
-  const key = useRef(newIdempotencyKey());
+  // One key per operation and invoice: a lost response must never replay as a different operation.
+  const keys = useRef(new Map<string, string>());
+  const [confirmVoid, setConfirmVoid] = useState(false);
+  function keyFor(operation: "void" | "credit" | "pay"): string {
+    const id = `${operation}:${invoice.id}`;
+    const existing = keys.current.get(id);
+    if (existing) return existing;
+    const next = newIdempotencyKey();
+    keys.current.set(id, next);
+    return next;
+  }
+  function settle(operation: "void" | "credit" | "pay") {
+    keys.current.delete(`${operation}:${invoice.id}`);
+    setError(null);
+  }
 
   function fail(result: ActionFailure) {
     setError(message(result));
@@ -52,17 +66,22 @@ export function InvoiceDrawer({
   function voidInvoice(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fd = new FormData(event.currentTarget);
+    if (!confirmVoid) {
+      setConfirmVoid(true);
+      return;
+    }
     startTransition(async () => {
       const result = await voidInvoiceAction({
         invoiceId: invoice.id,
         reason: String(fd.get("reason") ?? ""),
-        idempotencyKey: key.current,
+        idempotencyKey: keyFor("void"),
       });
       if (!result.ok) {
         fail(result);
         return;
       }
-      key.current = newIdempotencyKey();
+      settle("void");
+      setConfirmVoid(false);
       setNotice(result.data.replayed ? t("replayed") : t("voided"));
       router.refresh();
     });
@@ -70,7 +89,8 @@ export function InvoiceDrawer({
 
   function credit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const fd = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const fd = new FormData(form);
     const lines = invoice.items
       .map((item) => ({ invoiceItemId: item.id, quantity: qty[item.id] ?? "" }))
       .filter((line) => line.quantity && !/^0+(\.0+)?$/.test(line.quantity));
@@ -84,13 +104,16 @@ export function InvoiceDrawer({
         lines,
         reason: String(fd.get("reason") ?? ""),
         restockCondition: (String(fd.get("restockCondition") ?? "") || null) as "resellable" | "damaged" | null,
-        idempotencyKey: key.current,
+        idempotencyKey: keyFor("credit"),
       });
       if (!result.ok) {
         fail(result);
         return;
       }
-      key.current = newIdempotencyKey();
+      settle("credit");
+      // Clear the entry so a second click cannot credit the same quantities again.
+      setQty({});
+      form.reset();
       setNotice(result.data.replayed ? t("replayed") : t("credited"));
       router.refresh();
     });
@@ -106,13 +129,13 @@ export function InvoiceDrawer({
         method: String(fd.get("method") ?? "bank_transfer") as "bank_transfer",
         amount: String(fd.get("amount") ?? ""),
         reference: String(fd.get("reference") ?? "") || null,
-        idempotencyKey: key.current,
+        idempotencyKey: keyFor("pay"),
       });
       if (!result.ok) {
         fail(result);
         return;
       }
-      key.current = newIdempotencyKey();
+      settle("pay");
       setNotice(result.data.replayed ? t("replayed") : t("paymentSaved"));
       form.reset();
       router.refresh();
@@ -179,17 +202,17 @@ export function InvoiceDrawer({
             </p>
           ))}
           <p className="flex justify-between tabular-nums"><span>{t("balance")}</span><span>{formatMoney(invoice.balanceDue, invoice.currency, locale)}</span></p>
-          <p className="tabular-nums text-muted-foreground">{t("due")} {formatDate(invoice.dueDate, locale)}</p>
+          <p className="tabular-nums text-muted-foreground">{t("due")} {formatDate(invoice.dueDate, locale, "UTC")}</p>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
           <Button variant="outline" className="min-h-11" asChild>
-            <a href={`/invoices/${invoice.id}/pdf?format=a4`}>{t("printA4")}</a>
+            <a href={`/invoices/${invoice.id}/pdf?format=a4`} target="_blank" rel="noopener">{t("printA4")}</a>
           </Button>
           <Button variant="outline" className="min-h-11" asChild>
-            <a href={`/invoices/${invoice.id}/pdf?format=thermal`}>{t("printThermal")}</a>
+            <a href={`/invoices/${invoice.id}/pdf?format=thermal`} target="_blank" rel="noopener">{t("printThermal")}</a>
           </Button>
           <Button variant="outline" className="min-h-11" asChild>
-            <a href={`https://wa.me/?text=${encodeURIComponent(share)}`}>{t("shareWhatsapp")}</a>
+            <a href={`https://wa.me/?text=${encodeURIComponent(share)}`} target="_blank" rel="noopener noreferrer">{t("shareWhatsapp")}</a>
           </Button>
           <Button variant="outline" className="min-h-11" asChild>
             <a href={`mailto:?subject=${encodeURIComponent(invoice.invoiceNumber)}&body=${encodeURIComponent(share)}`}>{t("shareEmail")}</a>
@@ -210,7 +233,7 @@ export function InvoiceDrawer({
             {invoice.creditNotes.map((note) => (
               <li key={note.id} className="flex items-center justify-between gap-2">
                 <span className="font-mono tabular-nums">{note.creditNumber}</span>
-                <a className="inline-flex min-h-11 items-center underline" href={`/invoices/credit-notes/${note.id}/pdf`}>{t("creditPdf")}</a>
+                <a className="inline-flex min-h-11 items-center underline" href={`/invoices/credit-notes/${note.id}/pdf`} target="_blank" rel="noopener">{t("creditPdf")}</a>
               </li>
             ))}
           </ul>
@@ -246,7 +269,7 @@ export function InvoiceDrawer({
             <fieldset disabled={pending} className="space-y-2">
               <Label htmlFor="void-reason">{t("voidReason")}</Label>
               <Input id="void-reason" name="reason" required minLength={3} className="min-h-11" />
-              <Button type="submit" variant="destructive" className="min-h-11 w-full">{t("void")}</Button>
+              <Button type="submit" variant="destructive" className="min-h-11 w-full">{confirmVoid ? t("confirmVoid") : t("void")}</Button>
             </fieldset>
           </form>
         ) : null}

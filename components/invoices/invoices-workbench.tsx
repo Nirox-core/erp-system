@@ -90,7 +90,7 @@ export function InvoicesWorkbench({
         if (!value) next.delete(key);
         else next.set(key, value);
       }
-      router.push(`/invoices?${next.toString()}`);
+      router.push(`/invoices?${next.toString()}`, { scroll: false });
     },
     [router, searchParams]
   );
@@ -146,7 +146,7 @@ export function InvoicesWorkbench({
       { id: "currency", header: t("currency"), cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.currency}</span> },
       { id: "total", header: t("grand"), cell: ({ row }) => <span className="tabular-nums">{formatMoney(row.original.grandTotal, row.original.currency, locale)}</span> },
       { id: "balance", header: t("balance"), cell: ({ row }) => <span className="tabular-nums">{formatMoney(row.original.balanceDue, row.original.currency, locale)}</span> },
-      { id: "due", header: t("due"), cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.dueDate ?? undefined}>{formatDate(row.original.dueDate, locale)}</time> },
+      { id: "due", header: t("due"), cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.dueDate ?? undefined}>{formatDate(row.original.dueDate, locale, "UTC")}</time> },
     ],
     [locale, push, t, tChannels, today]
   );
@@ -407,9 +407,39 @@ export function InvoicesWorkbench({
 
 function ExportPanel() {
   const t = useTranslations("invoices");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function download(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const query = new URLSearchParams();
+    for (const [name, value] of new FormData(form)) query.set(name, String(value));
+    setError(null);
+    setBusy(true);
+    try {
+      const response = await fetch(`${form.getAttribute("action")}?${query.toString()}`);
+      if (!response.ok) {
+        setError(t(response.status === 413 ? "exportTooLarge" : response.status === 400 ? "exportBadRange" : "exportFailed"));
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "export";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    } catch (err) {
+      console.warn("[invoices.export] download failed", err);
+      setError(t("exportFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="grid gap-4 rounded-md border p-3 lg:grid-cols-2">
-      <form className="space-y-2" action="/invoices/export" method="get">
+      {error ? <Alert variant="destructive" className="lg:col-span-2">{error}</Alert> : null}
+      <form className="space-y-2" action="/invoices/export" method="get" onSubmit={download}>
         <p className="text-sm font-medium">{t("csvExport")}</p>
         <NativeSelect name="kind" aria-label={t("kindLabel")} className="min-h-11" defaultValue="register">
           {ACCOUNTING_EXPORT_KINDS.map((kind) => <option key={kind} value={kind}>{t(`kind.${kind}`)}</option>)}
@@ -419,9 +449,9 @@ function ExportPanel() {
         </NativeSelect>
         <Input name="from" type="date" required aria-label={t("from")} className="min-h-11 tabular-nums" />
         <Input name="to" type="date" required aria-label={t("to")} className="min-h-11 tabular-nums" />
-        <Button type="submit" className="min-h-11">{t("downloadCsv")}</Button>
+        <Button type="submit" className="min-h-11" disabled={busy}>{t("downloadCsv")}</Button>
       </form>
-      <form className="space-y-2" action="/invoices/export/zip" method="get">
+      <form className="space-y-2" action="/invoices/export/zip" method="get" onSubmit={download}>
         <p className="text-sm font-medium">{t("zipExport")}</p>
         <NativeSelect name="source" aria-label={t("sourceLabel")} className="min-h-11" defaultValue="all">
           <option value="all">{t("any")}</option>
@@ -430,7 +460,7 @@ function ExportPanel() {
         </NativeSelect>
         <Input name="from" type="date" required aria-label={t("from")} className="min-h-11 tabular-nums" />
         <Input name="to" type="date" required aria-label={t("to")} className="min-h-11 tabular-nums" />
-        <Button type="submit" className="min-h-11">{t("downloadZip")}</Button>
+        <Button type="submit" className="min-h-11" disabled={busy}>{t("downloadZip")}</Button>
       </form>
     </div>
   );

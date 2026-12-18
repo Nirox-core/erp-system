@@ -39,7 +39,11 @@ export default async function OrdersPage({
   const t = await getTranslations("orders");
   const raw = await searchParams;
   const openNew = optional(raw.new) === "1";
-  const orderId = openNew ? undefined : optional(raw.orderId);
+  const requestedId = openNew ? undefined : optional(raw.orderId);
+  if (requestedId && !z.string().uuid().safeParse(requestedId).success) {
+    return <Alert variant="destructive">{t("notFound")}</Alert>;
+  }
+  const orderId = requestedId;
 
   let filters;
   try {
@@ -118,6 +122,8 @@ export default async function OrdersPage({
         taxProfiles={taxProfiles}
         connections={connections}
         sandbox={shell.tenant.sandboxMode}
+        baseCurrency={shell.tenant.baseCurrency}
+        timeZone={shell.tenant.timezone ?? "UTC"}
         historySlot={historySlot}
       />
     </div>

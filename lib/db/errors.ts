@@ -37,6 +37,7 @@ export type AppErrorCode =
   | "payment_mismatch"
   | "fx_rate_missing"
   | "price_override"
+  | "price_currency"
   | "totals_mismatch"
   | "pos_session"
   | "return_exceeds"

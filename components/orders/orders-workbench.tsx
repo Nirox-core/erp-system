@@ -63,6 +63,8 @@ export function OrdersWorkbench({
   taxProfiles,
   connections,
   sandbox,
+  baseCurrency,
+  timeZone,
   historySlot,
 }: {
   rows: OrderListItem[];
@@ -81,6 +83,8 @@ export function OrdersWorkbench({
   taxProfiles: TaxOption[];
   connections: ConnectionDTO[];
   sandbox: boolean;
+  baseCurrency: string | null;
+  timeZone: string;
   historySlot: React.ReactNode;
 }) {
   const t = useTranslations("orders");
@@ -104,7 +108,7 @@ export function OrdersWorkbench({
         if (!value) next.delete(key);
         else next.set(key, value);
       }
-      router.push(`/orders?${next.toString()}`);
+      router.push(`/orders?${next.toString()}`, { scroll: false });
     },
     [router, searchParams]
   );
@@ -172,16 +176,16 @@ export function OrdersWorkbench({
       {
         id: "placed",
         header: t("placed"),
-        cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.placedAt}>{formatDateTime(row.original.placedAt, locale)}</time>,
+        cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.placedAt}>{formatDateTime(row.original.placedAt, locale, timeZone)}</time>,
       },
       {
         id: "sla",
         header: t("slaDue"),
-        cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.slaDueAt ?? undefined}>{formatDateTime(row.original.slaDueAt, locale)}</time>,
+        cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.slaDueAt ?? undefined}>{formatDateTime(row.original.slaDueAt, locale, timeZone)}</time>,
       }
     );
     return cols;
-  }, [canViewMoney, locale, nowMs, pushFilters, t, tChannels]);
+  }, [canViewMoney, locale, nowMs, pushFilters, t, tChannels, timeZone]);
 
   const table = useReactTable({
     data: rows,
@@ -339,6 +343,7 @@ export function OrdersWorkbench({
           accounts={accounts}
           taxProfiles={taxProfiles}
           presetAccountId={presetAccountId}
+          baseCurrency={baseCurrency}
           onClose={() => pushFilters({ new: undefined })}
         />
       ) : null}
@@ -351,6 +356,7 @@ export function OrdersWorkbench({
           canFulfil={canFulfil}
           canDocuments={canDocuments}
           canViewMoney={canViewMoney}
+          timeZone={timeZone}
           historySlot={historySlot}
           onClose={() => pushFilters({ orderId: undefined })}
         />

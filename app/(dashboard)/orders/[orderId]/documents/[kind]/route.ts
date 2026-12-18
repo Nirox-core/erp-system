@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { withVerifiedTenant } from "@/lib/db/pool";
@@ -28,11 +29,16 @@ export async function GET(request: Request, ctx: { params: Promise<{ orderId: st
     const order = await loadOrderDetail(tx, id.data, { role: session.role, canViewMoney: false });
     if (!order) return null;
     const seller = await loadSellerHeader(tx, order.warehouseId);
-    return { order, seller };
+    const binRows = await tx.execute<{ product_id: string; code: string }>(sql`
+      select s.product_id, b.code from public.warehouse_product_settings s
+      join public.warehouse_bins b on b.tenant_id = s.tenant_id and b.id = s.bin_id
+      where s.warehouse_id = ${order.warehouseId}::uuid
+    `);
+    return { order, seller, bins: new Map(binRows.map((r) => [r.product_id, r.code])) };
   });
   if (!data) return textResponse(404, "Not found");
 
   const model =
-    kind.data.kind === "picklist" ? picklistDocument(data.order, data.seller) : packingSlipDocument(data.order, data.seller);
+    kind.data.kind === "picklist" ? picklistDocument(data.order, data.seller, data.bins) : packingSlipDocument(data.order, data.seller);
   return binaryResponse(renderDocument(model, query.data.format), "application/pdf", documentFileName(model), "inline");
 }

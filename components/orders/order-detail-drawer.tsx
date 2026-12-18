@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { issueInvoiceAction } from "@/app/(dashboard)/invoices/actions";
 import { transitionOrderAction } from "@/app/(dashboard)/orders/actions";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import { useActionMessage } from "@/components/settings/use-action-message";
@@ -19,7 +20,7 @@ import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
 import type { OrderDetail } from "@/lib/orders/dto";
-import { ORDER_TRANSITIONS, type OrderStatus } from "@/lib/orders/schemas";
+import { DOCUMENT_TYPES, ORDER_TRANSITIONS, type OrderStatus } from "@/lib/orders/schemas";
 
 import { orderTags } from "./urgency";
 
@@ -41,6 +42,7 @@ export function OrderDetailDrawer({
   canFulfil,
   canDocuments,
   canViewMoney,
+  timeZone,
   historySlot,
   onClose,
 }: {
@@ -50,6 +52,7 @@ export function OrderDetailDrawer({
   canFulfil: boolean;
   canDocuments: boolean;
   canViewMoney: boolean;
+  timeZone: string;
   historySlot: React.ReactNode;
   onClose: () => void;
 }) {
@@ -64,6 +67,9 @@ export function OrderDetailDrawer({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const idempotencyKey = useRef(newIdempotencyKey());
+  const invoiceKeys = useRef(new Map<string, string>());
+  const canIssue =
+    canManage && !order.externalOrderId && order.channel !== "offline_pos" && !["cancelled", "return_rto"].includes(order.status);
   const tags = orderTags(order, nowMs);
   const nextStatuses = isOrderStatus(order.status) ? ORDER_TRANSITIONS[order.status] : [];
   const allowed = nextStatuses.filter((status) => {
@@ -95,6 +101,34 @@ export function OrderDetailDrawer({
       }
       idempotencyKey.current = newIdempotencyKey();
       setNotice(result.data.replayed ? t("replayed") : t("statusSaved"));
+      router.refresh();
+    });
+  }
+
+  function onIssue(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const documentType = String(fd.get("documentType")) as (typeof DOCUMENT_TYPES)[number];
+    const key = invoiceKeys.current.get(documentType) ?? newIdempotencyKey();
+    invoiceKeys.current.set(documentType, key);
+    setError(null);
+    setNotice(null);
+    startTransition(async () => {
+      const result = await issueInvoiceAction({
+        orderId: order.id,
+        documentType,
+        dueDate: String(fd.get("dueDate") ?? "") || null,
+        overrideCredit: fd.get("overrideCredit") === "on",
+        notes: null,
+        idempotencyKey: key,
+      });
+      if (!result.ok) {
+        setError(message(result));
+        reportError(result);
+        return;
+      }
+      invoiceKeys.current.delete(documentType);
+      setNotice(result.data.replayed ? t("replayed") : t("documentIssued", { number: result.data.invoiceNumber }));
       router.refresh();
     });
   }
@@ -158,7 +192,7 @@ export function OrderDetailDrawer({
               <li key={step.label} className="flex justify-between gap-3">
                 <span>{step.label}</span>
                 <time className="tabular-nums text-muted-foreground" dateTime={step.at ?? undefined}>
-                  {formatDateTime(step.at, locale)}
+                  {formatDateTime(step.at, locale, timeZone)}
                 </time>
               </li>
             ))}
@@ -198,7 +232,7 @@ export function OrderDetailDrawer({
                 <li key={invoice.id} className="flex items-center justify-between gap-2 px-3 py-2">
                   <span className="font-mono tabular-nums">{invoice.invoiceNumber}</span>
                   {canViewMoney ? (
-                    <a className="inline-flex min-h-11 items-center underline" href={`/invoices/${invoice.id}/pdf?format=a4`}>
+                    <a className="inline-flex min-h-11 items-center underline" href={`/invoices/${invoice.id}/pdf?format=a4`} target="_blank" rel="noopener">
                       {t("printInvoice")}
                     </a>
                   ) : null}
@@ -206,13 +240,34 @@ export function OrderDetailDrawer({
               ))}
             </ul>
           )}
+          {canIssue ? (
+            <form onSubmit={onIssue} className="space-y-2 rounded-md border p-3">
+              <fieldset disabled={pending} className="space-y-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="order-doc-type">{t("documentType")}</Label>
+                  <NativeSelect id="order-doc-type" name="documentType" className="min-h-11" defaultValue="tax_invoice">
+                    {DOCUMENT_TYPES.map((type) => <option key={type} value={type}>{t(`doc.${type}`)}</option>)}
+                  </NativeSelect>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="order-doc-due">{t("dueDate")}</Label>
+                  <Input id="order-doc-due" name="dueDate" type="date" className="min-h-11 tabular-nums" />
+                </div>
+                <label className="flex min-h-11 items-center gap-2 text-sm">
+                  <input type="checkbox" name="overrideCredit" className="size-4" />
+                  {t("overrideCredit")}
+                </label>
+                <Button type="submit" variant="outline" className="min-h-11 w-full">{t("issueDocument")}</Button>
+              </fieldset>
+            </form>
+          ) : null}
           {canDocuments ? (
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" className="min-h-11" asChild>
-                <a href={`/orders/${order.id}/documents/picklist`}>{t("picklist")}</a>
+                <a href={`/orders/${order.id}/documents/picklist`} target="_blank" rel="noopener">{t("picklist")}</a>
               </Button>
               <Button variant="outline" className="min-h-11" asChild>
-                <a href={`/orders/${order.id}/documents/packing_slip`}>{t("packingSlip")}</a>
+                <a href={`/orders/${order.id}/documents/packing_slip`} target="_blank" rel="noopener">{t("packingSlip")}</a>
               </Button>
             </div>
           ) : null}

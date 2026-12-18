@@ -42,12 +42,14 @@ export function OrderCreateDrawer({
   accounts,
   taxProfiles,
   presetAccountId,
+  baseCurrency,
   onClose,
 }: {
   warehouses: WarehouseDTO[];
   accounts: B2bAccountDto[];
   taxProfiles: TaxOption[];
   presetAccountId: string | null;
+  baseCurrency: string | null;
   onClose: () => void;
 }) {
   const t = useTranslations("orders");
@@ -66,8 +68,25 @@ export function OrderCreateDrawer({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewDocumentResult | null>(null);
+  const [paymentChoice, setPaymentChoice] = useState<(typeof PAYMENT_TYPES)[number] | null>(null);
+  const [currency, setCurrency] = useState("");
+  const [placeOfSupply, setPlaceOfSupply] = useState("");
+  const [taxProfileId, setTaxProfileId] = useState("");
+  const [reverseCharge, setReverseCharge] = useState(false);
+  const previewSeq = useRef(0);
+  const paymentType = paymentChoice ?? (channel === "b2b_wholesale" ? "credit" : "prepaid");
+  const currencyCode = /^[A-Za-z]{3}$/.test(currency) ? currency.toUpperCase() : "";
+
+  const documentCurrency = currencyCode || accounts.find((account) => account.id === accountId)?.currency || baseCurrency;
+
+  // A price means nothing in another currency: drop them all when the document currency changes.
+  // Blank re-resolves to the catalog price in base currency and must be typed otherwise.
+  useEffect(() => {
+    setLines((current) => current.map((line) => ({ ...line, unitPrice: "" })));
+  }, [documentCurrency]);
 
   useEffect(() => {
+    const seq = ++previewSeq.current;
     if (lines.length === 0) {
       setPreview(null);
       return;
@@ -77,10 +96,11 @@ export function OrderCreateDrawer({
         const result = await previewDocumentAction({
           surface: "order",
           registerId: null,
-          taxProfileId: null,
+          currency: currencyCode || undefined,
+          taxProfileId: taxProfileId || null,
           b2bAccountId: accountId || null,
-          placeOfSupply: null,
-          reverseCharge: false,
+          placeOfSupply: placeOfSupply || null,
+          reverseCharge,
           lines: lines.map((line) => ({
             productId: line.productId,
             quantity: line.quantity,
@@ -91,6 +111,7 @@ export function OrderCreateDrawer({
             taxCode: null,
           })),
         });
+        if (seq !== previewSeq.current) return;
         if (!result.ok) {
           setPreview(null);
           setError(message(result));
@@ -101,7 +122,7 @@ export function OrderCreateDrawer({
       });
     }, 300);
     return () => clearTimeout(timer);
-  }, [lines, accountId, message]);
+  }, [lines, accountId, currencyCode, placeOfSupply, taxProfileId, reverseCharge, message]);
 
   function addHit(hit: ProductSearchHit) {
     setLines((current) => {
@@ -119,7 +140,8 @@ export function OrderCreateDrawer({
           sku: hit.sku,
           name: hit.name,
           quantity: "1",
-          unitPrice: hit.sellingPrice ?? "",
+          // Catalog prices are in the base currency; a foreign-currency line is priced by hand.
+          unitPrice: documentCurrency !== baseCurrency ? "" : (hit.sellingPrice ?? ""),
           discount: "0",
           available: hit.available,
         },
@@ -142,10 +164,10 @@ export function OrderCreateDrawer({
         channel,
         warehouseId,
         b2bAccountId: accountId || null,
-        paymentType: String(fd.get("paymentType") ?? "prepaid") as "prepaid" | "cod" | "credit",
-        currency: String(fd.get("currency") ?? "") || undefined,
-        taxProfileId: String(fd.get("taxProfileId") ?? "") || null,
-        placeOfSupply: String(fd.get("placeOfSupply") ?? "") || null,
+        paymentType,
+        currency: currency || undefined,
+        taxProfileId: taxProfileId || null,
+        placeOfSupply: placeOfSupply || null,
         customer: {
           name: String(fd.get("customerName") ?? "") || null,
           phone: String(fd.get("customerPhone") ?? "") || null,
@@ -155,7 +177,7 @@ export function OrderCreateDrawer({
         billingAddress: readAddress(fd, "billing"),
         shippingAddress: readAddress(fd, "shipping"),
         slaDueAt: toOffset(String(fd.get("slaDueAt") ?? "")),
-        reverseCharge: fd.get("reverseCharge") === "on",
+        reverseCharge,
         notes: String(fd.get("notes") ?? "") || null,
         confirm: fd.get("confirm") === "on",
         lines: lines.map((line) => ({
@@ -211,7 +233,7 @@ export function OrderCreateDrawer({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ord-pay">{t("paymentType")}</Label>
-                <NativeSelect id="ord-pay" name="paymentType" className="min-h-11" defaultValue={channel === "b2b_wholesale" ? "credit" : "prepaid"}>
+                <NativeSelect id="ord-pay" className="min-h-11" value={paymentType} onChange={(e) => setPaymentChoice(e.target.value as typeof paymentType)}>
                   {PAYMENT_TYPES.map((item) => (
                     <option key={item} value={item}>{t(`pay.${item}`)}</option>
                   ))}
@@ -274,15 +296,15 @@ export function OrderCreateDrawer({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ord-currency">{t("currency")}</Label>
-                <Input id="ord-currency" name="currency" maxLength={3} className="min-h-11 font-mono uppercase" placeholder={t("currencyHint")} />
+                <Input id="ord-currency" value={currency} onChange={(e) => setCurrency(e.target.value)} maxLength={3} className="min-h-11 font-mono uppercase" placeholder={t("currencyHint")} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ord-pos">{t("placeOfSupply")}</Label>
-                <Input id="ord-pos" name="placeOfSupply" className="min-h-11 font-mono uppercase" />
+                <Input id="ord-pos" value={placeOfSupply} onChange={(e) => setPlaceOfSupply(e.target.value)} className="min-h-11 font-mono uppercase" />
               </div>
               <div className="space-y-1.5 sm:col-span-2">
                 <Label htmlFor="ord-tax">{t("taxProfile")}</Label>
-                <NativeSelect id="ord-tax" name="taxProfileId" className="min-h-11" defaultValue="">
+                <NativeSelect id="ord-tax" className="min-h-11" value={taxProfileId} onChange={(e) => setTaxProfileId(e.target.value)}>
                   <option value="">{t("taxProfileDefault")}</option>
                   {taxProfiles.map((profile) => (
                     <option key={profile.id} value={profile.id}>{profile.name}</option>
@@ -294,6 +316,10 @@ export function OrderCreateDrawer({
                 <Input id="ord-sla" name="slaDueAt" type="datetime-local" className="min-h-11 tabular-nums" />
               </div>
             </div>
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input type="checkbox" checked={reverseCharge} onChange={(e) => setReverseCharge(e.target.checked)} className="size-4" />
+              {t("reverseCharge")}
+            </label>
             <AddressFields prefix="billing" legend={t("billingAddress")} />
             <AddressFields prefix="shipping" legend={t("shippingAddress")} />
             <div className="space-y-1.5">
@@ -305,7 +331,7 @@ export function OrderCreateDrawer({
               {t("confirmNow")}
             </label>
             <Button type="submit" className="min-h-11 w-full" disabled={pending || lines.length === 0}>
-              {pending ? tCommon("saving") : t("createOrder")}
+              {pending ? tCommon("saving") : t("submitOrder")}
             </Button>
           </fieldset>
         </form>

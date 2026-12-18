@@ -74,6 +74,14 @@ function formatDate(iso: string | null): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** Calendar day (YYYY-MM-DD) of a timestamp in the given time zone; date-only values pass through. */
+export function localDay(iso: string | null, timeZone = "UTC"): string | null {
+  if (!iso || iso.length === 10) return iso;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
+
 const nonEmpty = (xs: (string | null | undefined)[]): string[] => xs.filter((x): x is string => !!x && x.trim() !== "");
 
 // ---------------------------------------------------------------------------
@@ -144,14 +152,14 @@ function invoiceMeta(inv: InvoiceDetail): [string, string][] {
   return meta;
 }
 
-export function invoiceDocument(inv: InvoiceDetail): DocumentModel {
+export function invoiceDocument(inv: InvoiceDetail, timeZone = "UTC"): DocumentModel {
   const gst = inv.taxRegime === "IN_GST";
   const kind: DocumentKind =
     inv.invoiceType === "proforma"
       ? "proforma"
       : inv.invoiceType === "delivery_challan"
         ? "delivery_challan"
-        : inv.source === "pos"
+        : inv.channel === "offline_pos"
           ? "pos_receipt"
           : "tax_invoice";
   const title = kind === "tax_invoice" && !gst && inv.taxRegime === "NONE" ? TITLES.invoice : TITLES[kind];
@@ -199,7 +207,7 @@ export function invoiceDocument(inv: InvoiceDetail): DocumentModel {
     kind,
     title,
     number: inv.invoiceNumber,
-    date: inv.issuedAt,
+    date: localDay(inv.issuedAt, timeZone),
     status: inv.status === "void" ? "VOID" : null,
     seller: { name: inv.seller.name ?? "", lines: sellerLines(inv) },
     billTo: inv.buyer.name || inv.buyer.taxId ? { heading: "Bill to", name: inv.buyer.name ?? "", lines: buyerLines(inv) } : null,
@@ -235,13 +243,18 @@ export type CreditNoteLine = {
   lineTotal: string;
 };
 
-export function creditNoteDocument(inv: InvoiceDetail, cn: CreditNoteDto, lines: CreditNoteLine[]): DocumentModel {
+export function creditNoteDocument(
+  inv: InvoiceDetail,
+  cn: CreditNoteDto,
+  lines: CreditNoteLine[],
+  timeZone = "UTC"
+): DocumentModel {
   const m = (v: string) => formatMoney(v, cn.currency, false);
   return {
     kind: "credit_note",
     title: TITLES.credit_note,
     number: cn.creditNumber,
-    date: cn.issuedAt,
+    date: localDay(cn.issuedAt, timeZone),
     status: cn.status === "void" ? "VOID" : null,
     seller: { name: inv.seller.name ?? "", lines: sellerLines(inv) },
     billTo: inv.buyer.name || inv.buyer.taxId ? { heading: "Issued to", name: inv.buyer.name ?? "", lines: buyerLines(inv) } : null,
@@ -252,8 +265,8 @@ export function creditNoteDocument(inv: InvoiceDetail, cn: CreditNoteDto, lines:
     ),
     columns: [
       { key: "n", label: "#", width: 0.05 },
-      { key: "item", label: "Item", width: 0.39, wrap: true },
-      { key: "hsn", label: "HSN/SAC", width: 0.1 },
+      { key: "item", label: "Item", width: inv.taxRegime === "IN_GST" ? 0.39 : 0.49, wrap: true },
+      ...(inv.taxRegime === "IN_GST" ? [{ key: "hsn", label: "HSN/SAC", width: 0.1 }] : []),
       { key: "qty", label: "Qty", width: 0.08, align: "right" },
       { key: "taxable", label: "Taxable", width: 0.13, align: "right" },
       { key: "tax", label: "Tax", width: 0.11, align: "right" },

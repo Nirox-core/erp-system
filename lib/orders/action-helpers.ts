@@ -24,6 +24,7 @@ export function ordersFailure(err: unknown, context: string): ActionFailure {
       case "product_missing":
         return { ok: false, error: "not_found", fieldErrors: { lines: ["product_missing"] } };
       case "price_missing":
+        if (err.detail === "unit_price_currency") return { ok: false, error: "price_currency" };
         return { ok: false, error: "invalid_input", fieldErrors: { lines: [err.detail] } };
     }
   }
