@@ -181,15 +181,16 @@ export async function receiveTransferAction(
     const data = await withTenant(async (tx) => {
       const rows = await tx.execute<RpcRow>(sql`
         select * from app.rpc_stock_transfer_receive(
-          ${v.transferId}::uuid, ${v.damagedQuantity}::numeric, ${v.notes}, ${v.idempotencyKey}
+          ${v.transferId}::uuid, ${v.damagedQuantity}::numeric, ${v.lostQuantity}::numeric, ${v.notes},
+          ${v.idempotencyKey}
         )
       `);
       return finish(tx, rows, {
         action: AUDIT_ACTIONS.stockTransferReceived,
         entityType: "stock_transfer",
         entityId: v.transferId,
-        summary: `Transfer received (damaged on arrival: ${v.damagedQuantity})`,
-        metadata: { damaged_quantity: v.damagedQuantity },
+        summary: `Transfer received (damaged on arrival: ${v.damagedQuantity}, lost in transit: ${v.lostQuantity})`,
+        metadata: { damaged_quantity: v.damagedQuantity, lost_quantity: v.lostQuantity },
       });
     });
     revalidateInventory();

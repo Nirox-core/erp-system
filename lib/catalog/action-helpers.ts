@@ -35,8 +35,12 @@ export class StaleRecordError extends Error {
   }
 }
 
+/**
+ * Optimistic concurrency. Product update/delete schemas require `expected`; older optional
+ * callers (marketplace connection / listing edits) still pass undefined and skip the check.
+ */
 export function assertFresh(current: Date | string, expected: string | undefined): void {
-  if (!expected) return;
+  if (expected === undefined) return;
   const a = new Date(current).getTime();
   const b = new Date(expected).getTime();
   if (Number.isNaN(a) || Number.isNaN(b) || a !== b) throw new StaleRecordError();
@@ -91,10 +95,21 @@ export function catalogFailure(err: unknown, context: string): ActionFailure {
   return failure;
 }
 
+// Codes whose DETAIL is always set by our own RAISE (a field / state name, never row data).
 const OUR_DETAIL_CODES = new Set<ActionFailure["error"]>([
   "quota_exceeded",
   "insufficient_stock",
   "product_in_use",
   "transfer_closed",
   "plan_too_small",
+  "invalid_transition",
+  "credit_limit",
+  "document_state",
+  "payment_mismatch",
+  "fx_rate_missing",
+  "price_override",
+  "totals_mismatch",
+  "pos_session",
+  "return_exceeds",
+  "channel_inactive",
 ]);

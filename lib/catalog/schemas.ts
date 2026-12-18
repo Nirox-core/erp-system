@@ -122,15 +122,15 @@ export const productCreateSchema = z
 export const productUpdateSchema = z
   .object({
     productId: z.string().uuid(),
-    /** updated_at the form was loaded with; a mismatch returns `stale` instead of overwriting. */
-    expectedUpdatedAt: z.string().datetime({ offset: true }).optional(),
+    /** updated_at the form was loaded with (required); a mismatch returns `stale` instead of overwriting. */
+    expectedUpdatedAt: z.string().datetime({ offset: true }),
     ...productFields,
   })
   .superRefine(checkBarcode);
 
 export const productDeleteSchema = z.object({
   productId: z.string().uuid(),
-  expectedUpdatedAt: z.string().datetime({ offset: true }).optional(),
+  expectedUpdatedAt: z.string().datetime({ offset: true }),
 });
 
 export const bundleItemsSchema = z
@@ -251,12 +251,20 @@ export const stockTransferDispatchSchema = z
   })
   .refine((v) => v.fromWarehouseId !== v.toWarehouseId, { path: ["toWarehouseId"], message: "same_warehouse" });
 
-export const stockTransferReceiveSchema = z.object({
-  transferId: z.string().uuid(),
-  damagedQuantity: nonNegativeQuantitySchema.default("0"),
-  notes: notesSchema,
-  idempotencyKey: idempotencyKeySchema,
-});
+export const stockTransferReceiveSchema = z
+  .object({
+    transferId: z.string().uuid(),
+    damagedQuantity: nonNegativeQuantitySchema.default("0"),
+    /** Units that never arrived (written off; booked nowhere). A note is required. */
+    lostQuantity: nonNegativeQuantitySchema.default("0"),
+    notes: notesSchema,
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .superRefine((v, ctx) => {
+    if (!/^0+(\.0+)?$/.test(v.lostQuantity) && !v.notes) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["notes"], message: "required" });
+    }
+  });
 
 export const stockTransferCancelSchema = z.object({
   transferId: z.string().uuid(),
@@ -264,18 +272,36 @@ export const stockTransferCancelSchema = z.object({
   idempotencyKey: idempotencyKeySchema,
 });
 
-export const stockReturnSchema = z.object({
-  warehouseId: z.string().uuid(),
-  productId: z.string().uuid(),
-  quantity: quantitySchema,
-  condition: z.enum(["resellable", "damaged"]),
-  referenceType: emptyToNull(z.string().trim().regex(/^[a-z0-9_]{1,40}$/)),
-  referenceId: emptyToNull(z.string().trim().min(1).max(120)),
-  channel: emptyToNull(z.string().trim().regex(/^[a-z0-9_]{1,40}$/)),
-  reason: optionalText(200),
-  notes: notesSchema,
-  idempotencyKey: idempotencyKeySchema,
-});
+export const RETURN_REFERENCE_TYPES = ["order", "rma", "manual"] as const;
+
+/**
+ * Customer return. A reference is all-or-nothing (type + id); an `order` reference is validated
+ * in SQL against the order's shipped-minus-returned quantity (OM049). Damaged returns need a reason.
+ */
+export const stockReturnSchema = z
+  .object({
+    warehouseId: z.string().uuid(),
+    productId: z.string().uuid(),
+    quantity: quantitySchema,
+    condition: z.enum(["resellable", "damaged"]),
+    referenceType: emptyToNull(z.enum(RETURN_REFERENCE_TYPES)),
+    referenceId: emptyToNull(z.string().trim().regex(/^[\x20-\x7E]{1,120}$/, "invalid_reference")),
+    channel: emptyToNull(z.string().trim().regex(/^[a-z0-9_]{1,40}$/)),
+    reason: optionalText(200),
+    notes: notesSchema,
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .superRefine((v, ctx) => {
+    if ((v.referenceType === null) !== (v.referenceId === null)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["referenceId"], message: "reference_pair" });
+    }
+    if (v.channel !== null && v.referenceType !== "order") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["channel"], message: "channel_needs_order" });
+    }
+    if (v.condition === "damaged" && !v.reason) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["reason"], message: "required" });
+    }
+  });
 
 export const stockReorderSchema = z.object({
   warehouseId: z.string().uuid(),

@@ -6,6 +6,8 @@ import { createLiveAdapter, createSandboxAdapter } from "@/adapters/marketplace"
 import { connectorFor } from "@/adapters/marketplace/registry";
 import type {
   AdapterResult,
+  ChannelDocument,
+  ChannelOrder,
   ConnectorId,
   ListingInput,
   MarketplaceAdapter,
@@ -13,6 +15,7 @@ import type {
   ValidationIssue,
 } from "@/adapters/marketplace/types";
 import { CredentialCryptoError } from "@/lib/crypto/aead";
+import { looksLikePdf } from "@/lib/documents/pdf";
 import { CredentialKeyUnavailableError, openConnectionCredentials } from "@/lib/marketplace/credentials";
 import { computePushQuantity, type StockSnapshot } from "@/lib/marketplace/stock-math";
 import { mapDbError } from "@/lib/db/errors";
@@ -21,8 +24,11 @@ import {
   finishSyncJob,
   loadSyncJobContext,
   loadSyncJobCredentials,
+  scheduleOrderPolls,
   type ClaimedJob,
 } from "@/lib/db/sync-worker";
+
+import { uploadMarketplaceDocument } from "@/lib/supabase/storage";
 
 import { sanitizeAdapterMessage } from "./sanitize";
 
@@ -67,7 +73,27 @@ const contextSchema = z.object({
     status: z.string(),
     external_account_ref: z.string().nullable(),
     has_credentials: z.boolean(),
+    orders_cursor: z.string().max(500).nullable().optional(),
+    orders_synced_at: z.string().nullable().optional(),
   }),
+  order: z
+    .object({
+      id: z.string().uuid(),
+      external_order_id: z.string().nullable(),
+      status: z.string(),
+      external_status: z.string().nullable(),
+      carrier: z.string().nullable(),
+      tracking_number: z.string().nullable(),
+      shipped_at: z.string().nullable(),
+      items: z.array(z.object({ external_line_id: z.string().nullable(), external_sku: z.string().nullable(), quantity: dec })),
+    })
+    .nullable()
+    .optional(),
+  sandbox_skus: z
+    .array(z.object({ external_sku: z.string(), price: dec }))
+    .max(10)
+    .nullable()
+    .optional(),
   listing: z
     .object({
       id: z.string().uuid(),
@@ -109,10 +135,101 @@ type Outcome = {
   pushed_qty?: number;
   http_status?: number;
   duration_ms?: number;
+  /** Order jobs: ingested by app.order_apply_sync_result in the finish transaction. */
+  orders?: Record<string, unknown>[];
+  documents?: Record<string, unknown>[];
+  next_cursor?: string | null;
+  external_status?: string;
   log_payload: Record<string, unknown>;
 };
 
-export type WorkerRunSummary = { claimed: number; succeeded: number; failed: number; retried: number; leaseLost: number };
+const ORDER_JOB_TYPES = new Set(["order_fetch", "fulfillment_update", "invoice_fetch", "credit_note_fetch"]);
+const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
+const ORDER_LOOKBACK_MS = 7 * 86_400_000;
+
+/** Adapter order -> the snake_case shape app.order_ingest_one validates (no PII beyond name / city). */
+function orderPayload(o: ChannelOrder): Record<string, unknown> {
+  const a = o.shippingAddress;
+  return {
+    external_order_id: o.externalOrderId,
+    status: o.status,
+    external_status: o.externalStatus,
+    placed_at: o.placedAt,
+    sla_due_at: o.slaDueAt,
+    currency: o.currency,
+    payment_type: o.paymentType,
+    customer: { name: o.customerName },
+    shipping_address: a
+      ? { city: a.city ?? null, region: a.region ?? null, postal_code: a.postalCode ?? null, country_code: a.countryCode ?? null }
+      : null,
+    lines: o.lines.map((l) => ({
+      external_line_id: l.externalLineId,
+      external_sku: l.externalSku,
+      name: l.name,
+      quantity: l.quantity,
+      unit_price: l.unitPrice,
+      tax_rate: l.taxRate,
+      tax_amount: l.taxAmount,
+      line_total: l.lineTotal,
+    })),
+    totals: {
+      shipping_total: o.totals.shippingTotal ?? null,
+      discount_total: o.totals.discountTotal ?? null,
+      grand_total: o.totals.grandTotal ?? null,
+    },
+  };
+}
+
+function storageName(externalId: string): string {
+  return externalId.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 120) || "document";
+}
+
+/**
+ * Store each document PDF in the private marketplace-invoices bucket (deterministic path, so a
+ * re-fetch overwrites), then hand metadata + path to the database. Non-PDF bytes are dropped.
+ */
+async function documentPayloads(job: ClaimedJob, docs: ChannelDocument[]): Promise<Record<string, unknown>[]> {
+  const out: Record<string, unknown>[] = [];
+  for (const d of docs.slice(0, 100)) {
+    let storagePath: string | null = null;
+    if (d.pdf && d.pdf.length <= MAX_DOCUMENT_BYTES && looksLikePdf(d.pdf)) {
+      storagePath = `${job.tenant_id}/${job.channel_connection_id}/${d.documentType}/${storageName(d.externalId)}.pdf`;
+      await uploadMarketplaceDocument(job.tenant_id, storagePath, d.pdf);
+    } else if (d.pdf) {
+      console.warn(`[sync-worker] job ${job.job_id}: dropped a non-PDF or oversized document`);
+    }
+    out.push({
+      kind: d.documentType,
+      external_id: d.externalId,
+      external_order_id: d.externalOrderId,
+      number: d.number,
+      issued_at: d.issuedAt,
+      currency: d.currency,
+      subtotal: d.subtotal,
+      tax_total: d.taxTotal,
+      grand_total: d.grandTotal,
+      invoice_external_id: d.invoiceExternalId ?? null,
+      reason: d.reason ?? null,
+      storage_path: storagePath,
+    });
+  }
+  return out;
+}
+
+export type WorkerRunSummary = {
+  claimed: number;
+  succeeded: number;
+  failed: number;
+  retried: number;
+  leaseLost: number;
+  pollsQueued?: number;
+};
+
+/** Order polling fallback interval (seconds); MARKETPLACE_ORDER_POLL_SECONDS overrides, 60..86400. */
+function orderPollInterval(): number {
+  const v = Number(process.env.MARKETPLACE_ORDER_POLL_SECONDS ?? "900");
+  return Number.isInteger(v) && v >= 60 && v <= 86_400 ? v : 900;
+}
 
 const LEASE_SECONDS = 120;
 
@@ -214,6 +331,64 @@ async function buildAdapter(job: ClaimedJob, ctx: JobContext, connectorId: Conne
   }
 }
 
+async function runOrderJob(
+  job: ClaimedJob,
+  ctx: JobContext,
+  adapter: MarketplaceAdapter,
+  log: Record<string, unknown>
+): Promise<Outcome> {
+  const order = ctx.order ?? null;
+  switch (job.job_type) {
+    case "order_fetch": {
+      const since = ctx.connection.orders_synced_at ?? new Date(Date.now() - ORDER_LOOKBACK_MS).toISOString();
+      const result = await adapter.fetchOrders({
+        since,
+        cursor: ctx.connection.orders_cursor ?? null,
+        sandboxSkus: job.sandbox ? (ctx.sandbox_skus ?? []).map((h) => ({ externalSku: h.external_sku, price: h.price })) : undefined,
+      });
+      return fromResult(result, log, (d) => {
+        log.orders = d.orders.length;
+        return { orders: d.orders.map(orderPayload), next_cursor: d.nextCursor };
+      });
+    }
+    case "fulfillment_update": {
+      if (!order?.external_order_id) return failure("context_invalid", "Order no longer exists", false, log);
+      if (!order.tracking_number) return failure("validation_failed", "Tracking number is required", false, log);
+      log.order = order.external_order_id;
+      const result = await adapter.updateFulfillment({
+        externalOrderId: order.external_order_id,
+        carrier: order.carrier ?? "Self",
+        trackingNumber: order.tracking_number,
+        shippedAt: order.shipped_at ?? new Date().toISOString(),
+      });
+      return fromResult(result, log, () => ({}));
+    }
+    case "invoice_fetch":
+    case "credit_note_fetch": {
+      if (job.job_type === "invoice_fetch" && !order?.external_order_id) {
+        return failure("context_invalid", "Order no longer exists", false, log);
+      }
+      const ids = order?.external_order_id ? [order.external_order_id] : [];
+      const result =
+        job.job_type === "invoice_fetch"
+          ? await adapter.fetchInvoices({ externalOrderIds: ids })
+          : await adapter.fetchCreditNotes({ externalOrderIds: ids });
+      if (!result.ok) return fromResult(result, log, () => ({}));
+      let documents: Record<string, unknown>[];
+      try {
+        documents = await documentPayloads(job, result.data);
+      } catch (err) {
+        console.error(`[sync-worker] job ${job.job_id} document upload failed`, err instanceof Error ? err.name : typeof err);
+        return failure("storage_unavailable", "Document storage is unavailable", true, log);
+      }
+      log.documents = documents.length;
+      return { ok: true, http_status: result.httpStatus, documents, log_payload: log };
+    }
+    default:
+      return failure("unknown_job_type", "Unknown job type", false, log);
+  }
+}
+
 async function runJob(job: ClaimedJob): Promise<Outcome> {
   const parsed = contextSchema.safeParse(await loadSyncJobContext(job.job_id, job.lease_token));
   if (!parsed.success) {
@@ -231,6 +406,7 @@ async function runJob(job: ClaimedJob): Promise<Outcome> {
   if (job.job_type === "connection_test") {
     return fromResult(await adapter.testConnection(), log, () => ({}));
   }
+  if (ORDER_JOB_TYPES.has(job.job_type)) return runOrderJob(job, ctx, adapter, log);
   if (!ctx.listing) return failure("context_invalid", "Listing no longer exists", false, log);
   const input = listingInput(ctx);
   log.sku = input.externalSku;
@@ -264,6 +440,8 @@ async function runJob(job: ClaimedJob): Promise<Outcome> {
  */
 export async function runSyncWorker(opts: { limit?: number; tenantId?: string | null; sandboxOnly?: boolean } = {}): Promise<WorkerRunSummary> {
   const summary: WorkerRunSummary = { claimed: 0, succeeded: 0, failed: 0, retried: 0, leaseLost: 0 };
+  // Cron runs (no tenant scope) also queue the order polling fallback before claiming.
+  if (!opts.tenantId) summary.pollsQueued = await scheduleOrderPolls(50, orderPollInterval());
   const jobs = await claimSyncJobs({
     limit: Math.min(Math.max(opts.limit ?? 20, 1), 50),
     leaseSeconds: LEASE_SECONDS,

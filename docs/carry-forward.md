@@ -26,6 +26,9 @@
 - [Due: Phase 5A] [From: Phase 3 Part 2] Warehouse edit UI (name, address, deactivate); only create exists.
 - [Due: Phase 5A] [From: Phase 4 Part 3] Replace the 100-product native select in the cross-listing wizard with a server-searched combobox, and let `?wizard=1&productId=` preselect from the product Channels tab.
 
+- [Due: Phase 5A] [From: Phase 5A Part 1] Part 2 UI on top of the Part 1 contract: orders table + order drawer, POS screen (barcode input, split tender, session open/close), invoice/credit-note drawers with PDF links, B2B accounts, numbering series + FX rate settings, accounting export / PDF ZIP dialogs.
+- [Due: Phase 5A] [From: Phase 5A Part 1] Populate picklist bins (`picklistDocument` accepts a bin map; the order documents route passes none yet).
+
 ## Before / During Phase 5B (CRM & Quotations)
 - [Due: Phase 5B] [From: Phase 1 audit] Look up public `/quote/[tenant-slug]/[token]` links by token through buyer-safe functions (never expose `cost_price` or `margin_pct`).
 - [Due: Phase 5B] [From: Phase 1 audit] Add role-aware RLS for `sales_rep` on CRM records.
@@ -80,3 +83,16 @@
 - [Due: Launch] [From: Phase 4 Part 3] Sync pill: count only channels in "N channels need attention", pass `locale` to `formatRelative`, show a stale indicator when polling fails; listings table: header sort toggles with `aria-sort`, controlled/keyed filter inputs, clear selection after bulk actions.
 - [Due: Launch] [From: Phase 4 Part 3] Make listing save + SKU-mapping save one server action (two-step save can half-apply) and clear stale success banners on error.
 - [Due: Launch] [From: Phase 4 Part 3] Local Docker/Windows `CONNECT_TIMEOUT` and Auth request timeouts still make the 8-way concurrency integration tests (catalog oversell, quota) flaky when run back to back; rerun in isolation passes.
+- [Due: Launch] [From: Phase 5A Part 1] KNOWN BOUNDARY: live `fetchOrders` / `updateFulfillment` / `fetchCreditNotes` transports (Amazon SP-API Orders/Finances, Flipkart v3 shipments) return `not_supported`; only Flipkart `fetchInvoices` is wired (behind `MARKETPLACE_LIVE_ENABLED`). Sandbox covers every path.
+- [Due: Launch] [From: Phase 5A Part 1] Verify Flipkart v3 invoice response fields (`parseFlipkartInvoices` in `adapters/marketplace/live/flipkart.ts`) against live sandbox docs.
+- [Due: Launch] [From: Phase 5A Part 1] ZATCA (KSA) QR is emitted as the TLV/base64 text payload on the PDF; render it as a QR image before selling to Saudi tenants.
+- [Due: Launch] [From: Phase 5A Part 1] GSTR-1: add CDNR/CDNUR credit-note sheets and net credit notes in the HSN summary (today credit notes appear only in the sales register).
+- [Due: Launch] [From: Phase 5A Part 1] Verify Tally / Zoho Books / Xero / QuickBooks column layouts against each tool's current import template (`lib/exports/accounting.ts`).
+- [Due: Launch] [From: Phase 5A Part 1] Bundle returns restock the bundle line only; add component-level return/restock for bundle SKUs.
+- [Due: Launch] [From: Phase 5A Part 1] `allow_short` reservation is all-or-nothing per line; support partial reservation + backorder quantity.
+- [Due: Launch] [From: Phase 5A Part 1] `rpc_sync_retry` can hit 23505 when an equivalent job was re-queued meanwhile; map it to a friendly "already queued" result.
+- [Due: Launch] [From: Phase 5A Part 1] A product soft-deleted while a listing job is in flight skips `listing_deactivate` for that listing; re-check after the in-flight job finishes.
+- [Due: Launch] [From: Phase 5A Part 1] `expectedUpdatedAt` is still optional on marketplace listing/connection schemas; make it required like products.
+- [Due: Launch] [From: Phase 5A Part 1] SQL `doc_validate_lines` / `doc_check_totals` verify tax arithmetic, not that the rate matches `tax_profiles`; add a server-side rate re-resolution check in the RPCs.
+- [Due: Launch] [From: Phase 5A Part 1] Returns / cancellations touching soft-deleted products are refused by the ledger trigger; decide whether to allow compensating movements for deleted SKUs.
+- [Due: Launch] [From: Phase 5A Part 1] Marketplace order poll: tune `MARKETPLACE_ORDER_POLL_SECONDS` per channel rate limits and add it to `.env.example`; add per-tenant fairness to `sync_schedule_order_polls`.

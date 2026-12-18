@@ -1,0 +1,307 @@
+/**
+ * Client-safe DTOs for Phase 5A. Money is a NUMERIC string (never a JS float). Money fields are
+ * `null` when the viewer lacks `orders.view_money` (warehouse_staff pick / pack views).
+ * No DTO here carries cost_price, margin or internal-only notes for public / buyer documents.
+ */
+
+export type AddressDto = {
+  line1: string | null;
+  line2: string | null;
+  city: string | null;
+  region: string | null;
+  postalCode: string | null;
+  countryCode: string | null;
+};
+
+type AddressInput = Partial<AddressDto> | undefined | null;
+
+/** Form address -> RPC jsonb (snake_case, empty keys dropped). */
+export function toRpcAddress(a: AddressInput): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!a) return out;
+  const map: [keyof AddressDto, string][] = [
+    ["line1", "line1"],
+    ["line2", "line2"],
+    ["city", "city"],
+    ["region", "region"],
+    ["postalCode", "postal_code"],
+    ["countryCode", "country_code"],
+  ];
+  for (const [from, to] of map) {
+    const value = a[from];
+    if (typeof value === "string" && value.trim()) out[to] = value.trim();
+  }
+  return out;
+}
+
+/** RPC / DB jsonb -> DTO (unknown keys ignored, non-strings dropped). */
+export function fromDbAddress(value: unknown): AddressDto {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const s = (k: string) => (typeof v[k] === "string" && (v[k] as string).trim() ? (v[k] as string) : null);
+  return {
+    line1: s("line1"),
+    line2: s("line2"),
+    city: s("city"),
+    region: s("region"),
+    postalCode: s("postal_code"),
+    countryCode: s("country_code"),
+  };
+}
+
+export function formatAddress(a: AddressDto): string {
+  return [a.line1, a.line2, a.city, a.region, a.postalCode, a.countryCode].filter(Boolean).join(", ");
+}
+
+export type TaxComponentDto = { code: string; rate: string; amount: string };
+
+export type OrderListItem = {
+  id: string;
+  orderNumber: string | null;
+  externalOrderId: string | null;
+  channel: string;
+  source: string;
+  status: string;
+  paymentStatus: string;
+  paymentType: string;
+  customerName: string | null;
+  currency: string;
+  grandTotal: string | null;
+  placedAt: string;
+  slaDueAt: string | null;
+  stockShort: boolean;
+  updatedAt: string;
+};
+
+export type OrderItemDto = {
+  id: string;
+  lineNo: number;
+  productId: string | null;
+  sku: string | null;
+  name: string;
+  hsnSac: string | null;
+  uom: string;
+  quantity: string;
+  reservedQty: string;
+  fulfilledQty: string;
+  returnedQty: string;
+  unitPrice: string | null;
+  discount: string | null;
+  taxableValue: string | null;
+  taxRate: string | null;
+  taxAmount: string | null;
+  lineTotal: string | null;
+  taxComponents: TaxComponentDto[] | null;
+};
+
+export type OrderDetail = OrderListItem & {
+  warehouseId: string | null;
+  b2bAccountId: string | null;
+  channelConnectionId: string | null;
+  customerPhone: string | null;
+  customerEmail: string | null;
+  customerTaxId: string | null;
+  billingAddress: AddressDto;
+  shippingAddress: AddressDto;
+  placeOfSupply: string | null;
+  taxRegime: string | null;
+  pricesIncludeTax: boolean;
+  subtotal: string | null;
+  taxTotal: string | null;
+  discountTotal: string | null;
+  roundingAdjustment: string | null;
+  baseCurrency: string | null;
+  exchangeRate: string | null;
+  baseGrandTotal: string | null;
+  carrier: string | null;
+  trackingNumber: string | null;
+  externalStatus: string | null;
+  cancelReason: string | null;
+  notes: string | null;
+  confirmedAt: string | null;
+  packedAt: string | null;
+  shippedAt: string | null;
+  deliveredAt: string | null;
+  cancelledAt: string | null;
+  returnedAt: string | null;
+  items: OrderItemDto[];
+  invoices: InvoiceListItem[];
+  canViewMoney: boolean;
+};
+
+export type InvoiceListItem = {
+  id: string;
+  invoiceNumber: string;
+  invoiceType: string;
+  status: string;
+  source: string;
+  channel: string | null;
+  orderId: string | null;
+  buyerName: string | null;
+  currency: string;
+  grandTotal: string;
+  amountPaid: string;
+  amountCredited: string;
+  balanceDue: string;
+  dueDate: string | null;
+  issuedAt: string | null;
+  hasPdf: boolean;
+  updatedAt: string;
+};
+
+export type InvoiceItemDto = {
+  id: string;
+  lineNo: number;
+  productId: string | null;
+  sku: string | null;
+  description: string;
+  hsnSac: string | null;
+  uom: string | null;
+  quantity: string;
+  creditedQty: string;
+  unitPrice: string;
+  discount: string;
+  taxableValue: string;
+  taxRate: string;
+  taxAmount: string;
+  lineTotal: string;
+  taxComponents: TaxComponentDto[];
+};
+
+export type PaymentDto = {
+  id: string;
+  receiptNumber: string | null;
+  method: string;
+  amount: string;
+  currency: string;
+  reference: string | null;
+  tenderedAmount: string | null;
+  changeAmount: string | null;
+  status: string;
+  receivedAt: string;
+};
+
+export type CreditNoteDto = {
+  id: string;
+  creditNumber: string;
+  invoiceId: string;
+  status: string;
+  source: string;
+  currency: string;
+  subtotal: string;
+  taxTotal: string;
+  amount: string;
+  reason: string | null;
+  restocked: boolean;
+  issuedAt: string | null;
+  hasPdf: boolean;
+};
+
+export type PartyDto = {
+  name: string | null;
+  legalName?: string | null;
+  taxId: string | null;
+  email?: string | null;
+  phone?: string | null;
+  countryCode?: string | null;
+  /** Seller only: EU / UK EORI, GST home state, invoice footer. */
+  eori?: string | null;
+  homeRegion?: string | null;
+  footer?: string | null;
+  address: AddressDto;
+};
+
+export type InvoiceDetail = InvoiceListItem & {
+  b2bAccountId: string | null;
+  buyer: PartyDto;
+  seller: PartyDto;
+  placeOfSupply: string | null;
+  supplyType: string | null;
+  reverseCharge: boolean;
+  taxRegime: string | null;
+  pricesIncludeTax: boolean;
+  subtotal: string;
+  taxTotal: string;
+  discountTotal: string;
+  roundingAdjustment: string;
+  baseCurrency: string | null;
+  exchangeRate: string | null;
+  baseGrandTotal: string | null;
+  taxBreakdown: { code: string; rate: string; taxable_value: string; amount: string }[];
+  irn: string | null;
+  ewayBillNo: string | null;
+  creditTerms: string | null;
+  notes: string | null;
+  voidReason: string | null;
+  voidedAt: string | null;
+  items: InvoiceItemDto[];
+  payments: PaymentDto[];
+  creditNotes: CreditNoteDto[];
+};
+
+export type B2bAccountDto = {
+  id: string;
+  name: string;
+  legalName: string | null;
+  taxId: string | null;
+  taxIdType: string | null;
+  email: string | null;
+  phone: string | null;
+  billingAddress: AddressDto;
+  shippingAddress: AddressDto;
+  countryCode: string | null;
+  placeOfSupply: string | null;
+  currency: string | null;
+  creditLimit: string | null;
+  creditTerms: string;
+  creditTermsDays: number;
+  creditHold: boolean;
+  wholesaleTier: string | null;
+  taxExempt: boolean;
+  notes: string | null;
+  /** Unpaid balance in tenant base currency (app.b2b_outstanding). */
+  outstanding: string;
+  /** creditLimit set and outstanding >= 80% of it. */
+  creditWarning: boolean;
+  updatedAt: string;
+};
+
+export type PosRegisterDto = {
+  id: string;
+  warehouseId: string;
+  code: string;
+  name: string;
+  isActive: boolean;
+  openSession: PosSessionDto | null;
+  updatedAt: string;
+};
+
+export type PosSessionDto = {
+  id: string;
+  registerId: string;
+  status: string;
+  currency: string;
+  openingFloat: string;
+  expectedCash: string | null;
+  countedCash: string | null;
+  openedAt: string;
+  closedAt: string | null;
+};
+
+export type DocumentSeriesDto = { seriesKey: string; prefix: string; padding: number; nextNumber: string };
+
+export type ExchangeRateDto = {
+  id: string;
+  baseCurrency: string;
+  quoteCurrency: string;
+  rate: string;
+  source: string | null;
+  createdAt: string;
+};
+
+export type OrderListFilters = {
+  status?: string;
+  channel?: string;
+  q?: string;
+  page: number;
+  pageSize: number;
+};

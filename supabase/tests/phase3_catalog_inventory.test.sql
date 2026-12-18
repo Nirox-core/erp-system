@@ -202,9 +202,9 @@ BEGIN
   EXCEPTION WHEN invalid_parameter_value THEN NULL;
   END;
 
-  PERFORM app.rpc_stock_transfer_receive(v_t, 1, 'one torn', 'wh-recv-0001');
+  PERFORM app.rpc_stock_transfer_receive(v_t, 1, 0, 'one torn', 'wh-recv-0001');
   BEGIN
-    PERFORM app.rpc_stock_transfer_receive(v_t, 0, NULL, 'wh-recv-0002');
+    PERFORM app.rpc_stock_transfer_receive(v_t, 0, 0, NULL, 'wh-recv-0002');
     RAISE EXCEPTION 'FAIL: transfer received twice';
   EXCEPTION WHEN SQLSTATE 'OM021' THEN NULL;
   END;

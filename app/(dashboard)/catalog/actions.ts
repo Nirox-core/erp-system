@@ -104,9 +104,12 @@ function pickColumns(row: ProductColumns): Record<string, unknown> {
   return out;
 }
 
+// cost_price is not column-readable by app_runtime (Phase 5A boundary); catalog writers read it
+// through app.product_costs(), which answers only tenant_admin / operations_manager.
 const PRODUCT_COLUMNS_SQL = sql`
   sku, name, description, brand, category, barcode, barcode_type, uom,
-  cost_price::text as cost_price, mrp::text as mrp, selling_price::text as selling_price,
+  (select pc.cost_price::text from app.product_costs(array[id]) pc) as cost_price,
+  mrp::text as mrp, selling_price::text as selling_price,
   weight_kg::text as weight_kg, length_cm::text as length_cm, width_cm::text as width_cm,
   height_cm::text as height_cm, hsn_sac, tax_code, tax_profile_id, reorder_point, variant_of,
   variant_attributes, track_inventory

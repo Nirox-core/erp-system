@@ -30,7 +30,17 @@ export type AppErrorCode =
   | "job_not_retryable"
   | "lease_lost"
   | "encryption_unavailable"
-  | "worker_unavailable";
+  | "worker_unavailable"
+  | "invalid_transition"
+  | "credit_limit"
+  | "document_state"
+  | "payment_mismatch"
+  | "fx_rate_missing"
+  | "price_override"
+  | "totals_mismatch"
+  | "pos_session"
+  | "return_exceeds"
+  | "tax_config";
 
 const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   "42501": "forbidden",
@@ -59,6 +69,16 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM032: "channel_not_disconnected",
   OM033: "job_not_retryable",
   OM034: "lease_lost",
+  OM040: "invalid_transition",
+  OM041: "stale",
+  OM042: "credit_limit",
+  OM043: "document_state",
+  OM044: "payment_mismatch",
+  OM045: "fx_rate_missing",
+  OM046: "price_override",
+  OM047: "totals_mismatch",
+  OM048: "pos_session",
+  OM049: "return_exceeds",
   "23505": "duplicate",
   "40001": "conflict",
   "40P01": "conflict",

@@ -1,0 +1,38 @@
+import { z } from "zod";
+
+import { withVerifiedTenant } from "@/lib/db/pool";
+import { loadSellerHeader } from "@/lib/documents/queries";
+import { documentFileName, packingSlipDocument, picklistDocument, renderDocument } from "@/lib/documents/render";
+import { binaryResponse, guardRoute, textResponse } from "@/lib/documents/route-helpers";
+import { loadOrderDetail } from "@/lib/orders/queries";
+import { documentRenderSchema, orderDocumentSchema } from "@/lib/orders/schemas";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * Warehouse documents (pick list / packing slip) for one order. No prices are printed, so
+ * warehouse_staff (orders.documents) can print them; money is also stripped from the DTO itself.
+ */
+export async function GET(request: Request, ctx: { params: Promise<{ orderId: string; kind: string }> }): Promise<Response> {
+  const guard = await guardRoute("orders.documents", "orders.documents");
+  if (!guard.ok) return guard.response;
+  const params = await ctx.params;
+  const id = z.string().uuid().safeParse(params.orderId);
+  const kind = orderDocumentSchema.safeParse({ kind: params.kind });
+  const query = documentRenderSchema.safeParse(Object.fromEntries(new URL(request.url).searchParams));
+  if (!id.success || !kind.success || !query.success) return textResponse(400, "Bad request");
+  const { session } = guard;
+
+  const data = await withVerifiedTenant(session.accessToken, session.tenantId, async (tx) => {
+    // Documents never need money: force the no-money projection regardless of role.
+    const order = await loadOrderDetail(tx, id.data, { role: session.role, canViewMoney: false });
+    if (!order) return null;
+    const seller = await loadSellerHeader(tx, order.warehouseId);
+    return { order, seller };
+  });
+  if (!data) return textResponse(404, "Not found");
+
+  const model =
+    kind.data.kind === "picklist" ? picklistDocument(data.order, data.seller) : packingSlipDocument(data.order, data.seller);
+  return binaryResponse(renderDocument(model, query.data.format), "application/pdf", documentFileName(model), "inline");
+}

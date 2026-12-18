@@ -91,3 +91,11 @@ export async function finishSyncJob(jobId: string, lease: string, outcome: Recor
     select app.sync_job_finish(${jobId}::uuid, ${lease}::uuid, ${JSON.stringify(outcome)}::text::jsonb) as status`;
   return rows[0]?.status ?? "unknown";
 }
+
+/** Cron only: enqueue order_fetch for connections not polled within `intervalSeconds` (returns jobs queued). */
+export async function scheduleOrderPolls(limit: number, intervalSeconds: number): Promise<number> {
+  const c = getClient();
+  await assertRole(c);
+  const rows = await c<{ n: number }[]>`select app.sync_schedule_order_polls(${limit}::int, ${intervalSeconds}::int) as n`;
+  return rows[0]?.n ?? 0;
+}

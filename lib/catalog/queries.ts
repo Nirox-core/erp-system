@@ -99,11 +99,16 @@ async function loadMeta(tx: DbTx, costVisible: boolean): Promise<CatalogMeta> {
 const AVAILABLE_EXPR = sql`(case when p.is_bundle then coalesce(kit.buildable, 0) else coalesce(s.available, 0) end)`;
 
 function productSelect(costVisible: boolean): SQL {
-  const cost = costVisible ? sql`p.cost_price::text` : sql`null::text`;
+  // cost_price is only reachable through app.product_costs() (role-checked in SQL; other roles get
+  // no rows). Roles without catalog.view_cost never even call it.
+  const cost = costVisible ? sql`pc.cost_price::text` : sql`null::text`;
   const margin = costVisible
-    ? sql`case when p.selling_price > 0 and p.cost_price is not null
-            then round((p.selling_price - p.cost_price) / p.selling_price * 100, 2)::text end`
+    ? sql`case when p.selling_price > 0 and pc.cost_price is not null
+            then round((p.selling_price - pc.cost_price) / p.selling_price * 100, 2)::text end`
     : sql`null::text`;
+  const costJoin = costVisible
+    ? sql`left join lateral app.product_costs(array[p.id]) pc on true`
+    : sql``;
   return sql`
     select
       p.id, p.sku, p.name, p.description, p.brand, p.category, p.barcode, p.barcode_type, p.uom,
@@ -121,6 +126,7 @@ function productSelect(costVisible: boolean): SQL {
       coalesce(al.n, 0)::int as open_alerts,
       p.created_at, p.updated_at
     from public.products p
+    ${costJoin}
     left join lateral (
       select sum(b.available) as available, sum(b.reserved) as reserved,
              sum(b.damaged) as damaged, sum(b.in_transit) as in_transit

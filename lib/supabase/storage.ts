@@ -120,3 +120,48 @@ export async function signProductImageUrls(
   for (const path of paths) if (!out.has(path)) out.set(path, null);
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// Marketplace invoice / credit-note PDFs (private bucket `marketplace-invoices`;
+// path `{tenantId}/{connectionId}/{invoice|credit_note}/{file}.pdf`, written by the sync worker)
+// ---------------------------------------------------------------------------
+export const MARKETPLACE_DOCS_BUCKET = "marketplace-invoices";
+const DOC_PATH = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/(invoice|credit_note)\/[A-Za-z0-9._-]{1,120}\.pdf$/;
+
+function assertDocumentPath(tenantId: string, path: string): void {
+  assertTenantPath(tenantId, path);
+  if (!DOC_PATH.test(path)) throw new Error("Storage path is not a marketplace document path");
+}
+
+export async function uploadMarketplaceDocument(tenantId: string, path: string, bytes: Uint8Array): Promise<void> {
+  assertDocumentPath(tenantId, path);
+  const { error } = await getStorage()
+    .storage.from(MARKETPLACE_DOCS_BUCKET)
+    // upsert: a re-fetched document replaces the earlier copy at the same deterministic path.
+    .upload(path, bytes, { contentType: "application/pdf", upsert: true, cacheControl: "0" });
+  if (error) throw new Error(`Marketplace document upload failed: ${error.message}`);
+}
+
+/** Short-lived signed URL for one stored document (null + logged on failure, never public). */
+export async function signMarketplaceDocumentUrl(tenantId: string, path: string, downloadName: string): Promise<string | null> {
+  assertDocumentPath(tenantId, path);
+  const { data, error } = await getStorage()
+    .storage.from(MARKETPLACE_DOCS_BUCKET)
+    .createSignedUrl(path, 120, { download: downloadName });
+  if (error) {
+    console.error("[storage] marketplace document signing failed", { bucket: MARKETPLACE_DOCS_BUCKET, message: error.message });
+    return null;
+  }
+  return data.signedUrl;
+}
+
+/** Server-side download for bulk ZIP exports (bytes never pass through a public URL). */
+export async function downloadMarketplaceDocument(tenantId: string, path: string): Promise<Uint8Array | null> {
+  assertDocumentPath(tenantId, path);
+  const { data, error } = await getStorage().storage.from(MARKETPLACE_DOCS_BUCKET).download(path);
+  if (error || !data) {
+    console.error("[storage] marketplace document download failed", { bucket: MARKETPLACE_DOCS_BUCKET, message: error?.message ?? "empty" });
+    return null;
+  }
+  return new Uint8Array(await data.arrayBuffer());
+}

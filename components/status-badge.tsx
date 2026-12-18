@@ -12,10 +12,12 @@ const TONES: Record<Tone, string> = {
 
 const ORDER_STATUS_TONE: Record<string, Tone> = {
   pending: "warning",
+  confirmed: "info",
+  packed: "info",
   shipped: "info",
   delivered: "success",
   cancelled: "neutral",
-  rto: "danger",
+  return_rto: "danger",
 };
 
 export function orderStatusTone(status: string): Tone {

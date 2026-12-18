@@ -7,6 +7,7 @@ import { CONNECTORS } from "../registry.ts";
 import {
   adapterFailure,
   type AdapterResult,
+  type ChannelDocument,
   type ConnectorId,
   type InventoryPush,
   type ListingInput,
@@ -24,7 +25,15 @@ import {
   buildPutListingsItem,
   type AmazonConnectorId,
 } from "./amazon.ts";
-import { buildFlipkartCreate, buildFlipkartDeactivate, buildFlipkartGetListings, buildFlipkartInventory, buildFlipkartUpdate } from "./flipkart.ts";
+import {
+  buildFlipkartCreate,
+  buildFlipkartDeactivate,
+  buildFlipkartGetListings,
+  buildFlipkartInventory,
+  buildFlipkartShipmentInvoices,
+  buildFlipkartUpdate,
+  parseFlipkartInvoices,
+} from "./flipkart.ts";
 import { buildShopifyDeactivate, buildShopifyInventorySet, buildShopifyProductSet, buildWooCreate, buildWooUpdate } from "./storefronts.ts";
 import { LiveNotEnabledError, type LiveAuth, type LiveRequest, type LiveResponse, type LiveTransport } from "./transport.ts";
 
@@ -195,20 +204,32 @@ export class LiveMarketplaceAdapter implements MarketplaceAdapter {
     return this.send(request, () => ({ acknowledgedQuantity: push.quantity }));
   }
 
+  // KNOWN BOUNDARY: live order / document transports are verified against each marketplace
+  // sandbox before MARKETPLACE_LIVE_ENABLED; until then these fail closed with typed errors.
   async fetchOrders() {
-    return adapterFailure("not_supported", "Order import ships in Phase 5A", false);
+    return adapterFailure("not_supported", "Live order import is not enabled for this channel yet", false);
   }
 
   async updateFulfillment() {
-    return adapterFailure("not_supported", "Fulfillment updates ship in Phase 5A", false);
+    return adapterFailure("not_supported", "Live fulfilment updates are not enabled for this channel yet", false);
   }
 
-  async fetchInvoices() {
-    return adapterFailure("not_supported", "Invoice import ships in Phase 5A", false);
+  async fetchInvoices(input: { externalOrderIds: string[] }): Promise<AdapterResult<ChannelDocument[]>> {
+    if (CONNECTORS[this.connectorId].liveContract !== "flipkart_v3") {
+      return adapterFailure("not_supported", "Live invoice import is not enabled for this channel yet", false);
+    }
+    let request: LiveRequest;
+    try {
+      // Flipkart keys shipments, not orders: the ERP stores the shipment id as external_order_id.
+      request = buildFlipkartShipmentInvoices(input.externalOrderIds);
+    } catch (err) {
+      return adapterFailure("validation_failed", err instanceof RangeError ? err.message : "Invalid shipment ids", false);
+    }
+    return this.send(request, (res) => parseFlipkartInvoices(res.body));
   }
 
   async fetchCreditNotes() {
-    return adapterFailure("not_supported", "Credit note import ships in Phase 5A", false);
+    return adapterFailure("not_supported", "Live credit note import is not enabled for this channel yet", false);
   }
 
   async handleWebhook() {

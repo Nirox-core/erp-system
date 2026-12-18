@@ -1,0 +1,247 @@
+"use server";
+
+import { sql } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import type { z } from "zod";
+
+import { AUDIT_ACTIONS } from "@/lib/audit/actions";
+import { logAction } from "@/lib/audit/log-action";
+import { guardTenantAction } from "@/lib/auth/guards";
+import type { Permission } from "@/lib/auth/rbac";
+import { invalidInput } from "@/lib/catalog/action-helpers";
+import { withTenant } from "@/lib/db";
+import type { ActionResultWith } from "@/lib/db/errors";
+import { ordersFailure } from "@/lib/orders/action-helpers";
+import { toRpcAddress } from "@/lib/orders/dto";
+import { loadB2bBuyer, priceForDocument, tenantBaseCurrency, type BuyerContext } from "@/lib/orders/pricing";
+import {
+  channelFetchSchema,
+  orderCreateSchema,
+  orderSyncJobSchema,
+  orderTransitionSchema,
+} from "@/lib/orders/schemas";
+
+/**
+ * Orders: guard (RBAC) -> Zod -> withTenant (verified session, app.current_tenant_id, RLS) ->
+ * server-side pricing -> ledger_writer RPC (role re-check under lock, idempotency, atomic stock,
+ * totals re-verification) -> logAction in the same transaction (skipped on idempotent replay).
+ */
+
+function revalidateOrders(): void {
+  revalidatePath("/orders");
+  revalidatePath("/inventory");
+  revalidatePath("/dashboard");
+}
+
+export type OrderCreateResult = {
+  orderId: string;
+  orderNumber: string;
+  status: string;
+  stockShort: boolean;
+  replayed: boolean;
+};
+
+export async function createOrderAction(
+  input: z.input<typeof orderCreateSchema>
+): Promise<ActionResultWith<OrderCreateResult>> {
+  const guard = await guardTenantAction("orders.manage", "orders.create");
+  if (!guard.ok) return guard.failure;
+  const parsed = orderCreateSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  try {
+    const data = await withTenant(async (tx) => {
+      const buyer: BuyerContext | null = v.b2bAccountId ? await loadB2bBuyer(tx, v.b2bAccountId) : null;
+      const currency = v.currency ?? buyer?.currency ?? (await tenantBaseCurrency(tx));
+      const placeOfSupply = v.placeOfSupply ?? buyer?.placeOfSupply ?? null;
+      const priced = await priceForDocument(tx, {
+        taxProfileId: v.taxProfileId,
+        currency,
+        lines: v.lines,
+        placeOfSupply,
+        buyerCountry: buyer?.countryCode ?? v.shippingAddress.countryCode ?? v.billingAddress.countryCode ?? null,
+        buyerTaxId: v.customer.taxId ?? buyer?.taxId ?? null,
+        reverseCharge: v.reverseCharge,
+        taxExempt: buyer?.taxExempt ?? false,
+        cashRounding: false,
+        allowPriceOverride: true,
+      });
+      const payload = {
+        channel: v.channel,
+        confirm: v.confirm,
+        currency,
+        warehouse_id: v.warehouseId,
+        b2b_account_id: v.b2bAccountId,
+        payment_type: v.paymentType,
+        tax_profile_id: priced.taxProfileId,
+        customer: {
+          name: v.customer.name,
+          phone: v.customer.phone,
+          email: v.customer.email,
+          tax_id: v.customer.taxId,
+        },
+        billing_address: toRpcAddress(v.billingAddress),
+        shipping_address: toRpcAddress(v.shippingAddress),
+        place_of_supply: placeOfSupply,
+        sla_due_at: v.slaDueAt,
+        notes: v.notes,
+        reverse_charge: priced.reverseCharge,
+        lines: priced.lines,
+        totals: priced.totals,
+      };
+      const rows = await tx.execute<{
+        order_id: string;
+        order_number: string;
+        status: string;
+        stock_short: boolean;
+        replayed: boolean;
+      }>(sql`select * from app.rpc_order_create(${JSON.stringify(payload)}::jsonb, ${v.idempotencyKey})`);
+      const row = rows[0];
+      if (!row) throw new Error("rpc_order_create returned no row");
+      if (!row.replayed) {
+        await logAction(tx, {
+          action: AUDIT_ACTIONS.orderCreated,
+          entityType: "order",
+          entityId: row.order_id,
+          summary: `Order ${row.order_number} created (${v.channel})`,
+          metadata: {
+            order_number: row.order_number,
+            channel: v.channel,
+            status: row.status,
+            currency,
+            grand_total: priced.totals.grand_total,
+            lines: priced.lines.length,
+            b2b_account_id: v.b2bAccountId,
+            stock_short: row.stock_short,
+          },
+        });
+      }
+      return {
+        orderId: row.order_id,
+        orderNumber: row.order_number,
+        status: row.status,
+        stockShort: row.stock_short,
+        replayed: row.replayed,
+      };
+    });
+    revalidateOrders();
+    return { ok: true, data };
+  } catch (err) {
+    return ordersFailure(err, "orders-create");
+  }
+}
+
+export type OrderTransitionResult = { orderId: string; fromStatus: string; toStatus: string; replayed: boolean };
+
+/** Confirm / cancel need orders.manage; pick-pack-ship-deliver-return need orders.fulfil. */
+export async function transitionOrderAction(
+  input: z.input<typeof orderTransitionSchema>
+): Promise<ActionResultWith<OrderTransitionResult>> {
+  const parsed = orderTransitionSchema.safeParse(input);
+  const permission: Permission =
+    parsed.success && (parsed.data.toStatus === "confirmed" || parsed.data.toStatus === "cancelled")
+      ? "orders.manage"
+      : "orders.fulfil";
+  const guard = await guardTenantAction(permission, "orders.transition");
+  if (!guard.ok) return guard.failure;
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  try {
+    const data = await withTenant(async (tx) => {
+      const rows = await tx.execute<{ order_id: string; from_status: string; to_status: string; replayed: boolean }>(sql`
+        select * from app.rpc_order_transition(
+          ${v.orderId}::uuid, ${v.toStatus}, ${v.expectedUpdatedAt}::timestamptz, ${v.reason},
+          ${v.returnCondition}, ${v.carrier}, ${v.trackingNumber}, ${v.idempotencyKey}
+        )
+      `);
+      const row = rows[0];
+      if (!row) throw new Error("rpc_order_transition returned no row");
+      if (!row.replayed) {
+        await logAction(tx, {
+          action: v.toStatus === "cancelled" ? AUDIT_ACTIONS.orderCancelled : AUDIT_ACTIONS.orderStatusChanged,
+          entityType: "order",
+          entityId: row.order_id,
+          summary: `Order ${row.from_status} -> ${row.to_status}`,
+          before: { status: row.from_status },
+          after: { status: row.to_status },
+          metadata: {
+            reason: v.reason,
+            return_condition: v.returnCondition,
+            carrier: v.carrier,
+            tracking_number: v.trackingNumber,
+          },
+        });
+      }
+      return { orderId: row.order_id, fromStatus: row.from_status, toStatus: row.to_status, replayed: row.replayed };
+    });
+    revalidateOrders();
+    return { ok: true, data };
+  } catch (err) {
+    return ordersFailure(err, "orders-transition");
+  }
+}
+
+/** Manually (re)queue a marketplace order job (fulfilment push, invoice / credit-note fetch). */
+export async function queueOrderSyncJobAction(
+  input: z.input<typeof orderSyncJobSchema>
+): Promise<ActionResultWith<{ jobId: string | null }>> {
+  const guard = await guardTenantAction("orders.manage", "orders.sync.enqueue");
+  if (!guard.ok) return guard.failure;
+  const parsed = orderSyncJobSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  try {
+    const data = await withTenant(async (tx) => {
+      const rows = await tx.execute<{ job_id: string | null }>(sql`
+        select app.rpc_sync_enqueue_order_job(${v.jobType}, ${v.orderId}::uuid, ${v.idempotencyKey}) as job_id
+      `);
+      const jobId = rows[0]?.job_id ?? null;
+      await logAction(tx, {
+        action: AUDIT_ACTIONS.orderSyncQueued,
+        entityType: "order",
+        entityId: v.orderId,
+        summary: `Queued ${v.jobType}`,
+        metadata: { job_type: v.jobType, job_id: jobId, deduplicated: jobId === null },
+      });
+      return { jobId };
+    });
+    revalidatePath("/orders");
+    return { ok: true, data };
+  } catch (err) {
+    return ordersFailure(err, "orders-sync-enqueue");
+  }
+}
+
+/** Pull new marketplace orders / credit notes for one connection now (instead of waiting for the poll). */
+export async function fetchChannelOrdersAction(
+  input: z.input<typeof channelFetchSchema>
+): Promise<ActionResultWith<{ jobId: string; replayed: boolean }>> {
+  const guard = await guardTenantAction("orders.manage", "orders.sync.fetch");
+  if (!guard.ok) return guard.failure;
+  const parsed = channelFetchSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  try {
+    const data = await withTenant(async (tx) => {
+      const rows = await tx.execute<{ job_id: string; replayed: boolean }>(sql`
+        select * from app.rpc_sync_enqueue(${v.jobType}, ${v.connectionId}::uuid, null::uuid, ${v.idempotencyKey})
+      `);
+      const row = rows[0];
+      if (!row) throw new Error("rpc_sync_enqueue returned no row");
+      if (!row.replayed) {
+        await logAction(tx, {
+          action: AUDIT_ACTIONS.orderSyncQueued,
+          entityType: "channel_connection",
+          entityId: v.connectionId,
+          summary: `Queued ${v.jobType}`,
+          metadata: { job_type: v.jobType, job_id: row.job_id },
+        });
+      }
+      return { jobId: row.job_id, replayed: row.replayed };
+    });
+    revalidatePath("/orders");
+    return { ok: true, data };
+  } catch (err) {
+    return ordersFailure(err, "orders-sync-fetch");
+  }
+}

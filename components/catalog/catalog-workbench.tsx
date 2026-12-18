@@ -219,7 +219,8 @@ export function CatalogWorkbench({
     enableRowSelection: true,
   });
 
-  const selectedIds = table.getSelectedRowModel().rows.map((r) => r.original.id);
+  const selectedRows = table.getSelectedRowModel().rows.map((r) => r.original);
+  const selectedIds = selectedRows.map((r) => r.id);
   const exportQs = searchParams.toString();
   const totalPages = Math.max(1, Math.ceil(list.total / list.pageSize));
 
@@ -229,8 +230,9 @@ export function CatalogWorkbench({
     setActionError(null);
     startTransition(async () => {
       try {
-        for (const productId of selectedIds) {
-          const res = await deleteProductAction({ productId });
+        for (const row of selectedRows) {
+          // The row's updated_at guards against deleting a product someone just edited.
+          const res = await deleteProductAction({ productId: row.id, expectedUpdatedAt: row.updatedAt });
           if (!res.ok) {
             setActionError(tErrors(res));
             return;

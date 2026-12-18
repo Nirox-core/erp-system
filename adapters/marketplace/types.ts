@@ -120,13 +120,59 @@ export type FulfillmentUpdate = {
   shippedAt: string;
 };
 
-export type ChannelOrderSummary = { externalOrderId: string; status: string; placedAt: string };
+/** Normalised ERP status (marketplace-specific status kept in `externalStatus`). */
+export type ChannelOrderStatus = "pending" | "confirmed" | "packed" | "shipped" | "delivered" | "cancelled" | "return_rto";
+
+/** Marketplace line as charged to the buyer. Decimal strings; tax as reported by the channel. */
+export type ChannelOrderLine = {
+  externalLineId: string;
+  externalSku: string;
+  name: string | null;
+  quantity: string;
+  unitPrice: string;
+  taxRate: string | null;
+  taxAmount: string | null;
+  lineTotal: string;
+};
+
+/**
+ * One marketplace order. Buyer PII is limited to a display name and a city/region/postcode
+ * level address (enough for GST place of supply and dispatch, nothing more).
+ */
+export type ChannelOrder = {
+  externalOrderId: string;
+  status: ChannelOrderStatus;
+  externalStatus: string | null;
+  placedAt: string;
+  slaDueAt: string | null;
+  currency: string;
+  paymentType: "prepaid" | "cod";
+  customerName: string | null;
+  shippingAddress: { city?: string; region?: string; postalCode?: string; countryCode?: string } | null;
+  lines: ChannelOrderLine[];
+  totals: { shippingTotal?: string; discountTotal?: string; grandTotal?: string };
+};
+
+/** @deprecated Phase 4 name; Phase 5A returns full orders. */
+export type ChannelOrderSummary = ChannelOrder;
 
 export type ChannelDocument = {
   externalId: string;
   externalOrderId: string;
   documentType: "invoice" | "credit_note";
+  /** Marketplace document number (printed on the PDF). */
+  number: string;
   issuedAt: string;
+  /** Null amounts / currency: the ERP copies them from the linked order or invoice. */
+  currency: string | null;
+  subtotal: string | null;
+  taxTotal: string | null;
+  grandTotal: string | null;
+  /** Credit notes: the marketplace invoice they reverse. */
+  invoiceExternalId?: string | null;
+  reason?: string | null;
+  /** PDF bytes (stored by the worker in the private marketplace-invoices bucket). */
+  pdf: Uint8Array | null;
 };
 
 export type WebhookEnvelope = { headers: Record<string, string>; rawBody: string };
@@ -143,9 +189,14 @@ export interface MarketplaceAdapter {
   deactivateListing(input: ListingRef): Promise<AdapterResult<ListingStatusResult>>;
   getListingStatus(input: ListingRef): Promise<AdapterResult<ListingStatusResult>>;
   pushInventory(input: InventoryPush): Promise<AdapterResult<{ acknowledgedQuantity: number }>>;
-  /** Phase 5A consumes these (order hub / invoice ingestion); Phase 4 only fixes the contract. */
-  fetchOrders(input: { since: string; cursor?: string | null }): Promise<
-    AdapterResult<{ orders: ChannelOrderSummary[]; nextCursor: string | null }>
+  /** Order hub (Phase 5A): one page of new / changed orders since the stored cursor. */
+  fetchOrders(input: {
+    since: string;
+    cursor?: string | null;
+    /** Sandbox simulator only: mapped SKUs + list prices to build realistic mock orders. */
+    sandboxSkus?: { externalSku: string; price: string }[];
+  }): Promise<
+    AdapterResult<{ orders: ChannelOrder[]; nextCursor: string | null }>
   >;
   updateFulfillment(input: FulfillmentUpdate): Promise<AdapterResult<{ accepted: boolean }>>;
   fetchInvoices(input: { externalOrderIds: string[] }): Promise<AdapterResult<ChannelDocument[]>>;

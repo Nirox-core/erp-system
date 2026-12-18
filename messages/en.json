@@ -52,7 +52,17 @@
     "job_not_retryable": "Only failed sync jobs can be retried.",
     "lease_lost": "The sync job was cancelled or taken over while it ran.",
     "encryption_unavailable": "Secure key storage isn't configured on this server, so live channel keys can't be saved.",
-    "worker_unavailable": "The sync worker isn't configured on this server."
+    "worker_unavailable": "The sync worker isn't configured on this server.",
+    "invalid_transition": "This order can't move to that status ({detail}).",
+    "credit_limit": "This invoice would exceed the customer's credit ({detail}). An admin can approve an override.",
+    "document_state": "This document can't be changed in its current state ({detail}).",
+    "payment_mismatch": "The payments don't match the bill ({detail}).",
+    "fx_rate_missing": "No exchange rate is set for this currency. Add one in settings first.",
+    "price_override": "Your role sells at the catalog price only ({detail}).",
+    "totals_mismatch": "The totals changed while you were editing ({detail}). Review the bill and try again.",
+    "pos_session": "The register session isn't ready ({detail}).",
+    "return_exceeds": "You can't return more than was shipped ({detail}).",
+    "tax_config": "The tax profile is missing a rate for one of these items. Ask a Tenant Admin to update it."
   },
   "roles": {
     "super_admin": "Super Admin",
@@ -174,7 +184,11 @@
     "pos": "POS counter",
     "b2b": "B2B / wholesale",
     "sandbox_simulator": "Sandbox simulator",
-    "other": "Other"
+    "other": "Other",
+    "offline_pos": "POS counter",
+    "b2b_wholesale": "B2B / wholesale",
+    "crm_direct": "Direct sales",
+    "manual": "Manual order"
   },
   "dashboard": {
     "title": "Executive overview",
@@ -212,9 +226,12 @@
   },
   "orderStatus": {
     "pending": "Pending",
+    "confirmed": "Confirmed",
+    "packed": "Packed",
     "shipped": "Shipped",
     "delivered": "Delivered",
     "cancelled": "Cancelled",
+    "return_rto": "Return / RTO",
     "rto": "RTO",
     "other": "Other"
   },

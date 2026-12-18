@@ -1,6 +1,22 @@
 /** Narrow free-form DB enums to known message keys, falling back to "other". */
-const ORDER_STATUSES = ["pending", "shipped", "delivered", "cancelled", "rto"] as const;
-const CHANNEL_KEYS = ["amazon", "flipkart", "shopify", "woocommerce", "pos", "b2b", "sandbox_simulator"] as const;
+const ORDER_STATUSES = ["pending", "confirmed", "packed", "shipped", "delivered", "cancelled", "return_rto"] as const;
+const CHANNEL_KEYS = [
+  "amazon",
+  "flipkart",
+  "shopify",
+  "woocommerce",
+  "meesho",
+  "ebay",
+  "walmart",
+  "noon",
+  "offline_pos",
+  "b2b_wholesale",
+  "crm_direct",
+  "manual",
+  "pos",
+  "b2b",
+  "sandbox_simulator",
+] as const;
 
 export type OrderStatusKey = (typeof ORDER_STATUSES)[number] | "other";
 export type ChannelKey = (typeof CHANNEL_KEYS)[number] | "other";

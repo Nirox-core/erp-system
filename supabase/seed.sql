@@ -89,7 +89,7 @@ SELECT * FROM (VALUES
     'IN',
     'IN_GST',
     true,
-    '{"default_gst_type": "igst"}'::jsonb
+    '{"tax_id": "27AABCF1234A1Z5", "home_region": "27", "prices_include_tax": true, "default_rate": "18"}'::jsonb
   ),
   (
     'b0000000-0000-4000-8000-000000000002'::uuid,
@@ -314,8 +314,8 @@ WITH base AS (
       WHEN g % 20 < 7 THEN 'amazon'
       WHEN g % 20 < 12 THEN 'flipkart'
       WHEN g % 20 < 15 THEN 'shopify'
-      WHEN g % 20 < 18 THEN 'pos'
-      ELSE 'b2b'
+      WHEN g % 20 < 18 THEN 'offline_pos'
+      ELSE 'b2b_wholesale'
     END AS channel
   FROM generate_series(1, 220) AS g
 ),
@@ -323,11 +323,11 @@ priced AS (
   SELECT
     b.*,
     round(
-      (CASE WHEN b.channel = 'b2b' THEN 18000 + (b.h % 42000) ELSE 399 + (b.h % 4200) END)::numeric,
+      (CASE WHEN b.channel = 'b2b_wholesale' THEN 18000 + (b.h % 42000) ELSE 399 + (b.h % 4200) END)::numeric,
       4
     ) AS grand_total,
     CASE
-      WHEN b.channel IN ('amazon', 'flipkart') AND b.h % 25 = 0 THEN 'rto'
+      WHEN b.channel IN ('amazon', 'flipkart') AND b.h % 25 = 0 THEN 'return_rto'
       WHEN b.g <= 6 THEN 'pending'
       WHEN b.g <= 14 THEN 'shipped'
       WHEN b.h % 41 = 0 THEN 'cancelled'
@@ -336,22 +336,25 @@ priced AS (
   FROM base b
 )
 INSERT INTO public.orders (
-  tenant_id, channel, external_order_id, status, payment_status, warehouse_id, currency,
-  subtotal, tax_total, grand_total, created_at, updated_at
+  tenant_id, channel, source, external_order_id, status, payment_type, payment_status, warehouse_id, currency,
+  subtotal, tax_total, grand_total, placed_at, created_at, updated_at
 )
 SELECT
   'b0000000-0000-4000-8000-000000000001'::uuid,
   p.channel,
+  CASE p.channel WHEN 'offline_pos' THEN 'pos' WHEN 'b2b_wholesale' THEN 'b2b' ELSE 'marketplace' END,
   upper(left(p.channel, 3)) || '-' || lpad(p.g::text, 6, '0'),
   p.status,
-  CASE WHEN p.status IN ('cancelled', 'rto') THEN 'refunded' WHEN p.channel = 'b2b' THEN 'net_30' ELSE 'paid' END,
+  CASE WHEN p.channel = 'b2b_wholesale' THEN 'credit' ELSE 'prepaid' END,
+  CASE WHEN p.status IN ('cancelled', 'return_rto') THEN 'refunded' WHEN p.channel = 'b2b_wholesale' THEN 'unpaid' ELSE 'paid' END,
   (SELECT w.id FROM public.warehouses w
    WHERE w.tenant_id = 'b0000000-0000-4000-8000-000000000001'::uuid
-     AND w.code = CASE WHEN p.channel = 'pos' THEN 'STORE-BLR-01' ELSE 'WH-MUM-01' END),
+     AND w.code = CASE WHEN p.channel = 'offline_pos' THEN 'STORE-BLR-01' ELSE 'WH-MUM-01' END),
   'INR',
   round(p.grand_total / 1.18, 4),
   p.grand_total - round(p.grand_total / 1.18, 4),
   p.grand_total,
+  now() - (p.g * interval '9 hours') - ((p.h % 300) * interval '1 minute'),
   now() - (p.g * interval '9 hours') - ((p.h % 300) * interval '1 minute'),
   now() - (p.g * interval '9 hours')
 FROM priced p

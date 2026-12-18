@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
+import { createWarehouseAction } from "@/app/(dashboard)/catalog/actions";
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction, toActionFailure } from "@/lib/auth/guards";
@@ -122,49 +123,26 @@ export async function updateBrandingAction(formData: FormData): Promise<ActionRe
   return { ok: true };
 }
 
-const locationSchema = z.object({
-  code: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .regex(/^[A-Z0-9][A-Z0-9-]{1,19}$/),
-  name: z.string().trim().min(2).max(80),
-  type: z.enum(["warehouse", "store"]),
-  city: z.string().trim().max(100).optional().or(z.literal("")),
-});
+type LocationInput = {
+  code: string;
+  name: string;
+  type: "warehouse" | "store";
+  city?: string;
+};
 
-export async function addLocationAction(input: z.input<typeof locationSchema>): Promise<ActionResult> {
-  const guard = await guardTenantAction("locations.manage", "settings.locations");
-  if (!guard.ok) return guard.failure;
-
-  const parsed = locationSchema.safeParse(input);
-  if (!parsed.success) {
-    return { ok: false, error: "invalid_input", fieldErrors: parsed.error.flatten().fieldErrors };
-  }
-  const v = parsed.data;
-  try {
-    await withTenant(async (tx) => {
-      // Plan quota is enforced by the warehouses_plan_quota trigger (SQLSTATE OM011).
-      const rows = await tx.execute<{ id: string }>(sql`
-        insert into public.warehouses (tenant_id, code, name, is_retail_store, address)
-        values (
-          app.current_tenant_id(), ${v.code}, ${v.name}, ${v.type === "store"},
-          ${JSON.stringify(v.city ? { city: v.city } : {})}::jsonb
-        )
-        returning id
-      `);
-      await logAction(tx, {
-        action: AUDIT_ACTIONS.locationCreated,
-        entityType: "warehouse",
-        entityId: rows[0]?.id ?? null,
-        summary: `Location added: ${v.code}`,
-        after: { code: v.code, name: v.name, type: v.type, city: v.city || null },
-      });
-    });
-  } catch (err) {
-    return toActionFailure(err, "settings-location");
-  }
-  revalidatePath("/settings");
+/**
+ * Settings "Add location" form. Single write path: delegates to the role-locked
+ * createWarehouseAction (same Zod schema, plan-quota trigger, audit row), so the two screens can
+ * never diverge on validation or logging.
+ */
+export async function addLocationAction(input: LocationInput): Promise<ActionResult> {
+  const result = await createWarehouseAction({
+    code: input.code,
+    name: input.name,
+    isRetailStore: input.type === "store",
+    address: input.city ? { city: input.city } : {},
+  });
+  if (!result.ok) return result;
   revalidatePath("/settings/billing");
   return { ok: true };
 }

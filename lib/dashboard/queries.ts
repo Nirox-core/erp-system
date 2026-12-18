@@ -45,7 +45,7 @@ export type DashboardData = {
   activeChannels: number;
 };
 
-const EXCLUDED_REVENUE_STATUSES = sql`('cancelled', 'rto')`;
+const EXCLUDED_REVENUE_STATUSES = sql`('cancelled', 'return_rto')`;
 
 async function tenantLocale(tx: DbTx): Promise<{ timezone: string; currency: string | null }> {
   const rows = await tx.execute<{ timezone: string | null; base_currency: string | null }>(
@@ -123,8 +123,8 @@ export async function getDashboardData(includeFinancials: boolean): Promise<Dash
           count(*) filter (where is_prev) as orders_prev,
           count(*) filter (where is_cur and currency = ${currency}
             and status not in ${EXCLUDED_REVENUE_STATUSES}) as paid_orders,
-          count(*) filter (where is_cur and status = 'rto') as rto,
-          count(*) filter (where is_cur and channel not in ('pos', 'b2b')) as shippable,
+          count(*) filter (where is_cur and status = 'return_rto') as rto,
+          count(*) filter (where is_cur and channel not in ('offline_pos', 'b2b_wholesale')) as shippable,
           count(*) filter (where is_cur and currency is distinct from ${currency}) as other_currency
         from scoped
       )
@@ -151,16 +151,18 @@ export async function getDashboardData(includeFinancials: boolean): Promise<Dash
       on_hand: string;
       reorder_point: number;
     }>(sql`
-      -- Snapshot read (stock_balances), never a stock_ledger SUM.
+      -- Same source as the inventory alerts screen: open stock_alerts (per warehouse threshold,
+      -- maintained by the ledger trigger) + the live snapshot. Never a stock_ledger SUM.
       select p.sku, p.name,
-             coalesce(sum(b.available), 0)::text as on_hand,
-             coalesce(p.reorder_point, 0) as reorder_point
-      from public.products p
-      left join public.stock_balances b on b.product_id = p.id and b.tenant_id = p.tenant_id
-      where p.deleted_at is null and p.track_inventory
-      group by p.id
-      having coalesce(sum(b.available), 0) < coalesce(p.reorder_point, 0)
-      order by coalesce(sum(b.available), 0) / greatest(coalesce(p.reorder_point, 0), 1)
+             coalesce(b.available, 0)::text as on_hand,
+             ceil(a.threshold)::int as reorder_point
+      from public.stock_alerts a
+      join public.products p on p.id = a.product_id and p.tenant_id = a.tenant_id and p.deleted_at is null
+      left join public.stock_balances b
+        on b.tenant_id = a.tenant_id and b.warehouse_id = a.warehouse_id and b.product_id = a.product_id
+      where a.status = 'open'
+      order by (a.alert_type = 'out_of_stock') desc,
+               coalesce(b.available, 0) / greatest(a.threshold, 1), a.opened_at
       limit 6
     `);
 

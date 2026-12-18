@@ -7,7 +7,7 @@
  * KNOWN BOUNDARY: field names follow the v3 docs as of Phase 4 and must be re-verified against
  * the Flipkart sandbox before live credentials are enabled.
  */
-import type { InventoryPush, ListingInput, ListingRef } from "../types.ts";
+import type { ChannelDocument, InventoryPush, ListingInput, ListingRef } from "../types.ts";
 
 import type { LiveRequest } from "./transport.ts";
 
@@ -94,4 +94,42 @@ export function buildFlipkartShipmentInvoices(shipmentIds: string[]): LiveReques
     url: `${FLIPKART_API_BASE}/v3/shipments/${shipmentIds.map(encodeURIComponent).join(",")}/invoices`,
     body: null,
   };
+}
+
+const DECIMAL = /^\d{1,12}(\.\d{1,4})?$/;
+
+function decimalOrNull(value: unknown): string | null {
+  const s = typeof value === "number" && Number.isFinite(value) ? value.toFixed(2) : typeof value === "string" ? value.trim() : "";
+  return DECIMAL.test(s) ? s : null;
+}
+
+/**
+ * Defensive parse of GET /v3/shipments/{ids}/invoices. Unknown / malformed entries are skipped
+ * (never guessed). PDFs are fetched by a separate label/invoice download call (transport phase).
+ */
+export function parseFlipkartInvoices(body: unknown): ChannelDocument[] {
+  const list = body && typeof body === "object" ? (body as { invoices?: unknown }).invoices : null;
+  if (!Array.isArray(list)) return [];
+  const out: ChannelDocument[] = [];
+  for (const raw of list.slice(0, 100)) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw as Record<string, unknown>;
+    const shipmentId = str(r.shipmentId);
+    const number = str(r.invoiceNumber);
+    if (!shipmentId || !number || !/^[\x20-\x7E]{1,60}$/.test(number)) continue;
+    const issued = str(r.invoiceDate);
+    out.push({
+      externalId: `${shipmentId}:${number}`.slice(0, 120),
+      externalOrderId: shipmentId,
+      documentType: "invoice",
+      number,
+      issuedAt: issued && !Number.isNaN(Date.parse(issued)) ? new Date(issued).toISOString() : new Date().toISOString(),
+      currency: "INR",
+      subtotal: null,
+      taxTotal: null,
+      grandTotal: decimalOrNull(r.invoiceAmount),
+      pdf: null,
+    });
+  }
+  return out;
 }

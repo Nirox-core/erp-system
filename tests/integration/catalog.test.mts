@@ -40,6 +40,13 @@ const { getServerSessionContext } = await import("@/lib/auth/server");
 const catalog = await import("@/app/(dashboard)/catalog/actions");
 const inventory = await import("@/app/(dashboard)/inventory/actions");
 const queries = await import("@/lib/catalog/queries");
+
+/** Product delete requires the row version the caller loaded (Phase 5A). */
+async function versionOf(productId: string): Promise<string> {
+  const detail = await queries.getProductDetail(productId);
+  assert.ok(detail, "product detail");
+  return detail.product.updatedAt;
+}
 const catalogExport = await import("@/app/(dashboard)/catalog/export/route");
 const inventoryExport = await import("@/app/(dashboard)/inventory/export/route");
 // @ts-expect-error -- plain ESM dev script without type declarations
@@ -349,14 +356,14 @@ describe("phase 3 catalog + inventory", () => {
 
   it("refuses to delete a stocked SKU and maps the reason", async () => {
     await as("admin");
-    const res = await catalog.deleteProductAction({ productId });
+    const res = await catalog.deleteProductAction({ productId, expectedUpdatedAt: await versionOf(productId) });
     assert.equal(res.ok, false);
     if (!res.ok) {
       assert.equal(res.error, "product_in_use");
       assert.equal(res.detail, "stock");
     }
     await as("sales");
-    const forbidden = await catalog.deleteProductAction({ productId });
+    const forbidden = await catalog.deleteProductAction({ productId, expectedUpdatedAt: await versionOf(productId) });
     assert.equal(forbidden.ok, false);
     if (!forbidden.ok) assert.equal(forbidden.error, "forbidden");
   });
@@ -380,7 +387,7 @@ describe("phase 3 catalog + inventory", () => {
     if (!grandchild.ok) assert.equal(grandchild.error, "invalid_input");
 
     // A parent with live variants cannot be deleted.
-    const delParent = await catalog.deleteProductAction({ productId: parent.data.productId });
+    const delParent = await catalog.deleteProductAction({ productId: parent.data.productId, expectedUpdatedAt: await versionOf(parent.data.productId) });
     assert.equal(delParent.ok, false);
     if (!delParent.ok) assert.deepEqual([delParent.error, delParent.detail], ["product_in_use", "variants"]);
 
@@ -426,7 +433,7 @@ describe("phase 3 catalog + inventory", () => {
     assert.equal(stockKit.ok, false);
     if (!stockKit.ok) assert.equal(stockKit.error, "not_stockable");
     // A component of a live bundle cannot be deleted.
-    const delComp = await catalog.deleteProductAction({ productId: child.data.productId });
+    const delComp = await catalog.deleteProductAction({ productId: child.data.productId, expectedUpdatedAt: await versionOf(child.data.productId) });
     assert.equal(delComp.ok, false);
     if (!delComp.ok) assert.deepEqual([delComp.error, delComp.detail], ["product_in_use", "bundle_component"]);
   });

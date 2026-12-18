@@ -1,0 +1,776 @@
+import "server-only";
+
+import { sql, type SQL } from "drizzle-orm";
+
+import { can, type Permission } from "@/lib/auth/rbac";
+import { NoTenantSessionError, withTenant, type DbTx } from "@/lib/db";
+import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
+import { isMembershipRole, type MembershipRole } from "@/types";
+
+import {
+  fromDbAddress,
+  type B2bAccountDto,
+  type CreditNoteDto,
+  type DocumentSeriesDto,
+  type ExchangeRateDto,
+  type InvoiceDetail,
+  type InvoiceItemDto,
+  type InvoiceListItem,
+  type OrderDetail,
+  type OrderItemDto,
+  type OrderListFilters,
+  type OrderListItem,
+  type PartyDto,
+  type PaymentDto,
+  type PosRegisterDto,
+  type PosSessionDto,
+  type TaxComponentDto,
+} from "./dto";
+import { ORDER_CHANNELS, ORDER_STATUSES } from "./schemas";
+
+export class OrdersForbiddenError extends Error {
+  readonly permission: Permission;
+
+  constructor(permission: Permission) {
+    super(`Missing permission: ${permission}`);
+    this.permission = permission;
+    this.name = "OrdersForbiddenError";
+  }
+}
+
+export type OrdersReadContext = { role: MembershipRole; canViewMoney: boolean };
+
+/**
+ * Tenant transaction + DB-derived role (`app.current_role()`, from the verified session). RLS
+ * restricts rows further (sales_rep: own orders / invoices; warehouse_staff: no invoices).
+ */
+export async function withOrdersRead<T>(
+  permission: Permission,
+  fn: (tx: DbTx, ctx: OrdersReadContext) => Promise<T>
+): Promise<T> {
+  try {
+    return await withTenant(async (tx) => {
+      const rows = await tx.execute<{ role: string | null }>(sql`select app.current_role() as role`);
+      const role = rows[0]?.role;
+      if (!isMembershipRole(role) || !can(role, permission)) throw new OrdersForbiddenError(permission);
+      return fn(tx, { role, canViewMoney: can(role, "orders.view_money") });
+    });
+  } catch (err) {
+    if (err instanceof NoTenantSessionError) throw new OrdersForbiddenError(permission);
+    throw err;
+  }
+}
+
+const iso = (v: DbTimestamp | null): string | null => (v === null ? null : toIso(v));
+const money = (v: string | null, visible: boolean): string | null => (visible ? v : null);
+
+function components(value: unknown): TaxComponentDto[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((c): c is Record<string, unknown> => !!c && typeof c === "object")
+    .map((c) => ({ code: String(c.code ?? ""), rate: String(c.rate ?? "0"), amount: String(c.amount ?? "0") }));
+}
+
+// ---------------------------------------------------------------------------
+// Orders
+// ---------------------------------------------------------------------------
+type OrderRow = {
+  id: string;
+  order_number: string | null;
+  external_order_id: string | null;
+  channel: string;
+  source: string;
+  status: string;
+  payment_status: string;
+  payment_type: string;
+  customer_name: string | null;
+  currency: string;
+  grand_total: string | null;
+  placed_at: DbTimestamp;
+  sla_due_at: DbTimestamp | null;
+  stock_short: boolean;
+  updated_at: DbTimestamp;
+};
+
+const ORDER_LIST_COLUMNS = sql`
+  o.id, o.order_number, o.external_order_id, o.channel, o.source, o.status, o.payment_status,
+  o.payment_type, o.customer_name, o.currency::text as currency, o.grand_total::text as grand_total,
+  coalesce(o.placed_at, o.created_at) as placed_at, o.sla_due_at, o.stock_short, o.updated_at`;
+
+function toOrderListItem(r: OrderRow, canViewMoney: boolean): OrderListItem {
+  return {
+    id: r.id,
+    orderNumber: r.order_number,
+    externalOrderId: r.external_order_id,
+    channel: r.channel,
+    source: r.source,
+    status: r.status,
+    paymentStatus: r.payment_status,
+    paymentType: r.payment_type,
+    customerName: r.customer_name,
+    currency: r.currency.trim(),
+    grandTotal: money(r.grand_total, canViewMoney),
+    placedAt: toIso(r.placed_at),
+    slaDueAt: iso(r.sla_due_at),
+    stockShort: r.stock_short,
+    updatedAt: toIso(r.updated_at),
+  };
+}
+
+export async function listOrders(
+  f: OrderListFilters
+): Promise<{ rows: OrderListItem[]; total: number; page: number; pageSize: number }> {
+  return withOrdersRead("orders.view", async (tx, ctx) => {
+    const conds: SQL[] = [sql`o.deleted_at is null`];
+    if (f.status && (ORDER_STATUSES as readonly string[]).includes(f.status)) conds.push(sql`o.status = ${f.status}`);
+    if (f.channel && (ORDER_CHANNELS as readonly string[]).includes(f.channel)) conds.push(sql`o.channel = ${f.channel}`);
+    const q = f.q?.trim();
+    if (q) {
+      const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+      conds.push(sql`(o.order_number ilike ${like} or o.external_order_id ilike ${like} or o.customer_name ilike ${like})`);
+    }
+    const where = sql.join(conds, sql` and `);
+    const pageSize = Math.min(Math.max(f.pageSize, 1), 100);
+    const page = Math.max(f.page, 1);
+    const rows = await tx.execute<OrderRow>(sql`
+      select ${ORDER_LIST_COLUMNS} from public.orders o
+      where ${where}
+      order by coalesce(o.placed_at, o.created_at) desc, o.id
+      limit ${pageSize} offset ${(page - 1) * pageSize}
+    `);
+    const total = await tx.execute<{ n: number }>(sql`select count(*)::int as n from public.orders o where ${where}`);
+    return { rows: rows.map((r) => toOrderListItem(r, ctx.canViewMoney)), total: total[0]?.n ?? 0, page, pageSize };
+  });
+}
+
+type OrderDetailRow = OrderRow & {
+  warehouse_id: string | null;
+  b2b_account_id: string | null;
+  channel_connection_id: string | null;
+  customer_phone: string | null;
+  customer_email: string | null;
+  customer_tax_id: string | null;
+  billing_address: unknown;
+  shipping_address: unknown;
+  place_of_supply: string | null;
+  tax_regime: string | null;
+  prices_include_tax: boolean | null;
+  subtotal: string | null;
+  tax_total: string | null;
+  discount_total: string | null;
+  rounding_adjustment: string | null;
+  base_currency: string | null;
+  exchange_rate: string | null;
+  base_grand_total: string | null;
+  carrier: string | null;
+  tracking_number: string | null;
+  external_status: string | null;
+  cancel_reason: string | null;
+  notes: string | null;
+  confirmed_at: DbTimestamp | null;
+  packed_at: DbTimestamp | null;
+  shipped_at: DbTimestamp | null;
+  delivered_at: DbTimestamp | null;
+  cancelled_at: DbTimestamp | null;
+  returned_at: DbTimestamp | null;
+};
+
+type OrderItemRow = {
+  id: string;
+  line_no: number;
+  product_id: string | null;
+  sku: string | null;
+  name: string;
+  hsn_sac: string | null;
+  uom: string;
+  quantity: string;
+  reserved_qty: string;
+  fulfilled_qty: string;
+  returned_qty: string;
+  unit_price: string;
+  discount: string;
+  taxable_value: string;
+  tax_rate: string;
+  tax_amount: string;
+  line_total: string;
+  tax_components: unknown;
+};
+
+/** Order with lines. Read inside an existing tenant transaction (documents / exports reuse it). */
+export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersReadContext): Promise<OrderDetail | null> {
+  const rows = await tx.execute<OrderDetailRow>(sql`
+    select ${ORDER_LIST_COLUMNS}, o.warehouse_id, o.b2b_account_id, o.channel_connection_id, o.customer_phone,
+      o.customer_email, o.customer_tax_id, o.billing_address, o.shipping_address, o.place_of_supply,
+      o.tax_regime, o.prices_include_tax, o.subtotal::text as subtotal, o.tax_total::text as tax_total,
+      o.discount_total::text as discount_total, o.rounding_adjustment::text as rounding_adjustment,
+      o.base_currency::text as base_currency, o.exchange_rate::text as exchange_rate,
+      o.base_grand_total::text as base_grand_total, o.carrier, o.tracking_number, o.external_status,
+      o.cancel_reason, o.notes, o.confirmed_at, o.packed_at, o.shipped_at, o.delivered_at, o.cancelled_at,
+      o.returned_at
+    from public.orders o
+    where o.id = ${orderId}::uuid and o.deleted_at is null
+  `);
+  const r = rows[0];
+  if (!r) return null;
+  const items = await tx.execute<OrderItemRow>(sql`
+    select id, line_no, product_id, sku, name, hsn_sac, uom, quantity::text as quantity,
+      reserved_qty::text as reserved_qty, fulfilled_qty::text as fulfilled_qty, returned_qty::text as returned_qty,
+      unit_price::text as unit_price, discount::text as discount, taxable_value::text as taxable_value,
+      tax_rate::text as tax_rate, tax_amount::text as tax_amount, line_total::text as line_total, tax_components
+    from public.order_items where order_id = ${orderId}::uuid order by line_no
+  `);
+  const m = ctx.canViewMoney;
+  const invoices = can(ctx.role, "invoices.view")
+    ? await queryInvoices(tx, [sql`i.order_id = ${orderId}::uuid`], 50, 0)
+    : [];
+  return {
+    ...toOrderListItem(r, m),
+    warehouseId: r.warehouse_id,
+    b2bAccountId: r.b2b_account_id,
+    channelConnectionId: r.channel_connection_id,
+    customerPhone: r.customer_phone,
+    customerEmail: r.customer_email,
+    customerTaxId: r.customer_tax_id,
+    billingAddress: fromDbAddress(r.billing_address),
+    shippingAddress: fromDbAddress(r.shipping_address),
+    placeOfSupply: r.place_of_supply,
+    taxRegime: r.tax_regime,
+    pricesIncludeTax: r.prices_include_tax === true,
+    subtotal: money(r.subtotal, m),
+    taxTotal: money(r.tax_total, m),
+    discountTotal: money(r.discount_total, m),
+    roundingAdjustment: money(r.rounding_adjustment, m),
+    baseCurrency: r.base_currency?.trim() ?? null,
+    exchangeRate: money(r.exchange_rate, m),
+    baseGrandTotal: money(r.base_grand_total, m),
+    carrier: r.carrier,
+    trackingNumber: r.tracking_number,
+    externalStatus: r.external_status,
+    cancelReason: r.cancel_reason,
+    notes: r.notes,
+    confirmedAt: iso(r.confirmed_at),
+    packedAt: iso(r.packed_at),
+    shippedAt: iso(r.shipped_at),
+    deliveredAt: iso(r.delivered_at),
+    cancelledAt: iso(r.cancelled_at),
+    returnedAt: iso(r.returned_at),
+    items: items.map(
+      (i): OrderItemDto => ({
+        id: i.id,
+        lineNo: i.line_no,
+        productId: i.product_id,
+        sku: i.sku,
+        name: i.name,
+        hsnSac: i.hsn_sac,
+        uom: i.uom,
+        quantity: i.quantity,
+        reservedQty: i.reserved_qty,
+        fulfilledQty: i.fulfilled_qty,
+        returnedQty: i.returned_qty,
+        unitPrice: money(i.unit_price, m),
+        discount: money(i.discount, m),
+        taxableValue: money(i.taxable_value, m),
+        taxRate: money(i.tax_rate, m),
+        taxAmount: money(i.tax_amount, m),
+        lineTotal: money(i.line_total, m),
+        taxComponents: m ? components(i.tax_components) : null,
+      })
+    ),
+    invoices,
+    canViewMoney: m,
+  };
+}
+
+export async function getOrder(orderId: string): Promise<OrderDetail | null> {
+  return withOrdersRead("orders.view", (tx, ctx) => loadOrderDetail(tx, orderId, ctx));
+}
+
+// ---------------------------------------------------------------------------
+// Invoices
+// ---------------------------------------------------------------------------
+type InvoiceRow = {
+  id: string;
+  invoice_number: string;
+  invoice_type: string;
+  status: string;
+  source: string;
+  channel: string | null;
+  order_id: string | null;
+  buyer_name: string | null;
+  currency: string;
+  grand_total: string;
+  amount_paid: string;
+  amount_credited: string;
+  balance_due: string;
+  due_date: string | null;
+  issued_at: DbTimestamp | null;
+  has_pdf: boolean;
+  updated_at: DbTimestamp;
+};
+
+const INVOICE_LIST_COLUMNS = sql`
+  i.id, i.invoice_number, i.invoice_type, i.status, i.source, i.channel, i.order_id,
+  i.buyer->>'name' as buyer_name, i.currency::text as currency, i.grand_total::text as grand_total,
+  i.amount_paid::text as amount_paid, i.amount_credited::text as amount_credited,
+  i.balance_due::text as balance_due, i.due_date::text as due_date, i.issued_at,
+  (i.pdf_storage_path is not null) as has_pdf, i.updated_at`;
+
+function toInvoiceListItem(r: InvoiceRow): InvoiceListItem {
+  return {
+    id: r.id,
+    invoiceNumber: r.invoice_number,
+    invoiceType: r.invoice_type,
+    status: r.status,
+    source: r.source,
+    channel: r.channel,
+    orderId: r.order_id,
+    buyerName: r.buyer_name,
+    currency: r.currency.trim(),
+    grandTotal: r.grand_total,
+    amountPaid: r.amount_paid,
+    amountCredited: r.amount_credited,
+    balanceDue: r.balance_due,
+    dueDate: r.due_date,
+    issuedAt: iso(r.issued_at),
+    hasPdf: r.has_pdf,
+    updatedAt: toIso(r.updated_at),
+  };
+}
+
+async function queryInvoices(tx: DbTx, conds: SQL[], limit: number, offset: number): Promise<InvoiceListItem[]> {
+  const where = sql.join([sql`i.deleted_at is null`, ...conds], sql` and `);
+  const rows = await tx.execute<InvoiceRow>(sql`
+    select ${INVOICE_LIST_COLUMNS} from public.invoices i
+    where ${where}
+    order by coalesce(i.issued_at, i.created_at) desc, i.id
+    limit ${limit} offset ${offset}
+  `);
+  return rows.map(toInvoiceListItem);
+}
+
+export type InvoiceListFilters = {
+  status?: string;
+  source?: "erp" | "marketplace";
+  from?: string;
+  to?: string;
+  q?: string;
+  page: number;
+  pageSize: number;
+};
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+export async function listInvoices(
+  f: InvoiceListFilters
+): Promise<{ rows: InvoiceListItem[]; page: number; pageSize: number }> {
+  return withOrdersRead("invoices.view", async (tx) => {
+    const conds: SQL[] = [];
+    if (f.status && /^[a-z_]{1,20}$/.test(f.status)) conds.push(sql`i.status = ${f.status}`);
+    if (f.source === "marketplace") conds.push(sql`i.source = 'marketplace'`);
+    if (f.source === "erp") conds.push(sql`i.source <> 'marketplace'`);
+    if (f.from && DATE.test(f.from)) conds.push(sql`coalesce(i.issued_at, i.created_at) >= ${f.from}::date`);
+    if (f.to && DATE.test(f.to)) conds.push(sql`coalesce(i.issued_at, i.created_at) < ${f.to}::date + 1`);
+    const q = f.q?.trim();
+    if (q) {
+      const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+      conds.push(sql`(i.invoice_number ilike ${like} or i.buyer->>'name' ilike ${like})`);
+    }
+    const pageSize = Math.min(Math.max(f.pageSize, 1), 100);
+    const page = Math.max(f.page, 1);
+    return { rows: await queryInvoices(tx, conds, pageSize, (page - 1) * pageSize), page, pageSize };
+  });
+}
+
+type InvoiceDetailRow = InvoiceRow & {
+  b2b_account_id: string | null;
+  buyer: unknown;
+  seller: unknown;
+  place_of_supply: string | null;
+  supply_type: string | null;
+  reverse_charge: boolean;
+  tax_regime: string | null;
+  prices_include_tax: boolean | null;
+  subtotal: string;
+  tax_total: string;
+  discount_total: string;
+  rounding_adjustment: string;
+  base_currency: string | null;
+  exchange_rate: string | null;
+  base_grand_total: string | null;
+  tax_breakdown: unknown;
+  irn: string | null;
+  eway_bill_no: string | null;
+  credit_terms: string | null;
+  notes: string | null;
+  void_reason: string | null;
+  voided_at: DbTimestamp | null;
+};
+
+function party(value: unknown): PartyDto {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const s = (k: string) => (typeof v[k] === "string" && (v[k] as string).trim() ? (v[k] as string) : null);
+  return {
+    name: s("name"),
+    legalName: s("legal_name"),
+    taxId: s("tax_id"),
+    email: s("email"),
+    phone: s("phone"),
+    countryCode: s("country_code"),
+    eori: s("eori"),
+    homeRegion: s("home_region"),
+    footer: s("footer"),
+    address: fromDbAddress(v.billing_address ?? v.ship_from_address ?? v.address),
+  };
+}
+
+function breakdown(value: unknown): InvoiceDetail["taxBreakdown"] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((c): c is Record<string, unknown> => !!c && typeof c === "object")
+    .map((c) => ({
+      code: String(c.code ?? ""),
+      rate: String(c.rate ?? "0"),
+      taxable_value: String(c.taxable_value ?? "0"),
+      amount: String(c.amount ?? "0"),
+    }));
+}
+
+/** Full invoice (lines, payments, credit notes). Used by detail views, PDFs and exports. */
+export async function loadInvoiceDetail(tx: DbTx, invoiceId: string): Promise<InvoiceDetail | null> {
+  const rows = await tx.execute<InvoiceDetailRow>(sql`
+    select ${INVOICE_LIST_COLUMNS}, i.b2b_account_id, i.buyer, i.seller, i.place_of_supply, i.supply_type,
+      i.reverse_charge, i.tax_regime, i.prices_include_tax, i.subtotal::text as subtotal,
+      i.tax_total::text as tax_total, i.discount_total::text as discount_total,
+      i.rounding_adjustment::text as rounding_adjustment, i.base_currency::text as base_currency,
+      i.exchange_rate::text as exchange_rate, i.base_grand_total::text as base_grand_total, i.tax_breakdown,
+      i.irn, i.eway_bill_no, i.credit_terms, i.notes, i.void_reason, i.voided_at
+    from public.invoices i
+    where i.id = ${invoiceId}::uuid and i.deleted_at is null
+  `);
+  const r = rows[0];
+  if (!r) return null;
+  const items = await tx.execute<{
+    id: string;
+    line_no: number;
+    product_id: string | null;
+    sku: string | null;
+    description: string;
+    hsn_sac: string | null;
+    uom: string | null;
+    quantity: string;
+    credited_qty: string;
+    unit_price: string;
+    discount: string;
+    taxable_value: string;
+    tax_rate: string;
+    tax_amount: string;
+    line_total: string;
+    tax_components: unknown;
+  }>(sql`
+    select id, line_no, product_id, sku, description, hsn_sac, uom, quantity::text as quantity,
+      credited_qty::text as credited_qty, unit_price::text as unit_price, discount::text as discount,
+      taxable_value::text as taxable_value, tax_rate::text as tax_rate, tax_amount::text as tax_amount,
+      line_total::text as line_total, tax_components
+    from public.invoice_items where invoice_id = ${invoiceId}::uuid order by line_no
+  `);
+  const payments = await tx.execute<{
+    id: string;
+    receipt_number: string | null;
+    method: string;
+    amount: string;
+    currency: string;
+    reference: string | null;
+    tendered_amount: string | null;
+    change_amount: string | null;
+    status: string;
+    received_at: DbTimestamp;
+  }>(sql`
+    select id, receipt_number, method, amount::text as amount, currency::text as currency, reference,
+      tendered_amount::text as tendered_amount, change_amount::text as change_amount, status,
+      coalesce(received_at, created_at) as received_at
+    from public.payments where invoice_id = ${invoiceId}::uuid order by created_at
+  `);
+  const credits = await listCreditNotes(tx, [sql`c.invoice_id = ${invoiceId}::uuid`]);
+  return {
+    ...toInvoiceListItem(r),
+    b2bAccountId: r.b2b_account_id,
+    buyer: party(r.buyer),
+    seller: party(r.seller),
+    placeOfSupply: r.place_of_supply,
+    supplyType: r.supply_type,
+    reverseCharge: r.reverse_charge,
+    taxRegime: r.tax_regime,
+    pricesIncludeTax: r.prices_include_tax === true,
+    subtotal: r.subtotal,
+    taxTotal: r.tax_total,
+    discountTotal: r.discount_total,
+    roundingAdjustment: r.rounding_adjustment,
+    baseCurrency: r.base_currency?.trim() ?? null,
+    exchangeRate: r.exchange_rate,
+    baseGrandTotal: r.base_grand_total,
+    taxBreakdown: breakdown(r.tax_breakdown),
+    irn: r.irn,
+    ewayBillNo: r.eway_bill_no,
+    creditTerms: r.credit_terms,
+    notes: r.notes,
+    voidReason: r.void_reason,
+    voidedAt: iso(r.voided_at),
+    items: items.map(
+      (i): InvoiceItemDto => ({
+        id: i.id,
+        lineNo: i.line_no,
+        productId: i.product_id,
+        sku: i.sku,
+        description: i.description,
+        hsnSac: i.hsn_sac,
+        uom: i.uom,
+        quantity: i.quantity,
+        creditedQty: i.credited_qty,
+        unitPrice: i.unit_price,
+        discount: i.discount,
+        taxableValue: i.taxable_value,
+        taxRate: i.tax_rate,
+        taxAmount: i.tax_amount,
+        lineTotal: i.line_total,
+        taxComponents: components(i.tax_components),
+      })
+    ),
+    payments: payments.map(
+      (p): PaymentDto => ({
+        id: p.id,
+        receiptNumber: p.receipt_number,
+        method: p.method,
+        amount: p.amount,
+        currency: p.currency.trim(),
+        reference: p.reference,
+        tenderedAmount: p.tendered_amount,
+        changeAmount: p.change_amount,
+        status: p.status,
+        receivedAt: toIso(p.received_at),
+      })
+    ),
+    creditNotes: credits,
+  };
+}
+
+export async function getInvoice(invoiceId: string): Promise<InvoiceDetail | null> {
+  return withOrdersRead("invoices.view", (tx) => loadInvoiceDetail(tx, invoiceId));
+}
+
+export async function listCreditNotes(tx: DbTx, conds: SQL[], limit = 200): Promise<CreditNoteDto[]> {
+  const where = conds.length ? sql.join(conds, sql` and `) : sql`true`;
+  const rows = await tx.execute<{
+    id: string;
+    credit_number: string;
+    invoice_id: string;
+    status: string;
+    source: string;
+    currency: string;
+    subtotal: string;
+    tax_total: string;
+    amount: string;
+    reason: string | null;
+    restocked: boolean;
+    issued_at: DbTimestamp | null;
+    has_pdf: boolean;
+  }>(sql`
+    select c.id, c.credit_number, c.invoice_id, c.status, c.source, c.currency::text as currency,
+      c.subtotal::text as subtotal, c.tax_total::text as tax_total, c.amount::text as amount, c.reason,
+      c.restocked, coalesce(c.issued_at, c.created_at) as issued_at, (c.pdf_storage_path is not null) as has_pdf
+    from public.credit_notes c where ${where}
+    order by coalesce(c.issued_at, c.created_at) desc, c.id limit ${limit}
+  `);
+  return rows.map((c) => ({
+    id: c.id,
+    creditNumber: c.credit_number,
+    invoiceId: c.invoice_id,
+    status: c.status,
+    source: c.source,
+    currency: c.currency.trim(),
+    subtotal: c.subtotal,
+    taxTotal: c.tax_total,
+    amount: c.amount,
+    reason: c.reason,
+    restocked: c.restocked,
+    issuedAt: iso(c.issued_at),
+    hasPdf: c.has_pdf,
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// B2B accounts
+// ---------------------------------------------------------------------------
+type B2bRow = {
+  id: string;
+  name: string;
+  legal_name: string | null;
+  tax_id: string | null;
+  tax_id_type: string | null;
+  email: string | null;
+  phone: string | null;
+  billing_address: unknown;
+  shipping_address: unknown;
+  country_code: string | null;
+  place_of_supply: string | null;
+  currency: string | null;
+  credit_limit: string | null;
+  credit_terms: string;
+  credit_terms_days: number;
+  credit_hold: boolean;
+  wholesale_tier: string | null;
+  tax_exempt: boolean;
+  notes: string | null;
+  outstanding: string;
+  credit_warning: boolean;
+  updated_at: DbTimestamp;
+};
+
+export async function listB2bAccounts(q?: string): Promise<B2bAccountDto[]> {
+  return withOrdersRead("b2b.view", async (tx) => {
+    const term = q?.trim();
+    const like = term ? `%${term.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null;
+    const rows = await tx.execute<B2bRow>(sql`
+      select a.id, a.name, a.legal_name, a.tax_id, a.tax_id_type, a.email, a.phone, a.billing_address,
+        a.shipping_address, a.country_code::text as country_code, a.place_of_supply, a.currency::text as currency,
+        a.credit_limit::text as credit_limit, a.credit_terms, a.credit_terms_days, a.credit_hold, a.wholesale_tier,
+        a.tax_exempt, a.notes, o.outstanding::text as outstanding,
+        (a.credit_limit is not null and o.outstanding >= a.credit_limit * 0.8) as credit_warning, a.updated_at
+      from public.b2b_accounts a
+      -- Same formula as app.b2b_outstanding (base currency); RLS limits sales_rep to invoices they raised.
+      cross join lateral (
+        select coalesce(sum(round(i.balance_due * coalesce(i.exchange_rate, 1), 4)), 0) as outstanding
+        from public.invoices i
+        where i.b2b_account_id = a.id and i.deleted_at is null and i.source = 'erp'
+          and i.invoice_type = 'tax_invoice' and i.status in ('issued', 'partially_paid')
+      ) o
+      where a.deleted_at is null
+        and (${like}::text is null or a.name ilike ${like} or a.tax_id ilike ${like})
+      order by a.name limit 500
+    `);
+    return rows.map((a) => ({
+      id: a.id,
+      name: a.name,
+      legalName: a.legal_name,
+      taxId: a.tax_id,
+      taxIdType: a.tax_id_type,
+      email: a.email,
+      phone: a.phone,
+      billingAddress: fromDbAddress(a.billing_address),
+      shippingAddress: fromDbAddress(a.shipping_address),
+      countryCode: a.country_code?.trim() ?? null,
+      placeOfSupply: a.place_of_supply,
+      currency: a.currency?.trim() ?? null,
+      creditLimit: a.credit_limit,
+      creditTerms: a.credit_terms,
+      creditTermsDays: a.credit_terms_days,
+      creditHold: a.credit_hold,
+      wholesaleTier: a.wholesale_tier,
+      taxExempt: a.tax_exempt,
+      notes: a.notes,
+      outstanding: a.outstanding,
+      creditWarning: a.credit_warning,
+      updatedAt: toIso(a.updated_at),
+    }));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// POS, series, FX
+// ---------------------------------------------------------------------------
+type SessionRow = {
+  id: string;
+  register_id: string;
+  status: string;
+  currency: string;
+  opening_float: string;
+  expected_cash: string | null;
+  counted_cash: string | null;
+  opened_at: DbTimestamp;
+  closed_at: DbTimestamp | null;
+};
+
+function toSession(s: SessionRow): PosSessionDto {
+  return {
+    id: s.id,
+    registerId: s.register_id,
+    status: s.status,
+    currency: s.currency.trim(),
+    openingFloat: s.opening_float,
+    expectedCash: s.expected_cash,
+    countedCash: s.counted_cash,
+    openedAt: toIso(s.opened_at),
+    closedAt: iso(s.closed_at),
+  };
+}
+
+export async function listPosRegisters(): Promise<PosRegisterDto[]> {
+  return withOrdersRead("pos.sell", async (tx) => {
+    const regs = await tx.execute<{
+      id: string;
+      warehouse_id: string;
+      code: string;
+      name: string;
+      is_active: boolean;
+      updated_at: DbTimestamp;
+    }>(sql`select id, warehouse_id, code, name, is_active, updated_at from public.pos_registers order by code`);
+    const sessions = await tx.execute<SessionRow>(sql`
+      select id, register_id, status, currency::text as currency, opening_float::text as opening_float,
+        expected_cash::text as expected_cash, counted_cash::text as counted_cash, opened_at, closed_at
+      from public.pos_sessions where status = 'open'
+    `);
+    const open = new Map(sessions.map((s) => [s.register_id, toSession(s)]));
+    return regs.map((r) => ({
+      id: r.id,
+      warehouseId: r.warehouse_id,
+      code: r.code,
+      name: r.name,
+      isActive: r.is_active,
+      openSession: open.get(r.id) ?? null,
+      updatedAt: toIso(r.updated_at),
+    }));
+  });
+}
+
+/** Currency of the open session on a register (POS pricing needs it before the RPC). */
+export async function openSessionCurrency(tx: DbTx, registerId: string): Promise<string | null> {
+  const rows = await tx.execute<{ currency: string }>(sql`
+    select currency::text as currency from public.pos_sessions
+    where register_id = ${registerId}::uuid and status = 'open' limit 1
+  `);
+  return rows[0]?.currency.trim() ?? null;
+}
+
+export async function listDocumentSeries(): Promise<DocumentSeriesDto[]> {
+  return withOrdersRead("invoices.manage", async (tx) => {
+    const rows = await tx.execute<{ series_key: string; prefix: string; padding: number; next_number: string }>(sql`
+      select series_key, prefix, padding, next_number::text as next_number
+      from public.invoice_number_series where series_key is not null order by series_key
+    `);
+    return rows.map((r) => ({ seriesKey: r.series_key, prefix: r.prefix, padding: r.padding, nextNumber: r.next_number }));
+  });
+}
+
+export async function listExchangeRates(): Promise<ExchangeRateDto[]> {
+  return withOrdersRead("invoices.view", async (tx) => {
+    const rows = await tx.execute<{
+      id: string;
+      base_currency: string;
+      quote_currency: string;
+      rate: string;
+      source: string | null;
+      created_at: DbTimestamp;
+    }>(sql`
+      select id, base_currency::text as base_currency, quote_currency::text as quote_currency,
+        rate::text as rate, source, created_at
+      from public.exchange_rates order by created_at desc limit 200
+    `);
+    return rows.map((r) => ({
+      id: r.id,
+      baseCurrency: r.base_currency.trim(),
+      quoteCurrency: r.quote_currency.trim(),
+      rate: r.rate,
+      source: r.source,
+      createdAt: toIso(r.created_at),
+    }));
+  });
+}

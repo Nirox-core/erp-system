@@ -35,6 +35,23 @@ export const PERMISSIONS = {
   "channels.manage": ["tenant_admin", "operations_manager"],
   "channels.sync_logs": ["tenant_admin", "operations_manager"],
   "listings.manage": ["tenant_admin", "operations_manager"],
+  // Phase 5A orders / POS / invoicing. Row scope is enforced again by RLS (sales reps read only
+  // the orders / bills they created); warehouse staff get money-stripped order DTOs.
+  "orders.view": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
+  "orders.view_money": ["tenant_admin", "operations_manager", "sales_rep", "viewer"],
+  "orders.manage": ["tenant_admin", "operations_manager"],
+  "orders.fulfil": ["tenant_admin", "operations_manager", "warehouse_staff"],
+  "orders.documents": ["tenant_admin", "operations_manager", "warehouse_staff"],
+  "pos.sell": ["tenant_admin", "operations_manager", "sales_rep"],
+  "pos.override_price": ["tenant_admin", "operations_manager"],
+  "pos.registers": ["tenant_admin", "operations_manager"],
+  "invoices.view": ["tenant_admin", "operations_manager", "sales_rep", "viewer"],
+  "invoices.manage": ["tenant_admin", "operations_manager"],
+  "invoices.export": ["tenant_admin", "operations_manager"],
+  "invoices.series": ["tenant_admin"],
+  "b2b.view": ["tenant_admin", "operations_manager", "sales_rep", "viewer"],
+  "b2b.manage": ["tenant_admin", "operations_manager"],
+  "fx.manage": ["tenant_admin", "operations_manager"],
 } as const satisfies Record<string, readonly MembershipRole[]>;
 
 export type Permission = keyof typeof PERMISSIONS;
