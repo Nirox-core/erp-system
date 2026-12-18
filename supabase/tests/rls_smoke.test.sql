@@ -168,7 +168,7 @@ BEGIN
     VALUES ('10000000-0000-4000-8000-00000000000a', '50000000-0000-4000-8000-00000000000a',
             '40000000-0000-4000-8000-00000000000b', 1);
     RAISE EXCEPTION 'FAIL: cross-tenant FK reference allowed';
-  EXCEPTION WHEN foreign_key_violation THEN NULL;
+  EXCEPTION WHEN foreign_key_violation OR SQLSTATE 'OM002' THEN NULL;  -- 019 guard refuses before the FK
   END;
 
   -- Negative price rejected.

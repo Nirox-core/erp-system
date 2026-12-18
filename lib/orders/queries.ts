@@ -738,6 +738,8 @@ type B2bRow = {
   notes: string | null;
   outstanding: string;
   credit_warning: boolean;
+  price_list_id: string | null;
+  assigned_user_id: string | null;
   updated_at: DbTimestamp;
 };
 
@@ -750,7 +752,8 @@ export async function listB2bAccounts(q?: string): Promise<B2bAccountDto[]> {
         a.shipping_address, a.country_code::text as country_code, a.place_of_supply, a.currency::text as currency,
         a.credit_limit::text as credit_limit, a.credit_terms, a.credit_terms_days, a.credit_hold, a.wholesale_tier,
         a.tax_exempt, a.notes, o.outstanding::text as outstanding,
-        (a.credit_limit is not null and o.outstanding >= a.credit_limit * 0.8) as credit_warning, a.updated_at
+        (a.credit_limit is not null and o.outstanding >= a.credit_limit * 0.8) as credit_warning, a.price_list_id, a.assigned_user_id,
+        a.updated_at
       from public.b2b_accounts a
       -- Same formula as app.b2b_outstanding (base currency); RLS limits sales_rep to invoices they raised.
       cross join lateral (
@@ -785,6 +788,8 @@ export async function listB2bAccounts(q?: string): Promise<B2bAccountDto[]> {
       notes: a.notes,
       outstanding: a.outstanding,
       creditWarning: a.credit_warning,
+      priceListId: a.price_list_id,
+      assignedUserId: a.assigned_user_id,
       updatedAt: toIso(a.updated_at),
     }));
   });

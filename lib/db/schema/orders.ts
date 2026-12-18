@@ -31,6 +31,8 @@ export const b2bAccounts = pgTable("b2b_accounts", {
   creditHold: boolean("credit_hold").notNull(),
   wholesaleTier: text("wholesale_tier"),
   taxExempt: boolean("tax_exempt").notNull(),
+  priceListId: uuid("price_list_id"),
+  assignedUserId: uuid("assigned_user_id"),
   notes: text("notes"),
   createdBy: uuid("created_by"),
 });

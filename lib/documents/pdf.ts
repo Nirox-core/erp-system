@@ -2,11 +2,14 @@
  * Minimal, dependency-free PDF 1.4 writer for business documents (text, rules, shaded boxes).
  * Uses the base-14 Helvetica / Helvetica-Bold / Courier fonts with WinAnsi encoding, so no font
  * files are embedded. Output is pure ASCII (non-ASCII bytes are octal-escaped inside strings),
- * which keeps byte offsets in the xref table exact. Pure: no imports, node-testable.
+ * which keeps byte offsets in the xref table exact; image streams are carried one char per byte.
+ * Pure, node-testable.
  *
  * Characters outside Latin-1 (e.g. Devanagari, Arabic, CJK, the rupee sign) cannot be shown by
  * the base-14 fonts and are replaced with "?". Documents print ISO currency codes, never symbols.
  */
+
+import type { PdfImage } from "./pdf-image.ts";
 
 export type PdfFont = "regular" | "bold" | "mono";
 export type TextAlign = "left" | "right" | "center";
@@ -100,6 +103,7 @@ export class PdfPage {
   readonly width: number;
   readonly height: number;
   private readonly ops: string[] = [];
+  readonly images: PdfImage[] = [];
 
   constructor(width: number, height: number) {
     this.width = width;
@@ -124,6 +128,18 @@ export class PdfPage {
 
   rect(x: number, y: number, w: number, h: number, fillGray = 0.95): void {
     this.ops.push(`${num(fillGray)} g ${num(x)} ${num(this.height - y - h)} ${num(w)} ${num(h)} re f`);
+  }
+
+  /** Draws `image` inside the w x h box (aspect ratio kept, centred); top-left at (x, y). */
+  image(x: number, y: number, w: number, h: number, image: PdfImage): void {
+    const scale = Math.min(w / image.width, h / image.height);
+    const [dw, dh] = [image.width * scale, image.height * scale];
+    const left = x + (w - dw) / 2;
+    const bottom = this.height - y - h + (h - dh) / 2;
+    if (!this.images.includes(image)) this.images.push(image);
+    this.ops.push(
+      `q ${num(dw)} 0 0 ${num(dh)} ${num(left)} ${num(bottom)} cm /Im${this.images.indexOf(image) + 1} Do Q`
+    );
   }
 
   content(): string {
@@ -160,12 +176,27 @@ export class PdfDocument {
     objects[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
     objects[5] = "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>";
     objects[6] = `<< /Title (${escapeString(this.title)}) /Producer (OmniChannel ERP) >>`;
+    // Images follow the pages; one shared object per distinct image.
+    const imageIds = new Map<PdfImage, number>();
+    for (const image of this.pages.flatMap((p) => p.images)) {
+      if (!imageIds.has(image)) imageIds.set(image, 7 + this.pages.length * 2 + imageIds.size);
+    }
+    for (const [image, id] of imageIds) {
+      const chunks: string[] = [];
+      for (let at = 0; at < image.data.length; at += 8192) chunks.push(String.fromCharCode(...image.data.subarray(at, at + 8192)));
+      objects[id] =
+        `<< /Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /ColorSpace /${image.colorSpace} ` +
+        `/BitsPerComponent 8 /Filter /${image.filter} /Length ${image.data.length} >>\nstream\n${chunks.join("")}\nendstream`;
+    }
     this.pages.forEach((page, i) => {
       const id = pageIds[i];
+      const xobjects = page.images.length
+        ? ` /XObject << ${page.images.map((image, n) => `/Im${n + 1} ${imageIds.get(image)} 0 R`).join(" ")} >>`
+        : "";
       const stream = page.content();
       objects[id] =
         `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(page.width)} ${num(page.height)}] ` +
-        `/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${id + 1} 0 R >>`;
+        `/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >>${xobjects} >> /Contents ${id + 1} 0 R >>`;
       objects[id + 1] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
     });
 

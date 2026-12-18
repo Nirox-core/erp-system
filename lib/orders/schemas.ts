@@ -52,6 +52,7 @@ export const DOCUMENT_SERIES = [
   "delivery_challan",
   "credit_note",
   "receipt",
+  "quotation",
 ] as const;
 export const TAX_ID_TYPES = ["gstin", "vat", "trn", "ein", "abn", "gst_hst", "other"] as const;
 

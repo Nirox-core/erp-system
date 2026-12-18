@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 /** Signed-in only. `/admin` is intentionally absent: it 404s for everyone but super_admin. */
-const PROTECTED_PREFIXES = ["/dashboard", "/settings", "/onboarding", "/catalog", "/inventory", "/integrations", "/orders", "/pos", "/b2b", "/invoices"];
+const PROTECTED_PREFIXES = ["/dashboard", "/settings", "/onboarding", "/catalog", "/inventory", "/integrations", "/orders", "/pos", "/b2b", "/invoices", "/crm", "/price-lists", "/quotations"];
 
 function matches(pathname: string, prefixes: string[]): boolean {
   return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));

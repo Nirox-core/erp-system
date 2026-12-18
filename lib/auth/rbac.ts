@@ -52,6 +52,20 @@ export const PERMISSIONS = {
   "b2b.view": ["tenant_admin", "operations_manager", "sales_rep", "viewer"],
   "b2b.manage": ["tenant_admin", "operations_manager"],
   "fx.manage": ["tenant_admin", "operations_manager"],
+  // Phase 5B CRM / price lists / quotations. RLS narrows sales_rep to assigned leads, deals and
+  // their own / linked quotes; warehouse staff have no CRM access. Cost, margin and the margin
+  // floor are readable by admins and operations managers only.
+  "crm.view": ["tenant_admin", "operations_manager", "sales_rep", "viewer"],
+  "crm.manage": ["tenant_admin", "operations_manager", "sales_rep"],
+  "crm.assign": ["tenant_admin", "operations_manager"],
+  "pricelists.view": ["tenant_admin", "operations_manager", "sales_rep", "viewer"],
+  "pricelists.manage": ["tenant_admin", "operations_manager"],
+  "quotes.view": ["tenant_admin", "operations_manager", "sales_rep", "viewer"],
+  "quotes.manage": ["tenant_admin", "operations_manager", "sales_rep"],
+  "quotes.view_cost": ["tenant_admin", "operations_manager"],
+  "quotes.approve_margin": ["tenant_admin", "operations_manager"],
+  "quotes.convert": ["tenant_admin", "operations_manager"],
+  "quotes.settings": ["tenant_admin"],
 } as const satisfies Record<string, readonly MembershipRole[]>;
 
 export type Permission = keyof typeof PERMISSIONS;

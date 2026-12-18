@@ -264,6 +264,8 @@ export type B2bAccountDto = {
   outstanding: string;
   /** creditLimit set and outstanding >= 80% of it. */
   creditWarning: boolean;
+  priceListId: string | null;
+  assignedUserId: string | null;
   updatedAt: string;
 };
 

@@ -9,6 +9,7 @@ import { currencyMinorUnits, formatUnits, parseUnits } from "../money/decimal.ts
 import { formatAddress, type CreditNoteDto, type InvoiceDetail, type OrderDetail } from "../orders/dto.ts";
 import { zatcaQrPayload } from "../tax/engine.ts";
 
+import type { PdfImage } from "./pdf-image.ts";
 import { PdfDocument, textWidth, wrapText, type PdfFont, type PdfPage, type TextAlign } from "./pdf.ts";
 
 export type DocumentKind =
@@ -18,7 +19,8 @@ export type DocumentKind =
   | "credit_note"
   | "pos_receipt"
   | "picklist"
-  | "packing_slip";
+  | "packing_slip"
+  | "quotation";
 
 export type DocumentColumn = { key: string; label: string; width: number; align?: TextAlign; wrap?: boolean };
 
@@ -34,6 +36,8 @@ export type DocumentModel = {
   meta: [string, string][];
   columns: DocumentColumn[];
   rows: Record<string, string>[];
+  /** Thumbnail per row, drawn in the column with key "image" (A4 only). */
+  images?: (PdfImage | null)[];
   totals: { label: string; value: string; strong?: boolean }[];
   taxSummary: { label: string; taxable: string; amount: string }[];
   notes: string[];
@@ -465,12 +469,14 @@ export function renderA4(model: DocumentModel): Uint8Array {
     drawHeader();
   };
   drawHeader();
-  for (const row of model.rows) {
+  for (const [rowIndex, row] of model.rows.entries()) {
+    const image = model.images?.[rowIndex] ?? null;
     const cellLines = cols.map((c) => (c.wrap ? wrapText(row[c.key] ?? "", c.w - 8, 8.5) : [row[c.key] ?? ""]));
-    const height = Math.max(...cellLines.map((l) => l.length)) * 11 + 4;
+    const height = Math.max(Math.max(...cellLines.map((l) => l.length)) * 11 + 4, image ? 40 : 0);
     if (y + height > bottom) newPage();
     let x = A4.margin;
     cols.forEach((c, ci) => {
+      if (c.key === "image" && image) page.image(x + 2, y - 7, c.w - 6, 34, image);
       const tx = c.align === "right" ? x + c.w - 4 : c.align === "center" ? x + c.w / 2 : x + 4;
       cellLines[ci].forEach((l, li) => page.text(tx, y + li * 11, l, { size: 8.5, align: c.align }));
       x += c.w;

@@ -63,7 +63,13 @@
     "pos_session": "The register session isn't ready ({detail}).",
     "return_exceeds": "You can't return more than was shipped ({detail}).",
     "tax_config": "The tax profile is missing a rate for one of these items. Ask a Tenant Admin to update it.",
-    "price_currency": "Catalog prices are in your base currency. Enter a unit price for each line in the document currency."
+    "price_currency": "Catalog prices are in your base currency. Enter a unit price for each line in the document currency.",
+    "quote_state": "This quote can't do that right now ({detail}).",
+    "quote_converted": "This quote has already been converted ({detail}).",
+    "margin_approval": "This quote is below your minimum margin. A manager has to approve it before it can be sent.",
+    "quote_link": "This quote link is no longer available ({detail}).",
+    "feature_disabled": "Your plan doesn't include this feature ({detail}).",
+    "rate_limited": "Too many requests. Wait a minute and try again."
   },
   "roles": {
     "super_admin": "Super Admin",

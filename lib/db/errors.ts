@@ -41,7 +41,13 @@ export type AppErrorCode =
   | "totals_mismatch"
   | "pos_session"
   | "return_exceeds"
-  | "tax_config";
+  | "tax_config"
+  | "quote_state"
+  | "quote_converted"
+  | "margin_approval"
+  | "quote_link"
+  | "feature_disabled"
+  | "rate_limited";
 
 const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   "42501": "forbidden",
@@ -80,6 +86,11 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM047: "totals_mismatch",
   OM048: "pos_session",
   OM049: "return_exceeds",
+  OM050: "quote_state",
+  OM051: "quote_converted",
+  OM052: "margin_approval",
+  OM053: "quote_link",
+  OM054: "feature_disabled",
   "23505": "duplicate",
   "40001": "conflict",
   "40P01": "conflict",

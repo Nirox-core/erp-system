@@ -9,6 +9,8 @@
 - [Due: Phase 5B] [From: Phase 1 audit] Look up public `/quote/[tenant-slug]/[token]` links by token through buyer-safe functions (never expose `cost_price` or `margin_pct`).
 - [Due: Phase 5B] [From: Phase 1 audit] Add role-aware RLS for `sales_rep` on CRM records.
 - [Due: Phase 5B] [From: Action Log review] Verify `entity_history_assigned` includes quotes linked directly to a lead or B2B account without a deal row yet.
+- [Due: Phase 5B] [From: Phase 5B Part 1] Replace the Phase 1 stub `app/quote/[tenantSlug]/[token]/page.tsx` (it prints the link token in the page) with the real portal, including `Referrer-Policy: no-referrer` and noindex on the page itself.
+- [Due: Phase 5B] [From: Phase 5B Part 1] Confirm with the product owner: 10% default margin floor, 15-day default validity, buyer acceptance moves the deal to `won`, and custom (non-catalog) quote lines have no cost so they skip the margin check.
 
 ## Before / During Phase 6 (Logistics & Couriers)
 - [Due: Phase 6] [From: Phase 1 audit] Read stored courier credentials through a controlled DB function instead of direct table access.
@@ -85,3 +87,8 @@
 - [Due: Launch] [From: Phase 5A] Add a `super_admin`/tenant setting for `tenants.sandbox_mode` (no app code sets it, so Simulate sandbox orders and Fetch marketplace invoices stay hidden; E2E sets it directly), and decide whether live connections need a manual invoice fetch button.
 - [Due: Launch] [From: Phase 5A] Local E2E on a 7.9 GB Windows laptop hits `CONNECT_TIMEOUT` when under ~1 GB RAM is free; run phase suites separately and stop unused Supabase containers (analytics, studio, pg_meta, vector).
 - [Due: Launch] [From: Phase 5A] Credit hold/limit is enforced when a tax invoice or delivery challan is issued, not on order confirm/ship, so a held B2B account's order can ship without a document; confirm the rule with the product owner or add the check to `rpc_order_transition`.
+- [Due: Launch] [From: Phase 5B Part 1] Release stock holds of accepted quotes that are never converted (scheduled job with a per-tenant hold period); today staff release or cancel them by hand.
+- [Due: Launch] [From: Phase 5B Part 1] Public quote read/PDF/response limits are per server instance; add a shared or edge limit and trust only the platform's client-IP header.
+- [Due: Launch] [From: Phase 5B Part 1] Quote PDF thumbnails support JPEG and 8-bit non-interlaced PNG only; generate JPEG thumbnails at upload so WebP, 16-bit and interlaced images appear too.
+- [Due: Launch] [From: Phase 5B Part 1] The `price_lists` feature flag is enforced but no plan sets it (missing = enabled); wire it to plan entitlements.
+- [Due: Launch] [From: Phase 5B Part 1] Audit rows for failed logins and denied access written before 5B Part 1 hold their JSON as an encoded string; readers of old rows must accept both forms (rows are immutable).

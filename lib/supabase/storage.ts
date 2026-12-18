@@ -121,6 +121,17 @@ export async function signProductImageUrls(
   return out;
 }
 
+/** Server-side read of one product image (PDF thumbnails). Null + logged when it cannot be read. */
+export async function downloadProductImage(tenantId: string, path: string): Promise<Uint8Array | null> {
+  assertTenantPath(tenantId, path);
+  const { data, error } = await getStorage().storage.from(PRODUCT_IMAGES_BUCKET).download(path);
+  if (error || !data) {
+    console.error("[storage] product image download failed", { bucket: PRODUCT_IMAGES_BUCKET, message: error?.message ?? "empty" });
+    return null;
+  }
+  return new Uint8Array(await data.arrayBuffer());
+}
+
 // ---------------------------------------------------------------------------
 // Marketplace invoice / credit-note PDFs (private bucket `marketplace-invoices`;
 // path `{tenantId}/{connectionId}/{invoice|credit_note}/{file}.pdf`, written by the sync worker)

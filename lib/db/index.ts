@@ -82,22 +82,60 @@ function getAuditWriter(): ReturnType<typeof postgres> {
 
 let auditWriterRoleCheck: Promise<void> | null = null;
 
+async function checkAuditWriterRole(client: ReturnType<typeof postgres>): Promise<void> {
+  const rows = await client<{ role: string; rolsuper: boolean; rolbypassrls: boolean }[]>`
+    select current_user as role, r.rolsuper, r.rolbypassrls
+      from pg_catalog.pg_roles r where r.rolname = current_user`;
+  const role = rows[0];
+  if (!role || role.role !== "audit_writer" || role.rolsuper || role.rolbypassrls) {
+    throw new UnsafePoolRoleErrorForAudit(role?.role ?? "unknown");
+  }
+}
+
 function assertAuditWriterRole(client: ReturnType<typeof postgres>): Promise<void> {
   if (!auditWriterRoleCheck) {
-    auditWriterRoleCheck = (async () => {
-      const rows = await client<{ role: string; rolsuper: boolean; rolbypassrls: boolean }[]>`
-        select current_user as role, r.rolsuper, r.rolbypassrls
-          from pg_catalog.pg_roles r where r.rolname = current_user`;
-      const role = rows[0];
-      if (!role || role.role !== "audit_writer" || role.rolsuper || role.rolbypassrls) {
-        throw new UnsafePoolRoleErrorForAudit(role?.role ?? "unknown");
-      }
-    })().catch((err: unknown) => {
+    auditWriterRoleCheck = checkAuditWriterRole(client).catch((err: unknown) => {
       auditWriterRoleCheck = null;
       throw err;
     });
   }
   return auditWriterRoleCheck;
+}
+
+let publicLink: ReturnType<typeof postgres> | null = null;
+let publicLinkRoleCheck: Promise<void> | null = null;
+
+/**
+ * One transaction for an anonymous public-link request. Same restricted login as the audit writer
+ * (audit_writer: no table privileges, no tenant context) on its own small pool, so link traffic
+ * cannot starve failed-login auditing. Time limits keep a slow or locked request from holding it.
+ */
+export async function withPublicLinkDb<T>(fn: (tx: postgres.TransactionSql) => Promise<T>): Promise<T> {
+  if (!publicLink) {
+    const connectionString = process.env.AUDIT_WRITER_DATABASE_URL;
+    if (!connectionString) throw new Error("AUDIT_WRITER_DATABASE_URL is required for public quote links.");
+    publicLink = postgres(connectionString, { max: 4, idle_timeout: 20, prepare: false });
+  }
+  const client = publicLink;
+  publicLinkRoleCheck ??= checkAuditWriterRole(client).catch((err: unknown) => {
+    publicLinkRoleCheck = null;
+    throw err;
+  });
+  await publicLinkRoleCheck;
+  const result = await client.begin(async (tx) => {
+    await tx`select set_config('statement_timeout', '8000', true), set_config('lock_timeout', '4000', true)`;
+    return fn(tx);
+  });
+  return result as T;
+}
+
+/** Closes the anonymous pools (tests, scripts). */
+export async function closeAnonymousPools(): Promise<void> {
+  await Promise.all([auditWriter?.end({ timeout: 5 }), publicLink?.end({ timeout: 5 })]);
+  auditWriter = null;
+  publicLink = null;
+  auditWriterRoleCheck = null;
+  publicLinkRoleCheck = null;
 }
 
 class UnsafePoolRoleErrorForAudit extends Error {
@@ -124,9 +162,9 @@ export async function writeNonSessionAudit(input: NonSessionAuditWrite): Promise
         ${input.tenantId}::uuid,
         ${input.summary},
         ${input.status},
-        ${JSON.stringify(input.oldValues)}::jsonb,
-        ${JSON.stringify(input.newValues)}::jsonb,
-        ${JSON.stringify(input.metadata)}::jsonb,
+        ${JSON.stringify(input.oldValues)}::text::jsonb,
+        ${JSON.stringify(input.newValues)}::text::jsonb,
+        ${JSON.stringify(input.metadata)}::text::jsonb,
         ${null}::uuid
       )`;
   });

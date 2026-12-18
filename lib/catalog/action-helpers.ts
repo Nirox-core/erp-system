@@ -57,6 +57,8 @@ const UNIQUE_FIELD: Record<string, string> = {
   warehouses_tenant_id_code_key: "code",
   warehouse_bins_code_unique: "code",
   product_bundle_items_unique: "items",
+  price_lists_tenant_id_name_key: "name",
+  price_lists_one_default_key: "isDefault",
 };
 
 function constraintName(err: unknown): string | null {
@@ -112,4 +114,9 @@ const OUR_DETAIL_CODES = new Set<ActionFailure["error"]>([
   "pos_session",
   "return_exceeds",
   "channel_inactive",
+  "quote_state",
+  "quote_converted",
+  "margin_approval",
+  "quote_link",
+  "feature_disabled",
 ]);
