@@ -97,3 +97,13 @@
 - [Due: Phase 7] [From: Phase 5B] Deliver quote accepted / change-requested notifications and overdue CRM follow-ups through `NotificationAdapter`.
 - [Due: Launch] [From: Phase 5B] Show the saved total margin and below-floor warning when a manager opens an unedited quote.
 - [Due: Launch] [From: Phase 5B] Find the cause of one intermittent Phase 5A E2E failure (desktop Order Hub manual order: no ?orderId= within 60s on a cold server with low RAM; passed on rerun, create response not captured in the trace)
+- [Due: Launch] [From: Phase 6 Part 1] KNOWN BOUNDARY: live courier transports and each carrier's native webhook signature / payload are not written; with `COURIER_LIVE_ENABLED=true` and keys present calls answer `not_supported`, and every connection accepts only the signed OmsChannel webhook format. Build and verify each against a real account.
+- [Due: Launch] [From: Phase 6 Part 1] Live rate quotes need a leased worker job (courier keys are readable only under a lease), so rate shopping cannot call a live carrier from the request.
+- [Due: Launch] [From: Phase 6 Part 1] KNOWN BOUNDARY: live marketplace shipping-label fetch and write-back return `not_supported`; only the sandbox path works.
+- [Due: Launch] [From: Phase 6 Part 1] Ingest Amazon's fulfilment channel into `orders.shipping_mode`; until then every Amazon order is treated as marketplace-managed unless a manager marks it self-ship.
+- [Due: Launch] [From: Phase 6 Part 1] Ingest the full ship-to address and phone for self-ship marketplace orders.
+- [Due: Launch] [From: Phase 6 Part 1] Marketplace-managed shipments do not follow the order's status after handover, so they never reach `delivered` / RTO in `shipments`.
+- [Due: Launch] [From: Phase 6 Part 1] Reconcile a live booking that timed out after the carrier accepted it (look it up by shipment reference before retrying).
+- [Due: Launch] [From: Phase 6 Part 1] `/track` and courier-webhook limits are per server instance; add a shared or edge limit.
+- [Due: Launch] [From: Phase 6 Part 1] Document `COURIER_LIVE_ENABLED`, `APP_PUBLIC_URL` and `COURIER_TRACKING_POLL_SECONDS` with the other environment variables.
+- [Due: Launch] [From: Phase 6 Part 1] Confirm with the product owner: warehouse staff see which rate is cheapest but no amounts, and viewers see the COD amount of a shipment.

@@ -128,6 +128,16 @@ export function maskSecret(value: string): string {
   return value.length >= 16 ? `••••${value.slice(-4)}` : "••••";
 }
 
+/** AAD context for a courier connection's API keys. Profile included: express keys never open as surface keys. */
+export function courierCredentialContext(tenantId: string, connectionId: string, provider: string, profile: string): string {
+  return `omschannel:courier_credentials:v1:${tenantId}:${connectionId}:${provider}:${profile}`;
+}
+
+/** AAD context for a courier connection's webhook secret (a different purpose, so a different context). */
+export function courierWebhookContext(tenantId: string, connectionId: string): string {
+  return `omschannel:courier_webhook:v1:${tenantId}:${connectionId}`;
+}
+
 /** AAD context for a channel connection row. */
 export function channelCredentialContext(tenantId: string, connectionId: string, channel: string): string {
   return `omschannel:channel_credentials:v1:${tenantId}:${connectionId}:${channel}`;

@@ -2,6 +2,7 @@ import "server-only";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
+import { looksLikePdf } from "@/lib/documents/pdf";
 import { getStorageEnv } from "@/lib/env";
 
 export const BRANDING_BUCKET = "tenant-branding";
@@ -175,4 +176,38 @@ export async function downloadMarketplaceDocument(tenantId: string, path: string
     return null;
   }
   return new Uint8Array(await data.arrayBuffer());
+}
+
+// ---------------------------------------------------------------------------
+// Shipping labels and handover manifests (private bucket `shipping-labels`):
+//   {tenantId}/labels/{shipmentId}/{file}.pdf   {tenantId}/manifests/{manifestId}.pdf
+// ---------------------------------------------------------------------------
+export const SHIPPING_LABELS_BUCKET = "shipping-labels";
+const SHIPPING_PATH = /^[0-9a-f-]{36}\/(labels\/[0-9a-f-]{36}\/[A-Za-z0-9_-]{1,80}|manifests\/[0-9a-f-]{36})\.pdf$/;
+const MAX_SHIPPING_PDF_BYTES = 10 * 1024 * 1024;
+
+function assertShippingPath(tenantId: string, path: string): void {
+  assertTenantPath(tenantId, path);
+  if (!SHIPPING_PATH.test(path)) throw new Error("Storage path is not a shipping document path");
+}
+
+/** Refuses anything that is not a PDF of a sane size, whoever supplied the bytes. */
+export async function uploadShippingDocument(tenantId: string, path: string, bytes: Uint8Array): Promise<void> {
+  assertShippingPath(tenantId, path);
+  if (bytes.length > MAX_SHIPPING_PDF_BYTES || !looksLikePdf(bytes)) throw new Error("Shipping document is not a valid PDF");
+  const { error } = await getStorage()
+    .storage.from(SHIPPING_LABELS_BUCKET)
+    .upload(path, bytes, { contentType: "application/pdf", upsert: true, cacheControl: "0" });
+  if (error) throw new Error(`Shipping document upload failed: ${error.message}`);
+}
+
+/** Two-minute signed URL (null + logged on failure, never public). */
+export async function signShippingDocumentUrl(tenantId: string, path: string): Promise<string | null> {
+  assertShippingPath(tenantId, path);
+  const { data, error } = await getStorage().storage.from(SHIPPING_LABELS_BUCKET).createSignedUrl(path, 120);
+  if (error) {
+    console.error("[storage] shipping document signing failed", { bucket: SHIPPING_LABELS_BUCKET, message: error.message });
+    return null;
+  }
+  return data.signedUrl;
 }

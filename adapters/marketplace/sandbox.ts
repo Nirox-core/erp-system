@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 
 import { PdfDocument } from "../../lib/documents/pdf.ts";
+import { renderShippingLabel } from "../../lib/logistics/label.ts";
 import { extractTaxable, formatUnits, lineGross, parseUnits } from "../../lib/money/decimal.ts";
 
 import { checkListingCompliance } from "./compliance.ts";
@@ -19,6 +20,7 @@ import {
   adapterFailure,
   type AdapterResult,
   type ChannelDocument,
+  type ChannelLabel,
   type ChannelOrder,
   type ChannelOrderStatus,
   type ConnectorId,
@@ -240,6 +242,24 @@ export class SandboxMarketplaceAdapter implements MarketplaceAdapter {
       return adapterFailure("validation_failed", "Tracking number is required", false, { httpStatus: 400 });
     }
     return { ok: true, data: { accepted: true }, httpStatus: 200 };
+  }
+
+  /** Marketplace-managed label: the channel's AWB, its own hub as the destination (no buyer PII). */
+  async fetchShippingLabel(input: { externalOrderId: string; format: "thermal_4x6" | "a4" }): Promise<AdapterResult<ChannelLabel>> {
+    const outage = this.simulatedOutage(input.externalOrderId);
+    if (outage) return outage;
+    const awb = `SBX${PREFIX[this.connectorId]}${this.digest(`label:${input.externalOrderId}`, 12)}`;
+    const carrier = CONNECTORS[this.connectorId].family === "flipkart" ? "Ekart Logistics" : "Marketplace carrier";
+    const blank = { phone: null, line1: null, line2: null, city: null, region: null, postalCode: null, countryCode: null };
+    const pdf = renderShippingLabel(
+      {
+        id: input.externalOrderId, awb, carrier, serviceCode: null, serviceName: "Marketplace managed", orderNumber: input.externalOrderId,
+        labelFormat: input.format, paymentMode: "prepaid", codAmount: "0", currency: null, billableWeightKg: null, ewayBillNumber: null,
+        from: { name: "Seller", ...blank }, to: { name: "Marketplace sort centre", ...blank }, boxes: [],
+      },
+      { sandbox: true }
+    );
+    return { ok: true, data: { awb, carrier, pdf }, httpStatus: 200 };
   }
 
   /** One invoice per order; amounts / currency are left to the ERP (copied from the order). */

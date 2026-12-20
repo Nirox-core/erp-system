@@ -360,7 +360,8 @@ export async function listSyncJobs(input: Partial<SyncJobFilters> = {}): Promise
       select j.id, j.channel_connection_id, j.listing_id, j.job_type, j.status, j.attempts, j.max_attempts,
              j.run_after, j.last_error_code, j.last_error, j.created_at, j.completed_at
       from public.sync_jobs j
-      where (${f.connectionId ?? null}::uuid is null or j.channel_connection_id = ${f.connectionId ?? null}::uuid)
+      where j.channel_connection_id is not null and j.shipment_id is null
+        and (${f.connectionId ?? null}::uuid is null or j.channel_connection_id = ${f.connectionId ?? null}::uuid)
         and (${f.listingId ?? null}::uuid is null or j.listing_id = ${f.listingId ?? null}::uuid)
         and (${f.status ?? null}::text is null or j.status = ${f.status ?? null}::text)
       order by j.created_at desc
@@ -404,7 +405,8 @@ export async function listSyncLogs(input: { connectionId?: string; jobId?: strin
       select s.id, s.channel_connection_id, s.job_id, s.listing_id, s.event, s.status, s.attempt, s.duration_ms,
              s.http_status, s.error_code, s.error_message, s.payload, s.created_at
       from public.sync_logs s
-      where (${f.connectionId ?? null}::uuid is null or s.channel_connection_id = ${f.connectionId ?? null}::uuid)
+      where s.courier_connection_id is null
+        and (${f.connectionId ?? null}::uuid is null or s.channel_connection_id = ${f.connectionId ?? null}::uuid)
         and (${f.jobId ?? null}::uuid is null or s.job_id = ${f.jobId ?? null}::uuid)
       order by s.created_at desc
       limit ${f.limit}`);
@@ -433,7 +435,8 @@ export async function getSyncHealth(): Promise<SyncHealthDTO> {
              count(*) filter (where status = 'running')::int as running,
              count(*) filter (where status = 'failed' and completed_at > now() - interval '7 days')::int as failed,
              count(*) filter (where status = 'dead' and completed_at > now() - interval '7 days')::int as dead
-      from public.sync_jobs`);
+      from public.sync_jobs
+      where channel_connection_id is not null and shipment_id is null`);
     return rows[0] ?? { queued: 0, running: 0, failed: 0, dead: 0 };
   });
 }

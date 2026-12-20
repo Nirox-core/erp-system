@@ -69,6 +69,13 @@
     "margin_approval": "This quote is below your minimum margin. A manager has to approve it before it can be sent.",
     "quote_link": "This quote link is no longer available ({detail}).",
     "feature_disabled": "Your plan doesn't include this feature ({detail}).",
+    "courier_inactive": "This courier account can't be used right now ({detail}).",
+    "shipment_state": "This shipment can't do that right now ({detail}).",
+    "shipping_route": "This order ships a different way ({detail}).",
+    "shipment_exists": "This order already has a shipment. Cancel it before booking another.",
+    "ndr_state": "This delivery case can't take that action ({detail}).",
+    "rto_state": "This parcel can't be received ({detail}).",
+    "courier_rejected": "The courier refused the request ({detail}).",
     "rate_limited": "Too many requests. Wait a minute and try again."
   },
   "roles": {

@@ -214,6 +214,10 @@ export class LiveMarketplaceAdapter implements MarketplaceAdapter {
     return adapterFailure("not_supported", "Live fulfilment updates are not enabled for this channel yet", false);
   }
 
+  async fetchShippingLabel() {
+    return adapterFailure("not_supported", "Live marketplace labels are not enabled for this channel yet", false);
+  }
+
   async fetchInvoices(input: { externalOrderIds: string[] }): Promise<AdapterResult<ChannelDocument[]>> {
     if (CONNECTORS[this.connectorId].liveContract !== "flipkart_v3") {
       return adapterFailure("not_supported", "Live invoice import is not enabled for this channel yet", false);

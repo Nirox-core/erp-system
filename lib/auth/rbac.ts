@@ -66,6 +66,16 @@ export const PERMISSIONS = {
   "quotes.approve_margin": ["tenant_admin", "operations_manager"],
   "quotes.convert": ["tenant_admin", "operations_manager"],
   "quotes.settings": ["tenant_admin"],
+  // Phase 6 logistics. Freight cost and quotes are visible to admins and operations managers only;
+  // warehouse staff dispatch, print and receive returns; everyone else reads shipment status.
+  "logistics.view": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
+  "logistics.view_cost": ["tenant_admin", "operations_manager"],
+  "logistics.couriers": ["tenant_admin", "operations_manager"],
+  "logistics.rules": ["tenant_admin", "operations_manager"],
+  "logistics.dispatch": ["tenant_admin", "operations_manager", "warehouse_staff"],
+  "logistics.cancel": ["tenant_admin", "operations_manager"],
+  "logistics.ndr": ["tenant_admin", "operations_manager"],
+  "logistics.rto": ["tenant_admin", "operations_manager", "warehouse_staff"],
 } as const satisfies Record<string, readonly MembershipRole[]>;
 
 export type Permission = keyof typeof PERMISSIONS;

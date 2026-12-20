@@ -24,12 +24,15 @@ import {
   finishSyncJob,
   loadSyncJobContext,
   loadSyncJobCredentials,
+  loadTrackingRef,
   scheduleOrderPolls,
   type ClaimedJob,
 } from "@/lib/db/sync-worker";
 
+import { trackingUrl } from "@/lib/logistics/routing";
 import { uploadMarketplaceDocument } from "@/lib/supabase/storage";
 
+import { runCourierWorker } from "./courier-worker";
 import { sanitizeAdapterMessage } from "./sanitize";
 
 /**
@@ -223,6 +226,7 @@ export type WorkerRunSummary = {
   retried: number;
   leaseLost: number;
   pollsQueued?: number;
+  trackingPollsQueued?: number;
 };
 
 /** Order polling fallback interval (seconds); MARKETPLACE_ORDER_POLL_SECONDS overrides, 60..86400. */
@@ -355,10 +359,12 @@ async function runOrderJob(
       if (!order?.external_order_id) return failure("context_invalid", "Order no longer exists", false, log);
       if (!order.tracking_number) return failure("validation_failed", "Tracking number is required", false, log);
       log.order = order.external_order_id;
+      const ref = await loadTrackingRef(job.job_id, job.lease_token);
       const result = await adapter.updateFulfillment({
         externalOrderId: order.external_order_id,
         carrier: order.carrier ?? "Self",
         trackingNumber: order.tracking_number,
+        trackingUrl: ref ? trackingUrl(process.env.APP_PUBLIC_URL, ref.tenantSlug, ref.awb) : null,
         shippedAt: order.shipped_at ?? new Date().toISOString(),
       });
       return fromResult(result, log, () => ({}));
@@ -476,5 +482,12 @@ export async function runSyncWorker(opts: { limit?: number; tenantId?: string | 
       throw err;
     }
   }
+  const courier = await runCourierWorker({ limit: opts.limit, tenantId: opts.tenantId ?? null, sandboxOnly: opts.sandboxOnly ?? false });
+  summary.claimed += courier.claimed;
+  summary.succeeded += courier.succeeded;
+  summary.failed += courier.failed;
+  summary.retried += courier.retried;
+  summary.leaseLost += courier.leaseLost;
+  if (courier.pollsQueued !== undefined) summary.trackingPollsQueued = courier.pollsQueued;
   return summary;
 }

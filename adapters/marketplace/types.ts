@@ -117,6 +117,8 @@ export type FulfillmentUpdate = {
   externalOrderId: string;
   carrier: string;
   trackingNumber: string;
+  /** Branded buyer tracking page; null when the deployment has no public base URL. */
+  trackingUrl: string | null;
   shippedAt: string;
 };
 
@@ -175,6 +177,9 @@ export type ChannelDocument = {
   pdf: Uint8Array | null;
 };
 
+/** Marketplace-managed shipping: the channel's own AWB and printable label for one order. */
+export type ChannelLabel = { awb: string; carrier: string; pdf: Uint8Array };
+
 export type WebhookEnvelope = { headers: Record<string, string>; rawBody: string };
 
 export type WebhookEvent = { eventType: string; externalOrderId: string | null; dedupeKey: string };
@@ -199,6 +204,7 @@ export interface MarketplaceAdapter {
     AdapterResult<{ orders: ChannelOrder[]; nextCursor: string | null }>
   >;
   updateFulfillment(input: FulfillmentUpdate): Promise<AdapterResult<{ accepted: boolean }>>;
+  fetchShippingLabel(input: { externalOrderId: string; format: "thermal_4x6" | "a4" }): Promise<AdapterResult<ChannelLabel>>;
   fetchInvoices(input: { externalOrderIds: string[] }): Promise<AdapterResult<ChannelDocument[]>>;
   fetchCreditNotes(input: { externalOrderIds: string[] }): Promise<AdapterResult<ChannelDocument[]>>;
   handleWebhook(input: WebhookEnvelope): Promise<AdapterResult<WebhookEvent[]>>;

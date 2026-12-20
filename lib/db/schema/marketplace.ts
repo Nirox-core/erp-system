@@ -71,7 +71,10 @@ export const channelListings = pgTable("channel_listings", {
 export const syncJobs = pgTable("sync_jobs", {
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id").notNull(),
-  channelConnectionId: uuid("channel_connection_id").notNull(),
+  /** Exactly one of channel / courier connection is set (sync_jobs_target_check). */
+  channelConnectionId: uuid("channel_connection_id"),
+  courierConnectionId: uuid("courier_connection_id"),
+  shipmentId: uuid("shipment_id"),
   listingId: uuid("listing_id"),
   jobType: text("job_type").notNull(),
   status: text("status").notNull(),
@@ -95,6 +98,8 @@ export const syncLogs = pgTable("sync_logs", {
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id").notNull(),
   channelConnectionId: uuid("channel_connection_id"),
+  courierConnectionId: uuid("courier_connection_id"),
+  shipmentId: uuid("shipment_id"),
   jobId: uuid("job_id"),
   listingId: uuid("listing_id"),
   direction: text("direction").notNull(),
