@@ -6,7 +6,7 @@
 > - **New deferrals:** Append every new non-blocking follow-up, `KNOWN BOUNDARY`, or "later phase" item as a single line under the right heading before declaring a phase complete.
 
 ## Before / During Phase 5B (CRM & Quotations)
-- [Due: Launch] [From: Phase 5B Part 1] Confirm with the product owner: 10% default margin floor, 15-day default validity, buyer acceptance moves the deal to `won`, and custom (non-catalog) quote lines have no cost so they skip the margin check.
+- [Due: Launch] [From: Phase 5B Part 1] Confirm with the product owner: custom (non-catalog) quote lines have no cost, so they skip the margin check.
 
 ## Before / During Phase 6 (Logistics & Couriers)
 - [Due: Phase 6] [From: Phase 1 audit] Read stored courier credentials through a controlled DB function instead of direct table access.
@@ -95,3 +95,5 @@
 - [Due: Launch] [From: Phase 5B] Quote builder: name the field in validation errors, search leads beyond the first 100, merge a re-scanned SKU into its line, and do not offer reserve-on-accept without a location.
 - [Due: Launch] [From: Phase 5B] CRM / portal polish: translated order status and deal stage in Customer 360, checkbox state in column menus, per-line discount / HSN and place of supply on the public page, `aria-pressed` on the accept / request toggles.
 - [Due: Phase 7] [From: Phase 5B] Deliver quote accepted / change-requested notifications and overdue CRM follow-ups through `NotificationAdapter`.
+- [Due: Launch] [From: Phase 5B] Show the saved total margin and below-floor warning when a manager opens an unedited quote.
+- [Due: Launch] [From: Phase 5B] Find the cause of one intermittent Phase 5A E2E failure (desktop Order Hub manual order: no ?orderId= within 60s on a cold server with low RAM; passed on rerun, create response not captured in the trace)
