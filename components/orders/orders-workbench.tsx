@@ -55,6 +55,9 @@ export function OrdersWorkbench({
   canFulfil,
   canDocuments,
   canViewMoney,
+  canLogisticsView,
+  canLogisticsDispatch,
+  canManageShippingMode,
   detail,
   openNew,
   presetAccountId,
@@ -75,6 +78,9 @@ export function OrdersWorkbench({
   canFulfil: boolean;
   canDocuments: boolean;
   canViewMoney: boolean;
+  canLogisticsView: boolean;
+  canLogisticsDispatch: boolean;
+  canManageShippingMode: boolean;
   detail: OrderDetail | null;
   openNew: boolean;
   presetAccountId: string | null;
@@ -356,6 +362,9 @@ export function OrdersWorkbench({
           canFulfil={canFulfil}
           canDocuments={canDocuments}
           canViewMoney={canViewMoney}
+          canLogisticsView={canLogisticsView}
+          canLogisticsDispatch={canLogisticsDispatch}
+          canManageShippingMode={canManageShippingMode}
           timeZone={timeZone}
           historySlot={historySlot}
           onClose={() => pushFilters({ orderId: undefined })}

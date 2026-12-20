@@ -13,6 +13,7 @@ export type NavKey =
   | "quotations"
   | "invoices"
   | "integrations"
+  | "logistics"
   | "workspace"
   | "team"
   | "billing"
@@ -39,6 +40,7 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "quotations", href: "/quotations", permission: "quotes.view", group: "main" },
   { key: "invoices", href: "/invoices", permission: "invoices.view", group: "main" },
   { key: "integrations", href: "/integrations", permission: "channels.view", group: "main" },
+  { key: "logistics", href: "/logistics", permission: "logistics.view", group: "main" },
   { key: "workspace", href: "/settings", permission: "settings.view", group: "settings" },
   { key: "team", href: "/settings/team", permission: "members.view", group: "settings" },
   { key: "billing", href: "/settings/billing", permission: "billing.manage", group: "settings" },

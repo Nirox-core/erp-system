@@ -69,6 +69,9 @@ export default async function OrdersPage({
   }
 
   const canManage = can(session.role, "orders.manage");
+  const canLogisticsView = can(session.role, "logistics.view");
+  const canLogisticsDispatch = can(session.role, "logistics.dispatch");
+  const canManageShippingMode = can(session.role, "orders.manage");
   const detail = orderId ? await getOrder(orderId) : null;
   if (orderId && !detail) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
@@ -114,6 +117,9 @@ export default async function OrdersPage({
         canFulfil={can(session.role, "orders.fulfil")}
         canDocuments={can(session.role, "orders.documents")}
         canViewMoney={can(session.role, "orders.view_money")}
+        canLogisticsView={canLogisticsView}
+        canLogisticsDispatch={canLogisticsDispatch}
+        canManageShippingMode={canManageShippingMode}
         detail={detail}
         openNew={openNew}
         presetAccountId={optional(raw.accountId) ?? null}

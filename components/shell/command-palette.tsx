@@ -19,6 +19,7 @@ import {
   Settings,
   ShoppingCart,
   Tags,
+  Truck,
   Unplug,
   Users,
 } from "lucide-react";
@@ -48,6 +49,7 @@ const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   quotations: FileSpreadsheet,
   invoices: FileText,
   integrations: Unplug,
+  logistics: Truck,
   workspace: Settings,
   team: Users,
   billing: CreditCard,

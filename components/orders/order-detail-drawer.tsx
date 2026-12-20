@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
 import { issueInvoiceAction } from "@/app/(dashboard)/invoices/actions";
+import { setOrderShippingModeAction } from "@/app/(dashboard)/logistics/actions";
 import { transitionOrderAction } from "@/app/(dashboard)/orders/actions";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import { useActionMessage } from "@/components/settings/use-action-message";
@@ -17,7 +18,9 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
+import { ShippingModeBadge } from "@/components/logistics/logistics-badges";
 import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
+import { canChangeShippingMode, orderShippingMode, type ShippingMode } from "@/lib/logistics/routing";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
 import type { OrderDetail } from "@/lib/orders/dto";
 import { DOCUMENT_TYPES, ORDER_TRANSITIONS, type OrderStatus } from "@/lib/orders/schemas";
@@ -42,6 +45,9 @@ export function OrderDetailDrawer({
   canFulfil,
   canDocuments,
   canViewMoney,
+  canLogisticsView,
+  canLogisticsDispatch,
+  canManageShippingMode,
   timeZone,
   historySlot,
   onClose,
@@ -52,6 +58,9 @@ export function OrderDetailDrawer({
   canFulfil: boolean;
   canDocuments: boolean;
   canViewMoney: boolean;
+  canLogisticsView: boolean;
+  canLogisticsDispatch: boolean;
+  canManageShippingMode: boolean;
   timeZone: string;
   historySlot: React.ReactNode;
   onClose: () => void;
@@ -72,6 +81,9 @@ export function OrderDetailDrawer({
     canManage && !order.externalOrderId && order.channel !== "offline_pos" && !["cancelled", "return_rto"].includes(order.status);
   const tags = orderTags(order, nowMs);
   const nextStatuses = isOrderStatus(order.status) ? ORDER_TRANSITIONS[order.status] : [];
+  const shippingMode = orderShippingMode({ source: order.source, channel: order.channel, shippingMode: null });
+  const showShippingToggle = canManageShippingMode && canChangeShippingMode(order);
+
   const allowed = nextStatuses.filter((status) => {
     if (status === "confirmed" || status === "cancelled") return canManage;
     return canFulfil;
@@ -159,6 +171,59 @@ export function OrderDetailDrawer({
         </div>
         {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
         {notice ? <Alert variant="success" className="mt-3">{notice}</Alert> : null}
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          {canLogisticsView ? (
+            <Button variant="outline" className="min-h-11" asChild>
+              <a
+                href={
+                  canLogisticsDispatch
+                    ? `/logistics?orderId=${order.id}`
+                    : `/logistics?q=${encodeURIComponent(order.orderNumber ?? order.externalOrderId ?? order.id)}`
+                }
+              >
+                {t("shipTrack")}
+              </a>
+            </Button>
+          ) : null}
+          <ShippingModeBadge mode={shippingMode} />
+        </div>
+        {showShippingToggle ? (
+          <form
+            className="mt-3 space-y-2 rounded-md border p-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const fd = new FormData(e.currentTarget);
+              const mode = String(fd.get("shippingMode")) as ShippingMode;
+              setError(null);
+              startTransition(async () => {
+                const res = await setOrderShippingModeAction({
+                  orderId: order.id,
+                  mode,
+                  expectedUpdatedAt: order.updatedAt,
+                });
+                if (!res.ok) {
+                  setError(message(res));
+                  reportError(res);
+                  return;
+                }
+                setNotice(t("statusSaved"));
+                router.refresh();
+              });
+            }}
+          >
+            <fieldset disabled={pending} className="space-y-2">
+              <Label htmlFor="order-ship-mode">{t("shippingMode")}</Label>
+              <NativeSelect id="order-ship-mode" name="shippingMode" className="min-h-11" defaultValue={shippingMode}>
+                <option value="marketplace_managed">{t("shippingModeManaged")}</option>
+                <option value="self_ship">{t("shippingModeSelf")}</option>
+              </NativeSelect>
+              <Button type="submit" variant="outline" className="min-h-11 w-full">
+                {t("applyStatus")}
+              </Button>
+            </fieldset>
+          </form>
+        ) : null}
 
         <section className="mt-4 space-y-2">
           <h3 className="text-sm font-medium">{t("lines")}</h3>
