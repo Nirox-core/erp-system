@@ -3,6 +3,7 @@ import { can } from "@/lib/auth/rbac";
 import { listWarehouses } from "@/lib/catalog/queries";
 import { CouriersHub } from "@/components/logistics/couriers-hub";
 import { getCourierCatalog, listCourierConnections } from "@/lib/logistics/queries";
+import { copyableOrigin } from "@/lib/logistics/public-origin";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ export default async function LogisticsCouriersPage() {
     listWarehouses().then((w) => w.map((x) => ({ id: x.id, code: x.code, name: x.name }))),
     getShellData(),
   ]);
-  const publicOrigin = process.env.APP_PUBLIC_URL ?? "";
+  const publicOrigin = await copyableOrigin();
   return (
     <CouriersHub
       connections={connections}

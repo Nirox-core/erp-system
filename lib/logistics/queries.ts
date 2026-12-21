@@ -226,6 +226,17 @@ export async function listDispatchQueue(input: unknown = {}): Promise<Paged<Disp
   });
 }
 
+/** The live shipment of an order, so "Ship / track" opens it instead of a second booking form. */
+export async function getActiveShipmentId(orderId: string): Promise<string | null> {
+  if (!UUID.test(orderId)) return null;
+  return withOrdersRead("logistics.view", async (tx) => {
+    const rows = await tx.execute<{ id: string }>(sql`
+      select id from public.shipments where order_id = ${orderId}::uuid and status not in ('cancelled', 'failed')
+      order by created_at desc limit 1`);
+    return rows[0]?.id ?? null;
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Shipments
 // ---------------------------------------------------------------------------
@@ -509,8 +520,10 @@ export async function getRtoCandidate(awb: string): Promise<RtoCandidateDto | nu
       order_number: string | null;
     }>(sql`
       select s.id, s.awb, s.carrier, s.status, o.id as order_id, coalesce(o.order_number, o.external_order_id) as order_number
-      from public.shipments s join public.orders o on o.tenant_id = s.tenant_id and o.id = s.order_id
-      where s.awb = ${parsed.data}`);
+      from public.shipments s join public.orders o on o.tenant_id = s.tenant_id and o.id = s.order_id and o.deleted_at is null
+      where s.awb = ${parsed.data}
+        -- Multi-carton labels barcode the child AWB; both resolve to the shipment.
+        or exists (select 1 from public.shipment_boxes b where b.tenant_id = s.tenant_id and b.shipment_id = s.id and b.child_awb = ${parsed.data})`);
     const r = rows[0];
     if (!r) return null;
     const items = await tx.execute<{ id: string; sku: string | null; name: string; shipped: string; received: string; remaining: string }>(sql`

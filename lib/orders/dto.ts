@@ -99,6 +99,8 @@ export type OrderDetail = OrderListItem & {
   warehouseId: string | null;
   b2bAccountId: string | null;
   channelConnectionId: string | null;
+  /** Persisted override; null = channel default (see orderShippingMode). */
+  shippingMode: "self_ship" | "marketplace_managed" | null;
   customerPhone: string | null;
   customerEmail: string | null;
   customerTaxId: string | null;

@@ -29,7 +29,7 @@ import {
   type ClaimedJob,
 } from "@/lib/db/sync-worker";
 
-import { trackingUrl } from "@/lib/logistics/routing";
+import { configuredAppOrigin, trackingUrl } from "@/lib/logistics/routing";
 import { uploadMarketplaceDocument } from "@/lib/supabase/storage";
 
 import { runCourierWorker } from "./courier-worker";
@@ -364,7 +364,7 @@ async function runOrderJob(
         externalOrderId: order.external_order_id,
         carrier: order.carrier ?? "Self",
         trackingNumber: order.tracking_number,
-        trackingUrl: ref ? trackingUrl(process.env.APP_PUBLIC_URL, ref.tenantSlug, ref.awb) : null,
+        trackingUrl: ref ? trackingUrl(configuredAppOrigin(process.env.NEXT_PUBLIC_APP_URL, process.env.APP_PUBLIC_URL), ref.tenantSlug, ref.awb) : null,
         shippedAt: order.shipped_at ?? new Date().toISOString(),
       });
       return fromResult(result, log, () => ({}));

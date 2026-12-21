@@ -9,6 +9,7 @@ import {
   createCourierConnectionAction,
   deleteCourierConnectionAction,
   disconnectCourierAction,
+  reconnectCourierAction,
   rotateCourierCredentialsAction,
   rotateCourierWebhookSecretAction,
   testCourierConnectionAction,
@@ -81,7 +82,9 @@ export function CourierConnectionDrawer({
       setProfile(connection.profile);
       setConnMode(connection.sandbox ? "sandbox" : "live");
     }
-  }, [open, mode, catalogEntry, connection, sandboxWorkspace]);
+    // Keyed by ids: router.refresh() hands in new objects, which must not wipe the one-time webhook secret.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, mode, catalogEntry?.id, connection?.id, sandboxWorkspace]);
 
   const sheetKey = mode === "create" ? `new-${catalogEntry?.id ?? "none"}` : (connection?.id ?? "closed");
 
@@ -113,7 +116,7 @@ export function CourierConnectionDrawer({
         });
         if (!res.ok) {
           if (res.fieldErrors) setFieldErrors(res.fieldErrors);
-          setError(message(res));
+          setError(res.error === "duplicate" ? t("connectionExists") : message(res));
           return;
         }
         setNotice(tCommon("saved"));
@@ -183,8 +186,8 @@ export function CourierConnectionDrawer({
           <form onSubmit={onSave} className="mt-4 space-y-3">
             <fieldset disabled={pending} className="space-y-3">
               <div className="space-y-1.5">
-                <Label>{t("ruleCourier")}</Label>
-                <NativeSelect className="min-h-11" value={profile} onChange={(e) => setProfile(e.target.value)}>
+                <Label htmlFor="cc-profile">{t("serviceProfile")}</Label>
+                <NativeSelect id="cc-profile" className="min-h-11" value={profile} onChange={(e) => setProfile(e.target.value)}>
                   {catalogEntry.profiles.map((p) => (
                     <option key={p} value={p}>
                       {p === "b2b_surface" ? t("profileB2b") : t("profileB2c")}
@@ -194,8 +197,8 @@ export function CourierConnectionDrawer({
               </div>
               {catalogEntry.regions.length > 1 ? (
                 <div className="space-y-1.5">
-                  <Label>Region</Label>
-                  <NativeSelect className="min-h-11" value={region} onChange={(e) => setRegion(e.target.value)}>
+                  <Label htmlFor="cc-region">{t("region")}</Label>
+                  <NativeSelect id="cc-region" className="min-h-11" value={region} onChange={(e) => setRegion(e.target.value)}>
                     {catalogEntry.regions.map((r) => (
                       <option key={r} value={r}>{r}</option>
                     ))}
@@ -204,15 +207,15 @@ export function CourierConnectionDrawer({
               ) : null}
               {catalogEntry.id !== "manual_transport" ? (
                 <div className="space-y-1.5">
-                  <Label>Mode</Label>
-                  <NativeSelect className="min-h-11" value={connMode} onChange={(e) => setConnMode(e.target.value as "sandbox" | "live")}>
+                  <Label htmlFor="cc-mode">{t("mode")}</Label>
+                  <NativeSelect id="cc-mode" className="min-h-11" value={connMode} onChange={(e) => setConnMode(e.target.value as "sandbox" | "live")}>
                     <option value="sandbox">{t("modeSandbox")}</option>
                     <option value="live">{t("modeLive")}</option>
                   </NativeSelect>
                 </div>
               ) : null}
               <div className="space-y-1.5">
-                <Label htmlFor="cc-display">Display name</Label>
+                <Label htmlFor="cc-display">{t("displayName")}</Label>
                 <Input id="cc-display" name="displayName" className="min-h-11" />
               </div>
               <div className="space-y-1.5">
@@ -230,7 +233,7 @@ export function CourierConnectionDrawer({
                   <Input id="cc-vol" name="volumetricDivisor" className="min-h-11 tabular-nums" defaultValue={catalogEntry.volumetric.divisor} />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="cc-vol-u">Unit</Label>
+                  <Label htmlFor="cc-vol-u">{t("unit")}</Label>
                   <NativeSelect id="cc-vol-u" name="volumetricUnit" className="min-h-11" defaultValue={catalogEntry.volumetric.unit}>
                     <option value="cm3_per_kg">cm³/kg</option>
                     <option value="in3_per_lb">in³/lb</option>
@@ -265,7 +268,7 @@ export function CourierConnectionDrawer({
             <form onSubmit={onSave} className="space-y-3">
               <fieldset disabled={pending || !canManage} className="space-y-3">
                 <div className="space-y-1.5">
-                  <Label htmlFor="cc-edit-display">Display name</Label>
+                  <Label htmlFor="cc-edit-display">{t("displayName")}</Label>
                   <Input id="cc-edit-display" name="displayName" className="min-h-11" defaultValue={connection.displayName ?? ""} />
                 </div>
                 <div className="space-y-1.5">
@@ -283,7 +286,7 @@ export function CourierConnectionDrawer({
                     <Input id="cc-vol-e" name="volumetricDivisor" className="min-h-11 tabular-nums" defaultValue={connection.volumetricDivisor} />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="cc-vol-eu">Unit</Label>
+                    <Label htmlFor="cc-vol-eu">{t("unit")}</Label>
                     <NativeSelect id="cc-vol-eu" name="volumetricUnit" className="min-h-11" defaultValue={connection.volumetricUnit}>
                       <option value="cm3_per_kg">cm³/kg</option>
                       <option value="in3_per_lb">in³/lb</option>
@@ -342,6 +345,7 @@ export function CourierConnectionDrawer({
                     variant="outline"
                     className="min-h-11 w-full"
                     disabled={pending}
+                    aria-label={t("rotateWebhook")}
                     onClick={() => {
                       if (!connection) return;
                       setError(null);
@@ -401,8 +405,11 @@ export function CourierConnectionDrawer({
                         connectionId: connection.id,
                         expectedUpdatedAt: connection.updatedAt,
                       });
-                      if (!res.ok) setError(message(res));
-                      else {
+                      if (!res.ok) {
+                        if (res.detail === "shipments_open") setError(t("shipmentsOpen"));
+                        else if (res.detail === "jobs_in_progress") setError(t("jobsInProgress"));
+                        else setError(message(res));
+                      } else {
                         router.refresh();
                         onClose();
                       }
@@ -411,6 +418,26 @@ export function CourierConnectionDrawer({
                 >
                   {t("disconnect")}
                 </Button>
+                {connection.status === "disconnected" && (connection.sandbox || connection.provider === "manual_transport") ? (
+                  <Button
+                    type="button"
+                    className="min-h-11"
+                    disabled={pending}
+                    onClick={() => {
+                      setError(null);
+                      startTransition(async () => {
+                        const res = await reconnectCourierAction({ connectionId: connection.id, expectedUpdatedAt: connection.updatedAt });
+                        if (!res.ok) setError(message(res));
+                        else {
+                          router.refresh();
+                          onClose();
+                        }
+                      });
+                    }}
+                  >
+                    {t("reconnect")}
+                  </Button>
+                ) : null}
                 {connection.status === "disconnected" ? (
                   <Button
                     type="button"

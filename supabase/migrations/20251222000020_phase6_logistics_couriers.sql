@@ -1140,6 +1140,9 @@ BEGIN
   ELSIF v_route = 'manual' THEN
     v_provider := 'manual_transport';
     v_status := 'created';
+    IF v_freight IS NOT NULL AND coalesce(app.current_role(), '') NOT IN ('tenant_admin', 'operations_manager') THEN
+      RAISE EXCEPTION 'freight cost is restricted' USING ERRCODE = '42501';
+    END IF;
     v_carrier := nullif(pg_catalog.btrim(p->>'transporter_name'), '');
     IF v_carrier IS NULL THEN
       RAISE EXCEPTION 'transporter name required' USING ERRCODE = '22023', DETAIL = 'transporter_name';
@@ -1517,6 +1520,12 @@ BEGIN
   IF NOT v_s.sandbox AND v_s.route <> 'manual' THEN
     RAISE EXCEPTION 'live shipments are updated by the carrier' USING ERRCODE = 'OM061', DETAIL = 'live_shipment';
   END IF;
+  -- Confirming a return, or closing an open delivery case, is the NDR desk's decision (rpc_ndr_action).
+  IF p_status = 'rto_in_transit' OR (p_status IN ('delivered', 'rto_delivered') AND EXISTS (
+       SELECT 1 FROM public.ndr_cases n WHERE n.tenant_id = v_tenant AND n.shipment_id = v_s.id
+         AND n.status IN ('open', 'action_requested', 'action_submitted'))) THEN
+    PERFORM app.require_role_locked(ARRAY['tenant_admin', 'operations_manager']);
+  END IF;
   IF app.shipment_apply_event(v_tenant, v_s.id, jsonb_build_object('status', p_status, 'event_code', p_status, 'location', p_location,
        'reason_code', p_reason_code, 'dedupe_key', 'user:' || p_idempotency_key),
        CASE WHEN v_s.sandbox THEN 'sandbox' ELSE 'manual' END) <> 'applied' THEN
@@ -1634,7 +1643,7 @@ BEGIN
       DETAIL = CASE WHEN v_s.status = 'rto_received' THEN 'already_received' ELSE 'not_in_rto' END;
   END IF;
   SELECT o.id, o.status, o.warehouse_id, o.source, o.channel_connection_id INTO v_o FROM public.orders o
-  WHERE o.tenant_id = v_tenant AND o.id = v_s.order_id FOR UPDATE;
+  WHERE o.tenant_id = v_tenant AND o.id = v_s.order_id AND o.deleted_at IS NULL FOR UPDATE;
   IF NOT FOUND OR v_o.status NOT IN ('shipped', 'delivered') OR v_o.warehouse_id IS NULL THEN
     RAISE EXCEPTION 'order is not in a returnable state' USING ERRCODE = 'OM065', DETAIL = 'order_status';
   END IF;
@@ -1781,6 +1790,11 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.sync_jobs j WHERE j.tenant_id = v_tenant AND j.courier_connection_id = p_connection_id
              AND j.status IN ('queued', 'running') AND j.job_type IN ('shipment_create', 'shipment_cancel', 'pickup_schedule', 'ndr_submit')) THEN
     RAISE EXCEPTION 'courier work is still in progress' USING ERRCODE = 'OM060', DETAIL = 'jobs_in_progress';
+  END IF;
+  -- A booked parcel needs its account for cancellation, tracking and delivery cases.
+  IF EXISTS (SELECT 1 FROM public.shipments s WHERE s.tenant_id = v_tenant AND s.courier_connection_id = p_connection_id
+             AND s.route = 'courier' AND s.status NOT IN ('delivered', 'lost', 'rto_received', 'cancelled', 'failed')) THEN
+    RAISE EXCEPTION 'courier still has open shipments' USING ERRCODE = 'OM060', DETAIL = 'shipments_open';
   END IF;
   UPDATE public.sync_jobs SET status = 'cancelled', completed_at = pg_catalog.now(), lease_token = NULL, leased_until = NULL,
     last_error_code = 'connection_disconnected'
@@ -2055,6 +2069,11 @@ BEGIN
   v_result := app.shipment_ingest_events(v_tenant, p_connection_id, p_events);
   INSERT INTO public.sync_logs (tenant_id, courier_connection_id, direction, status, event, payload)
   VALUES (v_tenant, p_connection_id, 'inbound', 'success', 'webhook.tracking', v_result);
+  -- Replays and unmatched scans change nothing, so they add no action-log row.
+  IF (v_result->>'applied')::integer > 0 THEN
+    PERFORM app.audit_log_nonsession('webhook', 'webhook.received', 'courier_connection', p_connection_id::text, v_tenant,
+      'Courier tracking update applied', 'success', '{}'::jsonb, '{}'::jsonb, v_result);
+  END IF;
   RETURN v_result;
 END;
 $$;
@@ -2091,7 +2110,9 @@ AS $$
   SELECT s.tenant_id, s.id FROM public.tenants t JOIN public.shipments s ON s.tenant_id = t.id
   WHERE t.slug = p_slug AND s.awb = p_awb AND s.public_tracking_revoked_at IS NULL
     AND s.status NOT IN ('pending', 'cancelled', 'failed')
-    AND (s.status NOT IN ('delivered', 'lost', 'rto_received') OR s.updated_at > pg_catalog.now() - interval '90 days');
+    -- Measured from when the journey ended: later label / tracking syncs touch the row but must not revive a link.
+    AND (s.status NOT IN ('delivered', 'lost', 'rto_delivered', 'rto_received')
+         OR coalesce(s.rto_received_at, s.delivered_at, s.status_event_at, s.created_at) > pg_catalog.now() - interval '90 days');
 $$;
 
 -- An AWB is guessable, so nothing here identifies the buyer: the city is masked, and carrier free
@@ -2116,14 +2137,15 @@ BEGIN
   PERFORM pg_catalog.set_config('app.public_link_tenant', v_ref.tenant_id::text, true);
   RETURN (
     SELECT jsonb_build_object(
-      'awb', s.awb, 'carrier', s.carrier, 'status', s.status, 'estimated_delivery_at', s.estimated_delivery_at,
+      -- A local transporter's name is typed by staff and may name a driver, so it is not published.
+      'awb', s.awb, 'carrier', CASE WHEN s.route <> 'manual' THEN s.carrier END, 'status', s.status, 'estimated_delivery_at', s.estimated_delivery_at,
       'delivered_at', s.delivered_at, 'box_count', s.box_count, 'sandbox', s.sandbox,
       'destination', jsonb_build_object(
         'city', CASE WHEN nullif(s.dest_city, '') IS NOT NULL THEN pg_catalog.left(s.dest_city, 2) || '•••' END,
         'region', s.dest_region, 'country', s.dest_country),
       'seller', jsonb_build_object('name', t.name, 'accent_color', t.accent_color, 'support_email', t.support_email, 'support_phone', t.support_phone),
       'events', (SELECT coalesce(jsonb_agg(jsonb_build_object('status', e.status, 'at', e.event_at,
-          'location', CASE WHEN e.status IN ('picked_up', 'in_transit', 'rto_in_transit') AND e.location !~ '[0-9]{4,}' AND e.location !~ '@'
+          'location', CASE WHEN e.source <> 'manual' AND e.status IN ('picked_up', 'in_transit', 'rto_in_transit') AND e.location !~ '[0-9]{4,}' AND e.location !~ '@'
                            THEN pg_catalog.left(e.location, 60) END)
           ORDER BY e.event_at, e.seq), '[]'::jsonb)
         FROM (SELECT x.* FROM public.tracking_events x WHERE x.tenant_id = s.tenant_id AND x.shipment_id = s.id AND x.status IS NOT NULL
@@ -2242,6 +2264,8 @@ GRANT EXECUTE ON FUNCTION app.shipment_apply_job_result(uuid, uuid, text, jsonb,
   app.shipment_job_payload(uuid, uuid, jsonb), app.shipment_ingest_events(uuid, uuid, jsonb) TO sync_runner;
 GRANT EXECUTE ON FUNCTION app.public_tracking_resolve(text, text) TO ledger_writer;
 GRANT EXECUTE ON FUNCTION app.public_tracking_get(text, text) TO audit_writer;
+-- Signed courier webhooks log their own state changes (the function refuses tenant requests).
+GRANT EXECUTE ON FUNCTION app.audit_log_nonsession(text, text, text, text, uuid, text, text, jsonb, jsonb, jsonb, uuid) TO sync_runner;
 
 -- ===========================================================================
 -- Table privileges + RLS

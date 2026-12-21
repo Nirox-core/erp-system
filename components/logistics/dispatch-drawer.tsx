@@ -64,7 +64,7 @@ export function DispatchDrawer({
   const idem = useRef(newIdempotencyKey());
   const sheetKey = order?.id ?? "closed";
 
-  const mode = queueHints?.shippingMode ?? orderShippingMode({ source: order.source, channel: order.channel, shippingMode: null });
+  const mode = queueHints?.shippingMode ?? orderShippingMode(order);
   const marketplaceManaged = mode === "marketplace_managed";
 
   function shop() {
@@ -88,6 +88,13 @@ export function DispatchDrawer({
     });
   }
 
+  /** Quotes belong to the cartons they were priced for. */
+  function changeBoxes(next: BoxDraft[]) {
+    setBoxes(next);
+    setRates(null);
+    setSelected(null);
+  }
+
   function book() {
     if (!canDispatch) return;
     setError(null);
@@ -107,12 +114,12 @@ export function DispatchDrawer({
       }
       const res = await createShipmentAction({
         orderId: order.id,
-        boxes: boxes.map((b) => ({ ...b, contents: [] })),
+        boxes: marketplaceManaged ? [] : boxes.map((b) => ({ ...b, contents: [] })),
         weightUnit,
         dimensionUnit,
         labelFormat: (String(extra.get("labelFormat") ?? "thermal_4x6")) as "thermal_4x6" | "a4",
-        courierConnectionId: manualMode ? null : (selected?.connectionId ?? null),
-        serviceCode: manualMode ? null : (selected?.serviceCode ?? null),
+        courierConnectionId: manualMode || marketplaceManaged ? null : (selected?.connectionId ?? null),
+        serviceCode: manualMode || marketplaceManaged ? null : (selected?.serviceCode ?? null),
         manual: manualMode
           ? {
               transporterName: String(extra.get("transporterName") ?? ""),
@@ -145,13 +152,19 @@ export function DispatchDrawer({
         </SheetHeader>
         <div className="mt-2 flex flex-wrap gap-2">
           <ShippingModeBadge mode={mode} />
-          {order.stockShort ? <Alert variant="destructive" className="py-1 text-xs">{t("colStatus")}: stock short</Alert> : null}
+          {order.stockShort ? <Alert variant="destructive" className="py-1 text-xs">{t("stockShort")}</Alert> : null}
         </div>
         {marketplaceManaged ? (
-          <Alert className="mt-3">{t("routeMarketplace")}</Alert>
+          <Alert className="mt-3">{t("marketplaceHint")}</Alert>
         ) : null}
         {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
         {notice ? <Alert variant="success" className="mt-3">{notice}</Alert> : null}
+
+        {marketplaceManaged && canDispatch ? (
+          <Button type="button" className="mt-3 min-h-11 w-full" disabled={pending} onClick={book}>
+            {pending ? tCommon("saving") : t("fetchMarketplaceLabel")}
+          </Button>
+        ) : null}
 
         {!marketplaceManaged ? (
           <>
@@ -161,13 +174,14 @@ export function DispatchDrawer({
                 <BoxRow
                   key={i}
                   box={box}
-                  onChange={(next: BoxDraft) => setBoxes((prev) => prev.map((b, j) => (j === i ? next : b)))}
-                  onRemove={boxes.length > 1 ? () => setBoxes((prev) => prev.filter((_, j) => j !== i)) : undefined}
+                  index={i}
+                  onChange={(next: BoxDraft) => changeBoxes(boxes.map((b, j) => (j === i ? next : b)))}
+                  onRemove={boxes.length > 1 ? () => changeBoxes(boxes.filter((_, j) => j !== i)) : undefined}
                   weightUnit={weightUnit}
                   dimensionUnit={dimensionUnit}
                 />
               ))}
-              <Button type="button" variant="outline" className="min-h-11" onClick={() => setBoxes((b) => [...b, { weight: "1", length: "20", width: "15", height: "10" }])}>
+              <Button type="button" variant="outline" className="min-h-11" onClick={() => changeBoxes([...boxes, { weight: "1", length: "20", width: "15", height: "10" }])}>
                 {t("addBox")}
               </Button>
             </section>
@@ -196,6 +210,7 @@ export function DispatchDrawer({
                       <button
                         type="button"
                         className={`w-full rounded-md border p-3 text-left text-sm ${selected?.connectionId === opt.connectionId && selected?.serviceCode === opt.serviceCode ? "border-primary bg-muted" : ""}`}
+                        aria-pressed={selected?.connectionId === opt.connectionId && selected?.serviceCode === opt.serviceCode}
                         onClick={() => setSelected(opt)}
                       >
                         <div className="flex justify-between gap-2">
@@ -288,12 +303,14 @@ export function DispatchDrawer({
 }
 
 function BoxRow({
+  index,
   box,
   onChange,
   onRemove,
   weightUnit,
   dimensionUnit,
 }: {
+  index: number;
   box: BoxDraft;
   onChange: (b: BoxDraft) => void;
   onRemove?: () => void;
@@ -301,19 +318,33 @@ function BoxRow({
   dimensionUnit: string;
 }) {
   const t = useTranslations("logistics");
+  const fields = [
+    ["weight", `${t("boxWeight")} (${weightUnit})`],
+    ["length", `${t("dim_length")} (${dimensionUnit})`],
+    ["width", `${t("dim_width")} (${dimensionUnit})`],
+    ["height", `${t("dim_height")} (${dimensionUnit})`],
+  ] as const;
   return (
-    <div className="grid gap-2 rounded-md border p-2 sm:grid-cols-4">
-      <Input className="min-h-11 tabular-nums" placeholder={`${t("boxWeight")} (${weightUnit})`} value={box.weight} onChange={(e) => onChange({ ...box, weight: e.target.value })} />
-      <Input className="min-h-11 tabular-nums" placeholder={`L (${dimensionUnit})`} value={box.length} onChange={(e) => onChange({ ...box, length: e.target.value })} />
-      <Input className="min-h-11 tabular-nums" placeholder={`W (${dimensionUnit})`} value={box.width} onChange={(e) => onChange({ ...box, width: e.target.value })} />
-      <div className="flex gap-1">
-        <Input className="min-h-11 tabular-nums" placeholder={`H (${dimensionUnit})`} value={box.height} onChange={(e) => onChange({ ...box, height: e.target.value })} />
-        {onRemove ? (
-          <Button type="button" variant="ghost" className="min-h-11" onClick={onRemove}>
-            ×
-          </Button>
-        ) : null}
+    <div className="flex items-end gap-1 rounded-md border p-2">
+      <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-4">
+        {fields.map(([field, label]) => (
+          <div key={field} className="space-y-1">
+            <Label htmlFor={`box-${index}-${field}`} className="text-xs">{label}</Label>
+            <Input
+              id={`box-${index}-${field}`}
+              inputMode="decimal"
+              className="min-h-11 tabular-nums"
+              value={box[field]}
+              onChange={(e) => onChange({ ...box, [field]: e.target.value })}
+            />
+          </div>
+        ))}
       </div>
+      {onRemove ? (
+        <Button type="button" variant="ghost" className="min-h-11 min-w-11" aria-label={t("removeBox")} onClick={onRemove}>
+          ×
+        </Button>
+      ) : null}
     </div>
   );
 }

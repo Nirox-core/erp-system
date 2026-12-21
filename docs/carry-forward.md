@@ -8,10 +8,6 @@
 ## Before / During Phase 5B (CRM & Quotations)
 - [Due: Launch] [From: Phase 5B Part 1] Confirm with the product owner: custom (non-catalog) quote lines have no cost, so they skip the margin check.
 
-## Before / During Phase 6 (Logistics & Couriers)
-- [Due: Phase 6] [From: Phase 1 audit] Read stored courier credentials through a controlled DB function instead of direct table access.
-- [Due: Phase 6] [From: Phase 1 audit] Look up public `/track/[tenant-slug]/[awb]` links by token/AWB through buyer-safe functions.
-
 ## Before / During Phase 7 (Live Alerts)
 - [Due: Phase 7] [From: Phase 2 audit] Upgrade shared workspace notification read state to per-user read receipts.
 - [Due: Phase 7] [From: Phase 3 Part 1] Deliver low-stock / out-of-stock alerts from `public.stock_alerts` (one open row per warehouse + SKU; dedupe on alert id) through `NotificationAdapter`.
@@ -107,3 +103,16 @@
 - [Due: Launch] [From: Phase 6 Part 1] `/track` and courier-webhook limits are per server instance; add a shared or edge limit.
 - [Due: Launch] [From: Phase 6 Part 1] Document `COURIER_LIVE_ENABLED`, `APP_PUBLIC_URL` and `COURIER_TRACKING_POLL_SECONDS` with the other environment variables.
 - [Due: Launch] [From: Phase 6 Part 1] Confirm with the product owner: warehouse staff see which rate is cheapest but no amounts, and viewers see the COD amount of a shipment.
+- [Due: Launch] [From: Phase 6] Manifests list: show aggregate box count / total weight and group by pickup slot (`ManifestDto` carries neither yet).
+- [Due: Launch] [From: Phase 6] Add URL pagination to Manifests and the NDR desk beyond the first 50 rows.
+- [Due: Launch] [From: Phase 6] Dispatch drawer: pre-fill carton contents with `orderItemId` / quantity so multi-box shipments split items without manual entry (today cartons are weight/size only, contents are sent empty).
+- [Due: Launch] [From: Phase 6] Replace the raw ISO text prompt for "Schedule pickup" with a date-time picker in the tenant time zone.
+- [Due: Launch] [From: Phase 6] No UI or RPC revokes a public tracking link (`public_tracking_revoked_at` is never set); add a "Disable tracking link" action with an audit row.
+- [Due: Launch] [From: Phase 6] Logistics UI polish: drawer `router.push(..., { scroll: false })`; order drawer duplicate "Update status" buttons and plain `<a>` for Ship / track; a bad `orderId` / `shipmentId` replaces the whole page instead of the drawer; `loading.tsx` for manifests / ndr / rto; descriptive empty states instead of a bare "—"; confirm dialog before manifest handover; header sorting, column menu and carrier filter on the shipments table; "Add courier" always opens the first provider.
+- [Due: Launch] [From: Phase 6] Logistics i18n polish: courier credential field keys, order channel option labels, kg units, INR fallback and UTC-fixed dates in `courier-connection-drawer.tsx` / `couriers-hub.tsx` still bypass `messages/en.json` or the tenant locale and time zone; replace `window.confirm` / `window.prompt` with accessible dialogs; 44px checkboxes; Sandbox badge should not use `Alert`.
+- [Due: Launch] [From: Phase 6] Bulk dispatch uses one hard-coded carton (30 x 25 x 15 cm editable only per run); derive cartons from product dimensions or saved carton presets.
+- [Due: Launch] [From: Phase 6] Signed webhooks for a live courier account are rejected while its connection is in `error`; decide whether deliveries should still be recorded so a tracking gap does not follow a bad-credential outage.
+- [Due: Launch] [From: Phase 6] Audit hardening: a warehouse user can still record `rto_delivered` on a sandbox / manual shipment with no open NDR case; require manager roles for every return status. Also write stock-affecting `courier_job_finish` outcomes to `audit_logs` (today only `sync_logs`), and mask street-like text in public tracking locations from non-manual sources.
+- [Due: Launch] [From: Phase 6] The disconnect message for open courier jobs reads "before deleting"; give disconnect and delete separate texts.
+- [Due: Launch] [From: Phase 6] KNOWN BOUNDARY: public `/track` and courier-webhook rate limits are per server instance; the audit coalescing for refused webhooks is per connection per minute (see the shared-limit item above).
+- [Due: Launch] [From: Phase 6] Local E2E on the 7.9 GB laptop: Playwright tracing (`trace: "retain-on-failure"` in `playwright.config.ts`) freezes pages when under ~100 MB RAM is free; run Phase 6 with `--trace off` (all 18 cases pass in under 2 minutes) or keep tracing for CI machines only.

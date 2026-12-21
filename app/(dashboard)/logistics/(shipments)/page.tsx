@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 import { z } from "zod";
@@ -9,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import {
+  getActiveShipmentId,
   getShipmentDetail,
   listDispatchQueue,
   listCourierConnections,
@@ -16,6 +18,7 @@ import {
 } from "@/lib/logistics/queries";
 import { shipmentFiltersSchema } from "@/lib/logistics/schemas";
 import { getOrder } from "@/lib/orders/queries";
+import { copyableOrigin } from "@/lib/logistics/public-origin";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
@@ -43,6 +46,11 @@ export default async function LogisticsShipmentsPage({
     return <Alert variant="destructive">{t("emptyShipments")}</Alert>;
   }
 
+  if (orderId) {
+    const active = await getActiveShipmentId(orderId);
+    if (active) redirect(`/logistics?shipmentId=${active}`);
+  }
+
   let filters;
   try {
     filters = pageFiltersSchema.parse({
@@ -66,7 +74,13 @@ export default async function LogisticsShipmentsPage({
     listShipments(filters),
     canDispatch && filters.view === "dispatch" ? listDispatchQueue(filters) : Promise.resolve({ rows: [], total: 0, page: 1, pageSize: filters.pageSize }),
     getShellData(),
-    canDispatch ? listCourierConnections().catch(() => []) : Promise.resolve([]),
+    canDispatch
+      ? listCourierConnections().catch((err) => {
+          // The list only drives the sandbox button; the page still works without it.
+          console.error("[logistics] courier list failed", err instanceof Error ? err.message : typeof err);
+          return [];
+        })
+      : Promise.resolve([]),
   ]);
 
   const dispatchOrder = orderId && canDispatch ? await getOrder(orderId) : null;
@@ -84,7 +98,7 @@ export default async function LogisticsShipmentsPage({
   const sandboxEnabled = connections.some((c) => c.sandbox && c.status !== "disconnected");
   const weightUnit = (shell.tenant.weightUnit === "lb" ? "lb" : "kg") as "kg" | "lb";
   const dimensionUnit = (shell.tenant.dimensionUnit === "in" ? "in" : "cm") as "cm" | "in";
-  const publicTrackBase = process.env.APP_PUBLIC_URL ?? "";
+  const publicTrackBase = await copyableOrigin();
 
   const historySlot =
     shipmentDetail && shipmentId ? (

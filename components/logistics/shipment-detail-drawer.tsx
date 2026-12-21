@@ -55,14 +55,12 @@ export function ShipmentDetailDrawer({
   const [notice, setNotice] = useState<string | null>(null);
   const [cancelStep, setCancelStep] = useState(false);
   const [labelNotice, setLabelNotice] = useState(false);
-  const idem = useRef(newIdempotencyKey());
+  // Separate keys per operation, each replaced after it succeeds: a later retry must queue new work.
+  const eventKey = useRef(newIdempotencyKey());
+  const cancelKey = useRef(newIdempotencyKey());
 
-  const trackUrl =
-    shipment.trackingPath && publicTrackBase
-      ? `${publicTrackBase.replace(/\/$/, "")}${shipment.trackingPath}`
-      : shipment.trackingPath
-        ? `${typeof window !== "undefined" ? window.location.origin : ""}${shipment.trackingPath}`
-        : null;
+  // The server always supplies a full origin (configured URL, else this request's host).
+  const trackUrl = shipment.trackingPath && publicTrackBase ? `${publicTrackBase}${shipment.trackingPath}` : null;
 
   function copyTrack() {
     if (!trackUrl) return;
@@ -74,7 +72,7 @@ export function ShipmentDetailDrawer({
       <SheetContent key={shipment.id} className="w-full overflow-y-auto sm:max-w-xl">
         <SheetHeader className="pr-14">
           <SheetTitle className="font-mono tabular-nums">{shipment.awb ?? shipment.id.slice(0, 8)}</SheetTitle>
-          <SheetDescription>{shipment.orderNumber ?? t("shipmentDrawer")}</SheetDescription>
+          <SheetDescription className="tabular-nums">{shipment.orderNumber ?? t("shipmentDrawer")}</SheetDescription>
         </SheetHeader>
         <div className="mt-2 flex flex-wrap gap-2">
           <ShipmentStatusBadge status={shipment.status} />
@@ -210,7 +208,7 @@ export function ShipmentDetailDrawer({
           </section>
         ) : null}
 
-        {canDispatch && shipment.sandbox ? (
+        {canDispatch && (shipment.sandbox || shipment.route === "manual") ? (
           <form
             className="mt-4 space-y-2 rounded-md border p-3"
             onSubmit={(e) => {
@@ -225,32 +223,32 @@ export function ShipmentDetailDrawer({
                   status: status as (typeof SIMULATOR_STATUSES)[number],
                   location: String(fd.get("location") ?? "") || null,
                   reasonCode: String(fd.get("reasonCode") ?? "") || null,
-                  idempotencyKey: idem.current,
+                  idempotencyKey: eventKey.current,
                 });
                 if (!res.ok) setError(message(res));
                 else {
-                  idem.current = newIdempotencyKey();
+                  eventKey.current = newIdempotencyKey();
                   router.refresh();
                 }
               });
             }}
           >
-            <p className="text-sm font-medium">{t("sandboxSimulator")}</p>
+            <p className="text-sm font-medium">{shipment.sandbox ? t("sandboxSimulator") : t("updateStatus")}</p>
             <fieldset disabled={pending} className="space-y-2">
-              <NativeSelect name="simStatus" className="min-h-11" defaultValue="picked_up">
+              <NativeSelect aria-label={t("filterStatus")} name="simStatus" className="min-h-11" defaultValue="picked_up">
                 {SIMULATOR_STATUSES.map((s) => (
-                  <option key={s} value={s}>{s}</option>
+                  <option key={s} value={s}>{t(`status.${s}`)}</option>
                 ))}
               </NativeSelect>
-              <Input name="location" className="min-h-11" placeholder="Location" />
+              <Input name="location" className="min-h-11" aria-label={t("eventLocation")} placeholder={t("eventLocation")} />
               <Button type="submit" className="min-h-11 w-full" variant="outline">
-                {t("sandboxSimulator")}
+                {t("updateStatus")}
               </Button>
             </fieldset>
           </form>
         ) : null}
 
-        {canCancel && !["cancelled", "delivered", "rto_received"].includes(shipment.status) ? (
+        {canCancel && !shipment.cancelPending && ["pending", "created", "pickup_scheduled"].includes(shipment.status) ? (
           <form
             className="mt-4 space-y-2"
             onSubmit={(e) => {
@@ -266,10 +264,11 @@ export function ShipmentDetailDrawer({
                   shipmentId: shipment.id,
                   expectedUpdatedAt: shipment.updatedAt,
                   reason: String(fd.get("reason") ?? ""),
-                  idempotencyKey: idem.current,
+                  idempotencyKey: cancelKey.current,
                 });
                 if (!res.ok) setError(message(res));
                 else {
+                  cancelKey.current = newIdempotencyKey();
                   setCancelStep(false);
                   router.refresh();
                 }
@@ -279,8 +278,9 @@ export function ShipmentDetailDrawer({
             <fieldset disabled={pending} className="space-y-2">
               <Label htmlFor="cancel-reason">{t("cancelReason")}</Label>
               <Textarea id="cancel-reason" name="reason" className="min-h-11" required />
+              {cancelStep ? <p className="text-sm text-destructive">{t("cancelConfirm")}</p> : null}
               <Button type="submit" variant="destructive" className="min-h-11 w-full">
-                {cancelStep ? t("cancelShipment") : t("cancelConfirm")}
+                {cancelStep ? t("confirmCancel") : t("cancelShipment")}
               </Button>
             </fieldset>
           </form>

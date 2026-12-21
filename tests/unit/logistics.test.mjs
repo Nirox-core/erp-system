@@ -19,8 +19,9 @@ import {
 } from "../../lib/crypto/aead.ts";
 import { billableWeight, volumetricKg } from "../../lib/logistics/billable-weight.ts";
 import { code128Values, code128Widths } from "../../lib/logistics/code128.ts";
+import { labelOutcome } from "../../lib/logistics/label-response.ts";
 import { renderManifest, renderPackingSlip, renderShippingLabel } from "../../lib/logistics/label.ts";
-import { canChangeShippingMode, orderShippingMode, trackingUrl } from "../../lib/logistics/routing.ts";
+import { canChangeShippingMode, configuredAppOrigin, orderShippingMode, trackingUrl } from "../../lib/logistics/routing.ts";
 import { matchingRules, ruleConditionsSchema } from "../../lib/logistics/rules.ts";
 import { isTrackingLinkShape, toPublicTracking } from "../../lib/logistics/tracking-dto.ts";
 
@@ -238,4 +239,20 @@ test("public tracking DTO drops every field that is not on the allowlist", () =>
   assert.equal(isTrackingLinkShape("acme", "../../etc"), false);
   assert.equal(isTrackingLinkShape("Acme'", "AWB12345"), false);
   assert.equal(isTrackingLinkShape("acme", "AWB12345"), true);
+});
+
+// --- label button and public origin -------------------------------------------
+test("label responses: an opaque redirect or a direct PDF opens, 409 is still generating", () => {
+  assert.equal(labelOutcome({ type: "opaqueredirect", status: 0, ok: false }), "open");
+  assert.equal(labelOutcome({ type: "basic", status: 200, ok: true }), "open");
+  assert.equal(labelOutcome({ type: "basic", status: 409, ok: false }), "pending");
+  for (const status of [401, 403, 404, 500]) assert.equal(labelOutcome({ type: "basic", status, ok: false }), "unavailable");
+});
+
+test("copyable URLs use a full https or local origin, falling back to the next candidate", () => {
+  assert.equal(configuredAppOrigin("https://app.example.com/some/path/", "https://other.example.com"), "https://app.example.com");
+  assert.equal(configuredAppOrigin("", "http://127.0.0.1:3100/"), "http://127.0.0.1:3100");
+  assert.equal(configuredAppOrigin("app.example.com", undefined, "http://localhost:3000"), "http://localhost:3000");
+  assert.equal(configuredAppOrigin("http://app.example.com", "javascript:alert(1)"), undefined);
+  assert.equal(configuredAppOrigin(), undefined);
 });

@@ -170,6 +170,7 @@ type OrderDetailRow = OrderRow & {
   warehouse_id: string | null;
   b2b_account_id: string | null;
   channel_connection_id: string | null;
+  shipping_mode: OrderDetail["shippingMode"];
   customer_phone: string | null;
   customer_email: string | null;
   customer_tax_id: string | null;
@@ -222,7 +223,7 @@ type OrderItemRow = {
 /** Order with lines. Read inside an existing tenant transaction (documents / exports reuse it). */
 export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersReadContext): Promise<OrderDetail | null> {
   const rows = await tx.execute<OrderDetailRow>(sql`
-    select ${ORDER_LIST_COLUMNS}, o.warehouse_id, o.b2b_account_id, o.channel_connection_id, o.customer_phone,
+    select ${ORDER_LIST_COLUMNS}, o.warehouse_id, o.b2b_account_id, o.channel_connection_id, o.shipping_mode, o.customer_phone,
       o.customer_email, o.customer_tax_id, o.billing_address, o.shipping_address, o.place_of_supply,
       o.tax_regime, o.prices_include_tax, o.subtotal::text as subtotal, o.tax_total::text as tax_total,
       o.discount_total::text as discount_total, o.rounding_adjustment::text as rounding_adjustment,
@@ -251,6 +252,7 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
     warehouseId: r.warehouse_id,
     b2bAccountId: r.b2b_account_id,
     channelConnectionId: r.channel_connection_id,
+    shippingMode: r.shipping_mode,
     customerPhone: r.customer_phone,
     customerEmail: r.customer_email,
     customerTaxId: r.customer_tax_id,

@@ -294,6 +294,8 @@ BEGIN
   PERFORM set_config('t6.s2', r->>'shipment_id', true);
   r := app.rpc_shipment_create(public.t6_ship(6, c) || '{"route": "marketplace", "courier_connection_id": null, "boxes": []}', 'p6key-ship-6');
   PERFORM set_config('t6.s6', r->>'shipment_id', true);
+  PERFORM public.t6_fails(format('SELECT app.rpc_shipment_create(%L, ''p6key-ship-3f'')',
+    public.t6_ship(3, c) || '{"route": "manual", "courier_connection_id": null, "transporter_name": "Local Lorry"}'), '42501', 'warehouse staff records manual freight');
   r := app.rpc_shipment_create((public.t6_ship(3, c) - 'quoted_freight') || '{"route": "manual", "courier_connection_id": null, "transporter_name": "Local Lorry",
     "vehicle_number": "MH12AB1234", "lr_number": "LR-9", "eway_bill_number": "123456789012", "eway_bill_valid_until": "2099-01-01T00:00:00Z"}', 'p6key-ship-3');
   IF r->>'status' <> 'created' OR r->>'awb' !~ '^MT[0-9A-F]{12}$' THEN RAISE EXCEPTION 'FAIL: manual transport %', r; END IF;
@@ -429,6 +431,14 @@ BEGIN
 END $$;
 RESET ROLE;
 
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.audit_logs WHERE tenant_id = '16000000-0000-4000-8000-00000000000a' AND action = 'webhook.received'
+      AND entity_id = 'd6000000-0000-4000-8000-000000000001') = 0 THEN
+    RAISE EXCEPTION 'FAIL: applied webhook left no action log';
+  END IF;
+END $$;
+
 -- ---------------------------------------------------------------------------
 -- Public tracking: allowlist only
 -- ---------------------------------------------------------------------------
@@ -482,6 +492,8 @@ BEGIN
   IF c.status <> 'open' OR c.reason_code <> 'customer_unavailable' OR c.attempt_count <> 1 OR c.action_deadline_at IS NULL THEN RAISE EXCEPTION 'FAIL: NDR case %', c; END IF;
   PERFORM set_config('t6.case', c.id::text, true);
   PERFORM public.t6_fails(format('SELECT app.rpc_ndr_action(%L, ''reattempt'', ''{}'', now(), ''p6key-ndr-wh'')', c.id), '42501', 'warehouse staff overrides NDR');
+  PERFORM public.t6_fails(format('SELECT app.rpc_shipment_record_event(%L, ''rto_in_transit'', NULL, NULL, ''p6key-wh-rto'')', current_setting('t6.s1')), '42501', 'warehouse staff confirms a return');
+  PERFORM public.t6_fails(format('SELECT app.rpc_shipment_record_event(%L, ''delivered'', NULL, NULL, ''p6key-wh-dlv'')', current_setting('t6.s1')), '42501', 'warehouse staff closes an open delivery case');
   PERFORM public.t6_fails(format('SELECT app.rpc_rto_receive(%L, ''p6key-rto-early'')', jsonb_build_object('awb', current_setting('t6.awb'), 'items', '[]'::jsonb)), 'OM065', 'receiving a parcel that is not returning', 'not_in_rto');
 END $$;
 RESET ROLE;
@@ -576,6 +588,15 @@ DO $$ BEGIN
   END IF;
 END $$;
 
+SELECT public.t6_none();
+SET LOCAL ROLE sync_worker;
+SELECT public.t6_work();
+RESET ROLE;
+SELECT public.t6_as('26000000-0000-4000-8000-000000000002');
+SET LOCAL ROLE app_runtime;
+SELECT public.t6_fails('SELECT app.rpc_courier_disconnect(''d6000000-0000-4000-8000-000000000001'')', 'OM060', 'disconnect with parcels still moving', 'shipments_open');
+RESET ROLE;
+
 -- ---------------------------------------------------------------------------
 -- Viewer, sales rep, other tenant
 -- ---------------------------------------------------------------------------
@@ -611,6 +632,24 @@ BEGIN
   PERFORM public.t6_fails(format('SELECT app.rpc_shipment_cancel(%L, now(), ''x'', ''p6key-b-cancel'')', current_setting('t6.s1')), 'OM002', 'cancel in another tenant');
   PERFORM public.t6_fails(format('SELECT app.rpc_rto_receive(%L, ''p6key-b-rto'')', jsonb_build_object('awb', current_setting('t6.awb'), 'items', '[]'::jsonb)), 'OM002', 'receive another tenant''s parcel');
   PERFORM public.t6_fails(format('SELECT app.rpc_shipment_create(%L, ''p6key-b-ship'')', public.t6_ship(4, 'd6000000-0000-4000-8000-00000000000b')), 'OM002', 'ship another tenant''s order');
+END $$;
+RESET ROLE;
+
+-- A finished journey's link expires after 90 days, even if the row is touched later.
+SELECT public.t6_none();
+SELECT set_config('t6.awb3', (SELECT awb FROM public.shipments WHERE id = current_setting('t6.s3')::uuid), true);
+SET LOCAL ROLE audit_writer;
+DO $$ BEGIN
+  IF app.public_tracking_get('p6-test-a', current_setting('t6.awb3'))->>'status' IS DISTINCT FROM 'delivered' THEN RAISE EXCEPTION 'FAIL: recent delivery not public'; END IF;
+  IF app.public_tracking_get('p6-test-a', current_setting('t6.awb3'))->>'carrier' IS NOT NULL THEN RAISE EXCEPTION 'FAIL: free-text transporter is public'; END IF;
+END $$;
+RESET ROLE;
+SET LOCAL session_replication_role = replica;
+UPDATE public.shipments SET delivered_at = now() - interval '91 days', updated_at = now() WHERE id = current_setting('t6.s3')::uuid;
+SET LOCAL session_replication_role = origin;
+SET LOCAL ROLE audit_writer;
+DO $$ BEGIN
+  IF app.public_tracking_get('p6-test-a', current_setting('t6.awb3')) IS NOT NULL THEN RAISE EXCEPTION 'FAIL: expired link still resolves'; END IF;
 END $$;
 RESET ROLE;
 

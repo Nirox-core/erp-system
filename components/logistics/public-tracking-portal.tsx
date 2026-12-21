@@ -41,6 +41,7 @@ export function PublicTrackingPortal({
         </div>
       </header>
       <h1 className="mt-6 text-xl font-semibold tracking-tight">{t("title")}</h1>
+      <p role="status" className="mt-2 inline-block rounded-md border px-3 py-1 text-sm font-medium">{eventLabel(t, tracking.status)}</p>
       <dl className="mt-4 space-y-2 text-sm">
         <div className="flex justify-between gap-2">
           <dt className="text-muted-foreground">{t("carrier")}</dt>
@@ -66,7 +67,7 @@ export function PublicTrackingPortal({
       <section className="mt-8" aria-label={t("timeline")}>
         <ol className="flex justify-between gap-1 text-xs">
           {MILESTONES.map((m, i) => (
-            <li key={m} className="flex-1 text-center">
+            <li key={m} className="flex-1 text-center" aria-current={i === activeIndex ? "step" : undefined}>
               <MilestoneDot filled={i <= activeIndex} />
               <span className="mt-1 block">{t(`milestone_${m}`)}</span>
             </li>

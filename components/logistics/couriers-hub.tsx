@@ -3,7 +3,7 @@
 import { Plus } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -54,14 +54,12 @@ export function CouriersHub({
   const openId = searchParams.get("connectionId");
   const createProvider = searchParams.get("provider") as CourierProviderId | null;
 
-  const [drawerCreate, setDrawerCreate] = useState<CourierCatalogEntry | null>(null);
   const byId = useMemo(() => new Map(connections.map((c) => [c.id, c])), [connections]);
   const openConnection = openId ? (byId.get(openId) ?? null) : null;
 
   const catalogById = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
-  const createEntry = canManage
-    ? (drawerCreate ?? (createProvider ? (catalogById.get(createProvider) ?? null) : null))
-    : null;
+  // Derived from the URL only, so browser Back closes the drawer.
+  const createEntry = canManage && createProvider ? (catalogById.get(createProvider) ?? null) : null;
 
   const editCatalog = openConnection ? (catalogById.get(openConnection.provider) ?? null) : null;
 
@@ -73,7 +71,6 @@ export function CouriersHub({
   }
 
   function closeDrawer() {
-    setDrawerCreate(null);
     const next = new URLSearchParams(searchParams.toString());
     next.delete("connectionId");
     next.delete("provider");
@@ -81,7 +78,6 @@ export function CouriersHub({
   }
 
   function startCreate(entry: CourierCatalogEntry) {
-    setDrawerCreate(entry);
     const next = new URLSearchParams(searchParams.toString());
     next.delete("connectionId");
     next.set("provider", entry.id);

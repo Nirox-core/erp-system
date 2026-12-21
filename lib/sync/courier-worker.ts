@@ -291,7 +291,12 @@ export async function runCourierWorker(opts: { limit?: number; tenantId: string 
       else if (status === "queued") summary.retried += 1;
       else summary.failed += 1;
     } catch (err) {
-      if (mapDbError(err) !== "lease_lost") throw err;
+      if (mapDbError(err) !== "lease_lost") {
+        // One job that cannot be finished must not stop the batch; its lease expires and it is retried.
+        console.error(`[courier-worker] job ${job.job_id} could not be finished`, err instanceof Error ? err.name : typeof err);
+        summary.failed += 1;
+        continue;
+      }
       console.warn(`[courier-worker] lease lost for job ${job.job_id}; outcome discarded`);
       summary.leaseLost += 1;
     }

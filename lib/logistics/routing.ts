@@ -16,7 +16,21 @@ export function canChangeShippingMode(order: { source: string; channel: string }
   return order.source === "marketplace" && !ALWAYS_MANAGED.has(order.channel);
 }
 
-/** Branded buyer link for marketplace write-back; null when APP_PUBLIC_URL is not configured. */
+/** Configured public origin (NEXT_PUBLIC_APP_URL, else APP_PUBLIC_URL). Undefined when unset or unusable. */
+export function configuredAppOrigin(...candidates: (string | undefined)[]): string | undefined {
+  for (const value of candidates) {
+    if (!value) continue;
+    try {
+      const url = new URL(value);
+      if (url.protocol === "https:" || url.hostname === "localhost" || url.hostname === "127.0.0.1") return url.origin;
+    } catch {
+      // Not a URL: try the next candidate.
+    }
+  }
+  return undefined;
+}
+
+/** Branded buyer link for marketplace write-back; null when no public origin is configured. */
 export function trackingUrl(baseUrl: string | undefined, slug: string, awb: string): string | null {
   if (!baseUrl) return null;
   let base: URL;
@@ -26,6 +40,6 @@ export function trackingUrl(baseUrl: string | undefined, slug: string, awb: stri
     // Misconfigured base URL: send no link rather than a broken one.
     return null;
   }
-  if (base.protocol !== "https:" && base.hostname !== "localhost") return null;
+  if (base.protocol !== "https:" && base.hostname !== "localhost" && base.hostname !== "127.0.0.1") return null;
   return new URL(`/track/${encodeURIComponent(slug)}/${encodeURIComponent(awb)}`, base).toString();
 }

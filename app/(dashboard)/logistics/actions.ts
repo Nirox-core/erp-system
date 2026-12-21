@@ -334,6 +334,37 @@ export async function disconnectCourierAction(input: z.input<typeof courierRefSc
   }
 }
 
+/** Sandbox and local-transport accounts hold no keys, so reconnecting is a status change. */
+export async function reconnectCourierAction(input: z.input<typeof courierRefSchema>): Promise<ActionResult> {
+  const guard = await guardTenantAction("logistics.couriers", "logistics.courier.reconnect");
+  if (!guard.ok) return guard.failure;
+  const parsed = courierRefSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  try {
+    await withTenant(async (tx) => {
+      const row = await lockCourier(tx, v.connectionId, v.expectedUpdatedAt);
+      if (row.status !== "disconnected" || (!row.sandbox && row.provider !== "manual_transport")) {
+        throw Object.assign(new Error("needs keys"), { code: "OM060", detail: "connection_inactive" });
+      }
+      // The table trigger turns 'pending' into 'sandbox' or 'connected' for these accounts.
+      await tx.execute(sql`update public.courier_connections set status = 'pending' where id = ${v.connectionId}::uuid`);
+      await logAction(tx, {
+        action: AUDIT_ACTIONS.courierConnectionUpdated,
+        entityType: "courier_connection",
+        entityId: v.connectionId,
+        summary: "Reconnected the courier account",
+        before: { status: "disconnected" },
+        after: { status: row.sandbox ? "sandbox" : "connected" },
+      });
+    });
+    refresh();
+    return { ok: true };
+  } catch (err) {
+    return logisticsFailure(err, "courier-reconnect");
+  }
+}
+
 /** Only a disconnected account that no shipment, rule or manifest refers to. */
 export async function deleteCourierConnectionAction(input: z.input<typeof courierRefSchema>): Promise<ActionResult> {
   const guard = await guardTenantAction("logistics.couriers", "logistics.courier.delete");

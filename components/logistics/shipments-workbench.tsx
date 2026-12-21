@@ -9,7 +9,7 @@ import {
 } from "@tanstack/react-table";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useMemo, useState, useTransition } from "react";
+import { useCallback, useMemo, useRef, useState, useTransition } from "react";
 
 import {
   bulkDispatchAction,
@@ -97,7 +97,10 @@ export function ShipmentsWorkbench({
   const [notice, setNotice] = useState<string | null>(null);
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
-  const bulkKey = useMemo(() => newIdempotencyKey(), []);
+  // One key per bulk run: replaced once a run has answered, kept when the request itself failed.
+  const bulkKey = useRef(newIdempotencyKey());
+  const [carton, setCarton] = useState({ length: "30", width: "25", height: "15" });
+  const [failures, setFailures] = useState<string[]>([]);
 
   const orderId = searchParams.get("orderId");
   const shipmentId = searchParams.get("shipmentId");
@@ -132,7 +135,7 @@ export function ShipmentsWorkbench({
             className="size-4"
             checked={table.getIsAllPageRowsSelected()}
             onChange={table.getToggleAllPageRowsSelectedHandler()}
-            aria-label="select all"
+            aria-label={t("selectAll")}
           />
         ),
         cell: ({ row }) => (
@@ -141,7 +144,8 @@ export function ShipmentsWorkbench({
             className="size-4"
             checked={row.getIsSelected()}
             onChange={row.getToggleSelectedHandler()}
-            aria-label="select row"
+            onClick={(e) => e.stopPropagation()}
+            aria-label={t("selectRow")}
           />
         ),
         enableHiding: false,
@@ -154,7 +158,12 @@ export function ShipmentsWorkbench({
       {
         accessorKey: "awb",
         header: t("colAwb"),
-        cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.awb ?? "—"}</span>,
+        // A real button, so the drawer also opens from the keyboard (its click bubbles to the row).
+        cell: ({ row }) => (
+          <button type="button" className="min-h-11 font-mono tabular-nums underline-offset-4 hover:underline">
+            {row.original.awb ?? t("openShipment")}
+          </button>
+        ),
       },
       {
         id: "route",
@@ -172,11 +181,6 @@ export function ShipmentsWorkbench({
         cell: ({ row }) => <span className="tabular-nums">{row.original.billableWeightKg ?? "—"}</span>,
       },
       {
-        id: "freight",
-        header: t("colFreight"),
-        cell: () => (canViewCost ? <span className="tabular-nums">—</span> : null),
-      },
-      {
         accessorKey: "estimatedDeliveryAt",
         header: t("colEdd"),
         cell: ({ row }) => (
@@ -186,7 +190,7 @@ export function ShipmentsWorkbench({
         ),
       },
     ],
-    [canViewCost, locale, t, timeZone]
+    [locale, t, timeZone]
   );
 
   const dispatchColumns = useMemo<ColumnDef<DispatchQueueItem>[]>(
@@ -194,10 +198,10 @@ export function ShipmentsWorkbench({
       {
         id: "select",
         header: ({ table }) => (
-          <input type="checkbox" className="size-4" checked={table.getIsAllPageRowsSelected()} onChange={table.getToggleAllPageRowsSelectedHandler()} />
+          <input type="checkbox" className="size-4" checked={table.getIsAllPageRowsSelected()} onChange={table.getToggleAllPageRowsSelectedHandler()} aria-label={t("selectAll")} />
         ),
         cell: ({ row }) => (
-          <input type="checkbox" className="size-4" checked={row.getIsSelected()} onChange={row.getToggleSelectedHandler()} />
+          <input type="checkbox" className="size-4" checked={row.getIsSelected()} onChange={row.getToggleSelectedHandler()} aria-label={t("selectRow")} />
         ),
       },
       {
@@ -207,7 +211,7 @@ export function ShipmentsWorkbench({
       },
       {
         accessorKey: "channel",
-        header: "Channel",
+        header: t("ruleChannel"),
         cell: ({ row }) => tChannels(channelKey(row.original.channel)),
       },
       {
@@ -326,7 +330,7 @@ export function ShipmentsWorkbench({
             <NativeSelect id="sh-st" name="status" className="min-h-11" defaultValue={filters.status ?? ""}>
               <option value="">—</option>
               {SHIPMENT_STATUSES.map((s) => (
-                <option key={s} value={s}>{s}</option>
+                <option key={s} value={s}>{t(`status.${s}`)}</option>
               ))}
             </NativeSelect>
           </div>
@@ -362,6 +366,7 @@ export function ShipmentsWorkbench({
                 reportError(res);
               } else {
                 setNotice(t("saved"));
+                setRowSelection({});
                 router.refresh();
               }
             });
@@ -377,6 +382,7 @@ export function ShipmentsWorkbench({
                   reportError(res);
                 }
               } else {
+                setRowSelection({});
                 router.refresh();
               }
             });
@@ -392,36 +398,71 @@ export function ShipmentsWorkbench({
         />
       ) : null}
 
+      {failures.length > 0 ? (
+        <Alert variant="destructive">
+          <ul>{failures.map((line) => <li key={line}>{line}</li>)}</ul>
+        </Alert>
+      ) : null}
+
       {canDispatch && filters.view === "dispatch" && selectedOrderIds.length > 0 ? (
-        <Button
-          type="button"
-          className="min-h-11"
-          disabled={pending}
-          onClick={() => {
-            setError(null);
-            startTransition(async () => {
-              const res = await bulkDispatchAction({
-                orderIds: selectedOrderIds,
-                carton: { length: "30", width: "25", height: "15", dimensionUnit: "cm" },
-                labelFormat: "thermal_4x6",
-                idempotencyKey: bulkKey.slice(0, 64),
-              });
-              if (!res.ok) {
-                setError(message(res));
-                reportError(res);
-              } else {
-                setNotice(t("bulkDispatch"));
+        <div className="flex flex-wrap items-end gap-2">
+          <fieldset className="flex flex-wrap items-end gap-2">
+            <legend className="text-sm font-medium">{t("cartonDims")}</legend>
+            {(["length", "width", "height"] as const).map((side) => (
+              <div key={side} className="space-y-1">
+                <Label htmlFor={`bulk-${side}`}>{t(`dim_${side}`)}</Label>
+                <Input
+                  id={`bulk-${side}`}
+                  inputMode="decimal"
+                  className="min-h-11 w-20 tabular-nums"
+                  value={carton[side]}
+                  onChange={(e) => setCarton((c) => ({ ...c, [side]: e.target.value }))}
+                />
+              </div>
+            ))}
+          </fieldset>
+          <Button
+            type="button"
+            className="min-h-11"
+            disabled={pending}
+            onClick={() => {
+              setError(null);
+              setNotice(null);
+              setFailures([]);
+              startTransition(async () => {
+                const res = await bulkDispatchAction({
+                  orderIds: selectedOrderIds,
+                  carton: { ...carton, dimensionUnit: "cm" },
+                  labelFormat: "thermal_4x6",
+                  idempotencyKey: bulkKey.current.slice(0, 64),
+                });
+                if (!res.ok) {
+                  setError(message(res));
+                  reportError(res);
+                  return;
+                }
+                bulkKey.current = newIdempotencyKey();
+                const failed = res.data.filter((r) => !r.ok);
+                setFailures(
+                  failed.map((r) => {
+                    const order = dispatchRows.find((d) => d.orderId === r.orderId)?.orderNumber ?? r.orderId.slice(0, 8);
+                    const reason = r.detail === "weight_missing" ? t("weightMissing") : message({ ok: false, error: r.error ?? "unexpected" } as Parameters<typeof message>[0]);
+                    return `${order}: ${reason}`;
+                  })
+                );
+                setNotice(t("bulkResult", { booked: res.data.length - failed.length, failed: failed.length }));
+                setRowSelection({});
                 router.refresh();
-              }
-            });
-          }}
-        >
-          {t("bulkDispatch")}
-        </Button>
+              });
+            }}
+          >
+            {t("bulkDispatch")}
+          </Button>
+        </div>
       ) : null}
 
       <p className="text-sm text-muted-foreground tabular-nums">
-        {filters.view === "shipments" ? shipmentTotal : dispatchTotal} rows
+        {t("rowCount", { count: filters.view === "shipments" ? shipmentTotal : dispatchTotal })}
       </p>
 
       {filters.view === "shipments" ? (
@@ -438,9 +479,28 @@ export function ShipmentsWorkbench({
         <LogisticsTable
           table={dispatchTable as unknown as ReturnType<typeof useReactTable<ShipmentListItem>>}
           empty={t("emptyDispatch")}
-          onRowClick={() => {}}
         />
       )}
+
+      {(filters.view === "shipments" ? shipmentTotal : dispatchTotal) > filters.pageSize ? (
+        <nav className="flex items-center gap-2" aria-label={t("pagination")}>
+          <Button type="button" variant="outline" className="min-h-11" disabled={filters.page <= 1} onClick={() => pushFilters({ page: filters.page - 1 })}>
+            {t("previousPage")}
+          </Button>
+          <span className="text-sm tabular-nums">
+            {filters.page} / {Math.ceil((filters.view === "shipments" ? shipmentTotal : dispatchTotal) / filters.pageSize)}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11"
+            disabled={filters.page * filters.pageSize >= (filters.view === "shipments" ? shipmentTotal : dispatchTotal)}
+            onClick={() => pushFilters({ page: filters.page + 1 })}
+          >
+            {t("nextPage")}
+          </Button>
+        </nav>
+      ) : null}
 
       {dispatchOrder ? (
         <DispatchDrawer
@@ -529,7 +589,7 @@ function LogisticsTable({
   // TanStack row models for shipments and dispatch share the same render shape.
   table: ReturnType<typeof useReactTable<ShipmentListItem>>;
   empty: string;
-  onRowClick: (id: string) => void;
+  onRowClick?: (id: string) => void;
 }) {
   return (
     <div className="rounded-md border">
@@ -554,8 +614,8 @@ function LogisticsTable({
             table.getRowModel().rows.map((row) => (
               <TableRow
                 key={row.id}
-                className="cursor-pointer"
-                onClick={() => onRowClick(row.id)}
+                className={onRowClick ? "cursor-pointer" : undefined}
+                onClick={onRowClick ? () => onRowClick(row.id) : undefined}
               >
                 {row.getVisibleCells().map((cell) => (
                   <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>

@@ -1,12 +1,17 @@
 "use client";
 
-import { useState, useTransition } from "react";
 import { useTranslations } from "next-intl";
+import { useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { ButtonProps } from "@/components/ui/button";
+import { labelOutcome } from "@/lib/logistics/label-response";
 
-/** Opens label URL; surfaces HTTP 409 (still generating) without throwing. */
+/**
+ * Opens the label route in a new tab. The route answers 409 while the label is still generating,
+ * a PDF for local transport, or a redirect to a signed Storage URL. The probe never follows that
+ * redirect (a cross-origin fetch would hit CORS); the browser follows it as a normal navigation.
+ */
 export function LabelDownloadButton({
   shipmentId,
   hasLabel,
@@ -23,39 +28,42 @@ export function LabelDownloadButton({
 
   function openLabel() {
     setLastError(null);
+    const href = `/logistics/shipments/${shipmentId}/label`;
+    // Opened inside the click so popup blockers allow it; navigated once the probe answers.
+    const tab = window.open("", "_blank");
+    if (tab) tab.opener = null;
+    const fail = (message: string) => {
+      tab?.close();
+      setLastError(message);
+    };
     startTransition(async () => {
-      const href = `/logistics/shipments/${shipmentId}/label`;
       try {
-        const res = await fetch(href, { method: "GET", redirect: "manual", credentials: "same-origin" });
-        if (res.status === 409) {
+        const res = await fetch(href, { method: "GET", redirect: "manual", credentials: "same-origin", cache: "no-store" });
+        const outcome = labelOutcome(res);
+        if (outcome === "open") {
+          if (tab) tab.location.replace(href);
+          else window.location.assign(href);
+          return;
+        }
+        if (outcome === "pending") {
           onPendingMessage();
-          setLastError(t("labelPending"));
+          fail(t("labelPending"));
           return;
         }
-        if (res.status === 302) {
-          const loc = res.headers.get("location");
-          if (loc) window.open(loc, "_blank", "noopener,noreferrer");
-          else window.open(href, "_blank", "noopener,noreferrer");
-          return;
-        }
-        if (res.ok) {
-          window.open(href, "_blank", "noopener,noreferrer");
-          return;
-        }
-        setLastError(t("labelPending"));
+        fail(t("labelUnavailable"));
       } catch (err) {
         console.error("[logistics] label fetch failed", err instanceof Error ? err.message : err);
-        setLastError(t("labelPending"));
+        fail(t("labelUnavailable"));
       }
     });
   }
 
   return (
     <div className="space-y-1">
-      <Button type="button" className="min-h-11" disabled={pending || !hasLabel} onClick={openLabel} {...props}>
+      <Button {...props} type="button" className="min-h-11" disabled={pending || !hasLabel} onClick={openLabel}>
         {t("downloadLabel")}
       </Button>
-      {lastError ? <p className="text-xs text-muted-foreground">{lastError}</p> : null}
+      {lastError ? <p role="status" className="text-xs text-muted-foreground">{lastError}</p> : null}
     </div>
   );
 }

@@ -69,7 +69,9 @@ export function NdrWorkbench({
                     router.push(`/logistics/ndr?${next.toString()}`);
                   }}
                 >
-                  <TableCell className="font-mono tabular-nums">{c.awb ?? "—"}</TableCell>
+                  <TableCell>
+                    <button type="button" className="min-h-11 font-mono tabular-nums underline-offset-4 hover:underline">{c.awb ?? t("openShipment")}</button>
+                  </TableCell>
                   <TableCell className="font-mono tabular-nums">{c.orderNumber ?? "—"}</TableCell>
                   <TableCell className="tabular-nums">{c.attemptCount}</TableCell>
                   <TableCell className="tabular-nums text-muted-foreground">
@@ -119,7 +121,7 @@ function NdrActionDrawer({
           <SheetDescription>{ndrCase.reason ?? ndrCase.reasonCode}</SheetDescription>
         </SheetHeader>
         {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
-        {canMutate ? (
+        {canMutate && ndrCase.status === "open" ? (
           <form
             className="mt-4 space-y-3"
             onSubmit={(e) => {
@@ -165,7 +167,7 @@ function NdrActionDrawer({
             </fieldset>
           </form>
         ) : (
-          <p className="mt-4 text-sm text-muted-foreground">{ndrCase.reason}</p>
+          <p className="mt-4 text-sm text-muted-foreground">{t(`ndrStatus.${ndrCase.status}`)}</p>
         )}
       </SheetContent>
     </Sheet>
@@ -175,8 +177,8 @@ function NdrActionDrawer({
 function NdrActionSelect({ name, label, t }: { name: string; label: string; t: ReturnType<typeof useTranslations> }) {
   return (
     <div className="space-y-1.5">
-      <Label>{label}</Label>
-      <NativeSelect name={name} className="min-h-11" defaultValue="reattempt">
+      <Label htmlFor="ndr-action">{label}</Label>
+      <NativeSelect id="ndr-action" name={name} className="min-h-11" defaultValue="reattempt">
         <option value="reattempt">{t("ndrReattempt")}</option>
         <option value="update_contact">{t("ndrUpdateContact")}</option>
         <option value="confirm_rto">{t("ndrConfirmRto")}</option>

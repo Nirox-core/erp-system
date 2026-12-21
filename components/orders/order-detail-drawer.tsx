@@ -81,7 +81,7 @@ export function OrderDetailDrawer({
     canManage && !order.externalOrderId && order.channel !== "offline_pos" && !["cancelled", "return_rto"].includes(order.status);
   const tags = orderTags(order, nowMs);
   const nextStatuses = isOrderStatus(order.status) ? ORDER_TRANSITIONS[order.status] : [];
-  const shippingMode = orderShippingMode({ source: order.source, channel: order.channel, shippingMode: null });
+  const shippingMode = orderShippingMode(order);
   const showShippingToggle = canManageShippingMode && canChangeShippingMode(order);
 
   const allowed = nextStatuses.filter((status) => {
@@ -214,7 +214,7 @@ export function OrderDetailDrawer({
           >
             <fieldset disabled={pending} className="space-y-2">
               <Label htmlFor="order-ship-mode">{t("shippingMode")}</Label>
-              <NativeSelect id="order-ship-mode" name="shippingMode" className="min-h-11" defaultValue={shippingMode}>
+              <NativeSelect key={shippingMode} id="order-ship-mode" name="shippingMode" className="min-h-11" defaultValue={shippingMode}>
                 <option value="marketplace_managed">{t("shippingModeManaged")}</option>
                 <option value="self_ship">{t("shippingModeSelf")}</option>
               </NativeSelect>

@@ -106,7 +106,7 @@ export function ShippingRuleDrawer({
         <form onSubmit={onSubmit} className="mt-4 space-y-3">
           <fieldset disabled={pending || !canMutate} className="space-y-3">
             <div className="space-y-1.5">
-              <Label htmlFor="rule-name">Name</Label>
+              <Label htmlFor="rule-name">{t("ruleName")}</Label>
               <Input id="rule-name" name="name" className="min-h-11" defaultValue={rule?.name ?? ""} required />
             </div>
             <div className="space-y-1.5">
@@ -125,7 +125,7 @@ export function ShippingRuleDrawer({
                 </option>
                 {connections.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.providerName} · {c.profile} {c.sandbox ? "(sandbox)" : ""}
+                    {c.providerName} · {t(c.profile === "b2b_surface" ? "profileB2b" : "profileB2c")} {c.sandbox ? `(${t("modeSandbox")})` : ""}
                   </option>
                 ))}
               </NativeSelect>
@@ -136,32 +136,32 @@ export function ShippingRuleDrawer({
             </div>
             <div className="rounded-md border p-3 space-y-2">
               <p className="text-sm font-medium">{t("ruleConditions")}</p>
-              <RuleFieldSelect id="rule-ch" name="channel" label="Channel" defaultValue={defaults.channels?.[0] ?? ""}>
-                <option value="">Any</option>
+              <RuleFieldSelect id="rule-ch" name="channel" label={t("ruleChannel")} defaultValue={defaults.channels?.[0] ?? ""}>
+                <option value="">{t("ruleAny")}</option>
                 {ORDER_CHANNELS.map((ch) => (
                   <option key={ch} value={ch}>{ch}</option>
                 ))}
               </RuleFieldSelect>
-              <RuleFieldSelect id="rule-pay" name="paymentType" label="Payment" defaultValue={defaults.paymentTypes?.[0] ?? ""}>
-                <option value="">Any</option>
-                <option value="prepaid">prepaid</option>
-                <option value="cod">cod</option>
-                <option value="credit">credit</option>
+              <RuleFieldSelect id="rule-pay" name="paymentType" label={t("colPayment")} defaultValue={defaults.paymentTypes?.[0] ?? ""}>
+                <option value="">{t("ruleAny")}</option>
+                <option value="prepaid">{t("paymentPrepaid")}</option>
+                <option value="cod">{t("paymentCod")}</option>
+                <option value="credit">{t("paymentCredit")}</option>
               </RuleFieldSelect>
               <RuleFieldSelect
                 id="rule-b2b"
                 name="isB2b"
-                label="B2B"
+                label={t("ruleBuyerType")}
                 defaultValue={defaults.isB2b === undefined ? "" : defaults.isB2b ? "true" : "false"}
               >
-                <option value="">Any</option>
-                <option value="true">B2B only</option>
-                <option value="false">B2C only</option>
+                <option value="">{t("ruleAny")}</option>
+                <option value="true">{t("ruleB2bOnly")}</option>
+                <option value="false">{t("ruleB2cOnly")}</option>
               </RuleFieldSelect>
-              <RuleFieldPair a={{ id: "rule-minw", name: "minWeightKg", label: "Min kg", defaultValue: defaults.minWeightKg }} b={{ id: "rule-maxw", name: "maxWeightKg", label: "Max kg", defaultValue: defaults.maxWeightKg }} />
-              <RuleFieldPair a={{ id: "rule-minv", name: "minOrderValue", label: "Min order value", defaultValue: defaults.minOrderValue }} b={{ id: "rule-maxv", name: "maxOrderValue", label: "Max order value", defaultValue: defaults.maxOrderValue }} />
+              <RuleFieldPair a={{ id: "rule-minw", name: "minWeightKg", label: t("ruleMinWeight"), defaultValue: defaults.minWeightKg }} b={{ id: "rule-maxw", name: "maxWeightKg", label: t("ruleMaxWeight"), defaultValue: defaults.maxWeightKg }} />
+              <RuleFieldPair a={{ id: "rule-minv", name: "minOrderValue", label: t("ruleMinValue"), defaultValue: defaults.minOrderValue }} b={{ id: "rule-maxv", name: "maxOrderValue", label: t("ruleMaxValue"), defaultValue: defaults.maxOrderValue }} />
               <div className="space-y-1.5">
-                <Label htmlFor="rule-country">Country</Label>
+                <Label htmlFor="rule-country">{t("ruleCountry")}</Label>
                 <Input id="rule-country" name="country" className="min-h-11 uppercase" defaultValue={defaults.countries?.[0] ?? ""} maxLength={2} />
               </div>
             </div>

@@ -51,12 +51,15 @@ export function ShippingRulesWorkbench({
   function summarize(conditions: ShippingRuleDto["conditions"]): string {
     const parts: string[] = [];
     if (conditions.channels?.length) parts.push(conditions.channels.join(", "));
-    if (conditions.paymentTypes?.length) parts.push(conditions.paymentTypes.join(", "));
+    if (conditions.paymentTypes?.length) {
+      const names = { prepaid: t("paymentPrepaid"), cod: t("paymentCod"), credit: t("paymentCredit") };
+      parts.push(conditions.paymentTypes.map((p) => names[p]).join(", "));
+    }
     if (conditions.isB2b !== undefined) parts.push(conditions.isB2b ? "B2B" : "B2C");
     if (conditions.minWeightKg || conditions.maxWeightKg) {
       parts.push(`${conditions.minWeightKg ?? "0"}–${conditions.maxWeightKg ?? "∞"} kg`);
     }
-    if (conditions.minOrderValue || conditions.maxOrderValue) parts.push("value band");
+    if (conditions.minOrderValue || conditions.maxOrderValue) parts.push(t("ruleValueBand"));
     if (conditions.countries?.length) parts.push(conditions.countries.join(", "));
     return parts.length ? parts.join(" · ") : t("ruleCatchAll");
   }
@@ -88,6 +91,7 @@ export function ShippingRulesWorkbench({
         t={t}
       />
       <ShippingRuleDrawer
+        key={ruleId ?? (create ? "new" : "closed")}
         open={!!openRule || create}
         rule={openRule}
         connections={connections}
@@ -117,7 +121,7 @@ function RulesTable({
         <TableHeader>
           <TableRow>
             <TableHead className="tabular-nums">{t("rulePriority")}</TableHead>
-            <TableHead>Name</TableHead>
+            <TableHead>{t("ruleName")}</TableHead>
             <TableHead>{t("ruleConditions")}</TableHead>
             <TableHead>{t("ruleCourier")}</TableHead>
             <TableHead>{t("ruleActive")}</TableHead>
@@ -134,7 +138,9 @@ function RulesTable({
             rules.map((r) => (
               <TableRow key={r.id} className="cursor-pointer" onClick={() => onOpen(r.id)}>
                 <TableCell className="font-mono tabular-nums">{r.priority}</TableCell>
-                <TableCell>{r.name}</TableCell>
+                <TableCell>
+                  <button type="button" className="min-h-11 text-left underline-offset-4 hover:underline">{r.name}</button>
+                </TableCell>
                 <TableCell className="max-w-xs truncate text-sm text-muted-foreground">{summarize(r.conditions)}</TableCell>
                 <TableCell className="text-sm">{connLabel(r.courierConnectionId)}</TableCell>
                 <TableCell>{r.isActive ? "✓" : "—"}</TableCell>

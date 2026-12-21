@@ -41,7 +41,7 @@ export function ManifestsWorkbench({
             <TableRow>
               <TableHead>{t("manifestNumber")}</TableHead>
               <TableHead>{t("colCarrier")}</TableHead>
-              <TableHead className="tabular-nums">Shipments</TableHead>
+              <TableHead className="tabular-nums">{t("viewShipments")}</TableHead>
               <TableHead>{t("colStatus")}</TableHead>
               <TableHead />
             </TableRow>
@@ -61,7 +61,7 @@ export function ManifestsWorkbench({
                   <TableCell className="tabular-nums">{m.shipmentCount}</TableCell>
                   <TableCell>
                     <StatusBadge tone={m.status === "handed_over" ? "success" : "neutral"}>
-                      {m.status === "handed_over" ? t("handedOver") : "draft"}
+                      {m.status === "handed_over" ? t("handedOver") : t("manifestDraft")}
                     </StatusBadge>
                   </TableCell>
                   <TableCell className="space-y-1 text-right">
