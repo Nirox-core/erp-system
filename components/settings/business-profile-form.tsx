@@ -3,7 +3,7 @@
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 
 import { updateBusinessProfileAction } from "@/app/(dashboard)/settings/actions";
 import { FieldError } from "@/components/catalog/field-hint";
@@ -29,6 +29,12 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
   const locale = useLocale();
 
   const [expectedUpdatedAt, setExpectedUpdatedAt] = useState(initial.updatedAt);
+  const [expectedTaxUpdatedAt, setExpectedTaxUpdatedAt] = useState(initial.taxProfile?.updatedAt ?? null);
+  // Another save (e.g. Branding) bumps the tenant stamp; follow the server value when props change.
+  useEffect(() => {
+    setExpectedUpdatedAt(initial.updatedAt);
+    setExpectedTaxUpdatedAt(initial.taxProfile?.updatedAt ?? null);
+  }, [initial.updatedAt, initial.taxProfile?.updatedAt]);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
@@ -82,7 +88,7 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
 
     const payload = {
       expectedUpdatedAt,
-      expectedTaxProfileUpdatedAt: initial.taxProfile?.updatedAt ?? null,
+      expectedTaxProfileUpdatedAt: expectedTaxUpdatedAt,
       name: String(fd.get("name") ?? ""),
       legalName: String(fd.get("legalName") ?? "") || null,
       supportEmail: String(fd.get("supportEmail") ?? "") || null,
@@ -98,7 +104,8 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
       weightUnit: String(fd.get("weightUnit") ?? "kg") as "kg" | "lb",
       dimensionUnit: String(fd.get("dimensionUnit") ?? "cm") as "cm" | "in",
       invoiceFooter: String(fd.get("invoiceFooter") ?? "") || null,
-      baseCurrency: String(fd.get("baseCurrency") ?? "USD") as (typeof CURRENCIES)[number],
+      // A disabled (locked) select is not in FormData; send the stored currency, never a default.
+      baseCurrency: String(initial.baseCurrencyLocked ? initial.baseCurrency : (fd.get("baseCurrency") ?? initial.baseCurrency)) as (typeof CURRENCIES)[number],
       tax: {
         taxId: String(fd.get("taxId") ?? "") || null,
         homeRegion: String(fd.get("homeRegion") ?? "") || null,
@@ -125,8 +132,8 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
         return;
       }
       setExpectedUpdatedAt(res.data.updatedAt);
+      setExpectedTaxUpdatedAt(res.data.taxProfileUpdatedAt);
       setSuccess(tCommon("saved"));
-      router.refresh();
     });
   }
 

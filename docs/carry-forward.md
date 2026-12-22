@@ -17,6 +17,13 @@
 - [Due: Phase 8] [From: Phase 6.5 Part 1] Add an audited `super_admin` plan-downgrade path in `/admin` (tenant self-service downgrades are now refused with OM019 by `app.rpc_change_plan`).
 
 ## Before Public Launch / Multi-Instance Deploy
+- [Due: Launch] [From: Phase 6.5] Serialize the base-currency lock against concurrent document inserts (shared advisory lock in the order/invoice/quotation/credit-note insert triggers; today a tenant_admin save racing a first order can slip through).
+- [Due: Launch] [From: Phase 6.5] `rpc_catalog_import`: lock existing SKU rows (`FOR SHARE`) during classification and add a test that soft-deletes a SKU mid-batch.
+- [Due: Launch] [From: Phase 6.5] Catalog import drawer: show errors first / add an errors-only toggle (only the first 50 preview rows render), and use `t.has()` for unknown error codes in import and business-profile forms.
+- [Due: Launch] [From: Phase 6.5] Category combobox a11y: label the trigger (not the hidden search input), add a clear-category option, and remove the button nested in `role=option`.
+- [Due: Launch] [From: Phase 6.5] Product create with image failures reopens in edit mode and drops the queued files; keep the created product id so per-file retry survives, and clear `uploadProgress` on failure.
+- [Due: Launch] [From: Phase 6.5] Product drawer image Retry/Remove buttons are below 44px at 390px; business-profile `FieldError` ids need `aria-invalid`/`aria-describedby`; call `router.refresh()` after My Profile and Branding saves.
+- [Due: Launch] [From: Phase 6.5] Run `VALIDATE CONSTRAINT` on the NOT VALID `legal_name` / `timezone` constraints after checking production rows; consider masking tax IDs in audit values.
 - [Due: Launch] [From: Phase 2 audit] Add a scheduled job to expire trials while exempting Tenant #1 (`Founder/Internal`).
 - [Due: Launch] [From: Phase 2 audit] Move anonymous audit-log rate limiting from per-instance memory to edge/shared storage.
 - [Due: Launch] [From: Action Log review] Add throttling/retention rules so invalid-login and webhook audit writes cannot exhaust storage on free/small database tiers.
@@ -39,7 +46,6 @@
 - [Due: Launch] [From: Phase 4 Part 1] Per-tenant fairness in `app.sync_claim_jobs` (round-robin / per-tenant cap) and channel rate-limit budgets.
 - [Due: Launch] [From: Phase 4 Part 1] Retention/partitioning for `sync_logs` and terminal `sync_jobs` rows.
 - [Due: Launch] [From: Phase 4 Part 1] Background re-wrap of `credentials_ciphertext` to the current key version after `CREDENTIALS_ENCRYPTION_KEY` rotation.
-- [Due: Launch] [From: Phase 4 Part 1] Decide plan-downgrade behaviour when connected channels exceed the new `max_channels` (quota only blocks new inserts today).
 - [Due: Launch] [From: Phase 4 Part 1] Add `CREDENTIALS_ENCRYPTION_KEY*`, `SYNC_WORKER_SECRET`, `SYNC_WORKER_DATABASE_URL`, `MARKETPLACE_LIVE_ENABLED` to `.env.example` (none exists) and schedule the cron that calls `POST /api/sync/worker`.
 - [Due: Launch] [From: Phase 4 Part 3] KNOWN BOUNDARY: client-bundle secret scan of `.next/static` was not run (reading `.next/**` is denied in this environment); only the source boundary was checked (no `NEXT_PUBLIC_` secrets, `server-only` on credential/worker/DB modules). Run `grep` for env names / `aes-256-gcm` in the built client chunks in CI.
 - [Due: Launch] [From: Phase 4 Part 3] Sync worker: claim 1-5 jobs per lease (or add a lease-extend function); today up to 50 jobs share one 120s lease and run serially, so late jobs can lose the lease and repeat a non-idempotent `createListing`.

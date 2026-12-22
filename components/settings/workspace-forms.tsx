@@ -16,9 +16,7 @@ const LOGO_MAX_BYTES = 512 * 1024;
 const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
 
 type Branding = {
-  name: string;
   accentColor: string;
-  invoiceFooter: string;
   quoteFooter: string;
   logoUrl: string | null;
 };
@@ -73,11 +71,7 @@ export function BrandingForm({ initial, canEdit }: { initial: Branding; canEdit:
       <Feedback error={error} success={success} />
       {!canEdit ? <p className="text-sm text-muted-foreground">{t("readOnly")}</p> : null}
       <fieldset disabled={!canEdit || pending} className="space-y-4">
-        <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
-          <div className="space-y-1.5">
-            <Label htmlFor="ws-name">{t("name")}</Label>
-            <Input id="ws-name" name="name" defaultValue={initial.name} minLength={2} maxLength={120} required className="min-h-11" />
-          </div>
+        <div className="grid gap-4">
           <div className="space-y-1.5">
             <Label htmlFor="ws-accent">{t("accentColor")}</Label>
             <div className="flex items-center gap-2">
@@ -136,11 +130,7 @@ export function BrandingForm({ initial, canEdit }: { initial: Branding; canEdit:
           ) : null}
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="ws-invoice-footer">{t("invoiceFooter")}</Label>
-            <Textarea id="ws-invoice-footer" name="invoiceFooter" defaultValue={initial.invoiceFooter} maxLength={1000} rows={3} />
-          </div>
+        <div className="grid gap-4">
           <div className="space-y-1.5">
             <Label htmlFor="ws-quote-footer">{t("quoteFooter")}</Label>
             <Textarea id="ws-quote-footer" name="quoteFooter" defaultValue={initial.quoteFooter} maxLength={1000} rows={3} />

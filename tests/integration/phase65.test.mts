@@ -276,6 +276,25 @@ describe("phase 6.5 part 1", () => {
     assert.equal(reread.address.postalCode, "400069");
     assert.equal(reread.taxProfile?.taxId, "27AABCF1234A1ZE");
     assert.equal(reread.taxProfile?.homeRegion, "27");
+    // Consecutive saves chain on the returned stamps (no false stale, no router.refresh needed).
+    assert.ok(saved.ok);
+    const second = await settings.updateBusinessProfileAction({
+      ...base,
+      expectedUpdatedAt: saved.data.updatedAt,
+      expectedTaxProfileUpdatedAt: saved.data.taxProfileUpdatedAt,
+      supportPhone: "+91 22 5555 0100",
+      tax: { ...base.tax, taxId: "27aabcf1234a1ze", eori: null },
+    });
+    assert.equal(second.ok, true, JSON.stringify(second));
+    assert.ok(second.ok);
+    const third = await settings.updateBusinessProfileAction({
+      ...base,
+      expectedUpdatedAt: second.data.updatedAt,
+      expectedTaxProfileUpdatedAt: second.data.taxProfileUpdatedAt,
+      supportPhone: "+91 22 5555 0101",
+      tax: { ...base.tax, taxId: "27AABCF1234A1ZE" },
+    });
+    assert.equal(third.ok, true, JSON.stringify(third));
     // Stale tab: the old stamp no longer matches.
     const stale = await settings.updateBusinessProfileAction(base);
     assert.equal(stale.ok ? "ok" : stale.error, "stale");

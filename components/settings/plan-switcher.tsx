@@ -101,7 +101,7 @@ export function PlanSwitcher({ plans }: { plans: PlanCardView[] }) {
               <Button
                 type="button"
                 variant={plan.current ? "outline" : "default"}
-                className="mt-4 min-h-11 w-full cursor-pointer"
+                className="mt-4 h-auto min-h-11 w-full cursor-pointer whitespace-normal py-2 text-center"
                 disabled={disabled}
                 title={!plan.canSwitch ? blockedLabel(plan.switchBlockedReason) : undefined}
                 onClick={() => {

@@ -128,16 +128,21 @@ test.describe("action log (/settings/audit-log)", () => {
   });
 
   for (const role of ["sales", "viewer"] as const) {
-    test(`${role}: action log, settings and billing return HTTP 403`, async ({ page, consoleGuard }) => {
+    test(`${role}: action log and billing return HTTP 403`, async ({ page, consoleGuard }) => {
       consoleGuard.allow(/status of 403/);
       await signIn(page, role);
-      for (const path of ["/settings/audit-log", "/settings/billing", "/settings"]) {
+      // /settings itself is open to every member (My Profile); its admin sections stay gated.
+      for (const path of ["/settings/audit-log", "/settings/billing"]) {
         const res = await page.goto(path);
         expect(res?.status(), path).toBe(403);
         await expect(page.getByText("Access denied")).toBeVisible();
         await screenCheck(page);
       }
       expect((await page.request.get("/settings/audit-log/export")).status()).toBe(403);
+      const settings = await page.goto("/settings");
+      expect(settings?.status()).toBe(200);
+      await expect(page.getByLabel("Display name")).toBeVisible();
+      await expect(page.getByText("Business & tax profile")).toHaveCount(0);
     });
   }
 });
@@ -243,10 +248,12 @@ test.describe("onboarding wizard", () => {
     await page.waitForURL(/\/dashboard/, { timeout: 60_000 });
 
     await page.goto("/settings/billing");
-    await expect(page.getByText("Plan changes need live billing")).toBeVisible();
+    await expect(page.getByRole("status").getByText("Plan changes need live billing")).toBeVisible();
     await expect(page.getByText(/requires live Razorpay billing/)).toBeVisible();
     await expect(page.getByText(/create a workspace in Sandbox Mode/)).toBeVisible();
-    await expect(page.getByRole("button", { name: /Switch to Growth/ })).toBeDisabled();
+    // Blocked plans show the reason as the (disabled) button label instead of "Switch to ...".
+    await expect(page.getByRole("button", { name: "Plan changes need live billing" }).first()).toBeDisabled();
+    await expect(page.getByRole("button", { name: /^Switch to / })).toHaveCount(0);
     await screenCheck(page);
   });
 });

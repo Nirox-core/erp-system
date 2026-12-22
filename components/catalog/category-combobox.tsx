@@ -47,7 +47,8 @@ export function CategoryCombobox({
   const normalizedQuery = useMemo(() => normalizeCategory(query), [query]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    // Same whitespace/case folding as the saved value, so "  cat   dog " finds "Cat Dog".
+    const q = (normalizeCategory(query) ?? query.trim()).toLowerCase();
     if (!q) return localOptions;
     return localOptions.filter((c) => c.toLowerCase().includes(q));
   }, [localOptions, query]);
@@ -79,14 +80,17 @@ export function CategoryCombobox({
 
   return (
     <div className="space-y-1.5">
-      <Label htmlFor={inputId}>{label}</Label>
+      <Label htmlFor={`${inputId}-trigger`}>{label}</Label>
       <input type="hidden" name={name} value={value} />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
             type="button"
             variant="outline"
+            id={`${inputId}-trigger`}
             role="combobox"
+            aria-invalid={Boolean(fieldErrors?.length) || undefined}
+            aria-describedby={fieldErrors?.length ? `${inputId}-error` : undefined}
             aria-expanded={open}
             aria-haspopup="listbox"
             aria-controls={`${inputId}-list`}
@@ -104,6 +108,7 @@ export function CategoryCombobox({
               value={query}
               disabled={disabled}
               placeholder={t("categorySearch")}
+              aria-label={t("categorySearch")}
               className="min-h-11"
               autoComplete="off"
               aria-invalid={Boolean(fieldErrors?.length) || tooLong || undefined}
@@ -121,6 +126,17 @@ export function CategoryCombobox({
             />
           </div>
           <ul id={`${inputId}-list`} role="listbox" className="max-h-60 overflow-y-auto p-1 text-sm">
+            {value ? (
+              <li role="presentation">
+                <button
+                  type="button"
+                  className="flex min-h-11 w-full cursor-pointer items-center rounded-md px-2 text-left text-muted-foreground hover:bg-accent"
+                  onClick={() => commit(null)}
+                >
+                  {t("categoryClear")}
+                </button>
+              </li>
+            ) : null}
             {filtered.map((cat) => (
               <li key={cat} role="option" aria-selected={cat === value}>
                 <button

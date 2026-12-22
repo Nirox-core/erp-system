@@ -142,6 +142,7 @@
     "phaseHint": "Arrives in a later release"
   },
   "shell": {
+    "myProfile": "My profile",
     "searchPlaceholder": "Search or jump to…",
     "search": "Search",
     "commandPalette": "Command palette",
@@ -615,6 +616,7 @@
     "qty": "Qty",
     "uploadImage": "Upload image",
     "importCsv": "Import CSV",
+    "categoryClear": "No category",
     "categoryPlaceholder": "Choose or create a category",
     "categorySearch": "Search or type a category",
     "categoryCreate": "Create \"{name}\"",

@@ -165,9 +165,13 @@ export function CatalogImportDrawer({ open, onClose }: { open: boolean; onClose:
           })
         );
       }
+      // Keep the drawer open so the result stays visible; the user closes it (Close resets state).
       router.refresh();
-      reset();
-      onClose();
+      setPreview(null);
+      setFile(null);
+      setIdempotencyKey("");
+      setStep(1);
+      if (fileRef.current) fileRef.current.value = "";
     });
   }
 
@@ -212,7 +216,7 @@ export function CatalogImportDrawer({ open, onClose }: { open: boolean; onClose:
             </section>
           ) : null}
 
-          {step >= 2 ? (
+          {step >= 1 ? (
             <fieldset disabled={pending} className="space-y-3 rounded-md border p-4">
               <h3 className="text-sm font-medium">{t("uploadTitle")}</h3>
               <div className="space-y-1.5">

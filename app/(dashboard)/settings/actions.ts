@@ -26,17 +26,14 @@ import { removeBrandingObject, uploadBrandingObject } from "@/lib/supabase/stora
 const MAX_LOGO_BYTES = 512 * 1024;
 
 const brandingSchema = z.object({
-  name: z.string().trim().min(2).max(120),
   accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
-  invoiceFooter: z.string().trim().max(1000),
   quoteFooter: z.string().trim().max(1000),
   removeLogo: z.boolean(),
 });
 
+// Name and invoice footer are owned by the Business Profile form (single writer per field).
 type BrandingRow = {
-  name: string;
   accent_color: string | null;
-  invoice_footer: string | null;
   quote_footer: string | null;
   logo_path: string | null;
 };
@@ -47,9 +44,7 @@ export async function updateBrandingAction(formData: FormData): Promise<ActionRe
   const { session } = guard;
 
   const parsed = brandingSchema.safeParse({
-    name: formData.get("name"),
     accentColor: formData.get("accentColor"),
-    invoiceFooter: formData.get("invoiceFooter") ?? "",
     quoteFooter: formData.get("quoteFooter") ?? "",
     removeLogo: formData.get("removeLogo") === "on",
   });
@@ -78,7 +73,7 @@ export async function updateBrandingAction(formData: FormData): Promise<ActionRe
   try {
     await withTenant(async (tx) => {
       const rows = await tx.execute<BrandingRow>(sql`
-        select name, accent_color, invoice_footer, quote_footer, logo_path
+        select accent_color, quote_footer, logo_path
         from public.tenants for update
       `);
       const before = rows[0];
@@ -86,18 +81,14 @@ export async function updateBrandingAction(formData: FormData): Promise<ActionRe
       previousLogo = before.logo_path;
       const nextLogo = newLogoPath ?? (v.removeLogo ? null : before.logo_path);
       const after: BrandingRow = {
-        name: v.name,
         accent_color: v.accentColor.toLowerCase(),
-        invoice_footer: v.invoiceFooter || null,
         quote_footer: v.quoteFooter || null,
         logo_path: nextLogo,
       };
       // RLS (tenants_update_own) also requires tenant_admin; tenant id comes from the context.
       const updated = await tx.execute(sql`
         update public.tenants set
-          name = ${after.name},
           accent_color = ${after.accent_color},
-          invoice_footer = ${after.invoice_footer},
           quote_footer = ${after.quote_footer},
           logo_path = ${after.logo_path}
         where id = app.current_tenant_id()
@@ -198,7 +189,7 @@ function configString(config: Record<string, unknown>, key: string): string | nu
  */
 export async function updateBusinessProfileAction(
   input: BusinessProfileUpdateInput
-): Promise<ActionResultWith<{ updatedAt: string }>> {
+): Promise<ActionResultWith<{ updatedAt: string; taxProfileUpdatedAt: string | null }>> {
   const guard = await guardTenantAction("settings.manage", "settings.business_profile");
   if (!guard.ok) return guard.failure;
   const { session } = guard;
@@ -207,7 +198,7 @@ export async function updateBusinessProfileAction(
   const v = parsed.data;
 
   try {
-    const updatedAt = await withTenant(async (tx) => {
+    const result = await withTenant(async (tx) => {
       await requireRoleLocked(tx, ["tenant_admin"]);
       const tenants = await tx.execute<BusinessRow>(sql`
         select updated_at, country_code, name, legal_name, support_email, support_phone, registered_address,
@@ -328,10 +319,21 @@ export async function updateBusinessProfileAction(
           });
         }
       }
-      return updated[0]?.updated_at ?? before.updated_at;
+      let taxUpdatedAt: string | null = null;
+      if (tax) {
+        const t = await tx.execute<{ updated_at: string }>(sql`select updated_at from public.tax_profiles where id = ${tax.id}::uuid`);
+        taxUpdatedAt = t[0]?.updated_at ?? tax.updated_at;
+      }
+      return { updatedAt: updated[0]?.updated_at ?? before.updated_at, taxUpdatedAt };
     });
     revalidatePath("/", "layout");
-    return { ok: true, data: { updatedAt: new Date(updatedAt).toISOString() } };
+    return {
+      ok: true,
+      data: {
+        updatedAt: new Date(result.updatedAt).toISOString(),
+        taxProfileUpdatedAt: result.taxUpdatedAt ? new Date(result.taxUpdatedAt).toISOString() : null,
+      },
+    };
   } catch (err) {
     if (err instanceof ProfileFieldError) return { ok: false, error: "invalid_input", fieldErrors: err.fieldErrors };
     const failure: ActionFailure = catalogFailure(err, "settings-business-profile");

@@ -61,7 +61,7 @@ export default async function WorkspaceSettingsPage() {
             <CardDescription>{t("businessProfile.subtitle")}</CardDescription>
           </CardHeader>
           <CardContent>
-            <BusinessProfileForm key={`${businessProfile.updatedAt}-${businessProfile.taxProfile?.updatedAt ?? "no-tax"}`} initial={businessProfile} />
+            <BusinessProfileForm initial={businessProfile} />
           </CardContent>
         </Card>
       ) : null}
@@ -77,9 +77,7 @@ export default async function WorkspaceSettingsPage() {
               <BrandingForm
                 canEdit={can(session.role, "settings.manage")}
                 initial={{
-                  name: tenant.name,
                   accentColor: (tenant.accentColor ?? DEFAULT_ACCENT).toLowerCase(),
-                  invoiceFooter: tenant.invoiceFooter ?? "",
                   quoteFooter: tenant.quoteFooter ?? "",
                   logoUrl,
                 }}

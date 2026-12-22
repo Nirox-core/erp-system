@@ -112,10 +112,14 @@ export function ProductDrawer({
     for (const item of items) URL.revokeObjectURL(item.previewUrl);
   }, []);
 
+  // The cleanup must see the latest queue, not the empty one captured on first render.
+  const queuedRef = useRef(queuedImages);
   useEffect(() => {
-    return () => revokeQueued(queuedImages);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- revoke only on unmount
-  }, []);
+    queuedRef.current = queuedImages;
+  }, [queuedImages]);
+  useEffect(() => {
+    return () => revokeQueued(queuedRef.current);
+  }, [revokeQueued]);
 
   useEffect(() => {
     if (!open) {
