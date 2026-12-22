@@ -22,10 +22,7 @@ export default async function BillingPage() {
   const provider = PROVIDERS.find((p) => p === sub?.provider) ?? "none";
   const status = STATUSES.find((s) => s === sub?.status);
   const adapter = billingAdapterFor(billing.countryCode, billing.currency ?? "USD");
-  // Phase 2: only the sandbox simulator can complete a switch, and only for Sandbox Mode
-  // workspaces (the database enforces the same rule).
-  const currentIndex = billing.plans.findIndex((p) => p.code === sub?.planCode);
-  const canSwitch = adapter.mode === "sandbox" && billing.sandboxMode;
+  const sandboxCanSwitch = adapter.mode === "sandbox" && billing.sandboxMode;
 
   const usageLabel = (m: UsageMetric) =>
     m.limit === null
@@ -111,7 +108,7 @@ export default async function BillingPage() {
           <h2 id="plans-title" className="text-base font-semibold">
             {t("plans")}
           </h2>
-          {canSwitch ? (
+          {sandboxCanSwitch ? (
             <Alert>{t("sandboxNote", { provider: t(`providerName.${adapter.provider}`) })}</Alert>
           ) : (
             // Not Sandbox Mode (or live env without credentials): say why switching is off and how
@@ -124,14 +121,14 @@ export default async function BillingPage() {
             </Alert>
           )}
           <PlanSwitcher
-            canChange={canSwitch}
-            plans={billing.plans.map((p, index) => ({
+            plans={billing.plans.map((p) => ({
               code: p.code,
               name: p.name,
               priceLabel: p.priceMinor === null ? t("priceUnavailable") : formatMinorUnits(p.priceMinor, billing.currency, locale),
               limitLines: limitLines(p),
               current: p.code === sub?.planCode,
-              downgrade: index < currentIndex,
+              canSwitch: p.canSwitch,
+              switchBlockedReason: p.switchBlockedReason,
             }))}
           />
         </section>

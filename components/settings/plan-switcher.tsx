@@ -8,6 +8,7 @@ import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import type { PlanSwitchBlockedReason } from "@/lib/tenant/plan-rules";
 
 export type PlanCardView = {
   code: string;
@@ -15,12 +16,13 @@ export type PlanCardView = {
   priceLabel: string;
   limitLines: string[];
   current: boolean;
-  /** Lower tier than the current plan (plans are listed in tier order). */
-  downgrade: boolean;
+  canSwitch: boolean;
+  switchBlockedReason: PlanSwitchBlockedReason | null;
 };
 
-export function PlanSwitcher({ plans, canChange }: { plans: PlanCardView[]; canChange: boolean }) {
+export function PlanSwitcher({ plans }: { plans: PlanCardView[] }) {
   const t = useTranslations("billing");
+  const tErrors = useTranslations("errors");
   const tCommon = useTranslations("common");
   const message = useActionMessage();
   const [busy, setBusy] = useState<string | null>(null);
@@ -28,6 +30,23 @@ export function PlanSwitcher({ plans, canChange }: { plans: PlanCardView[]; canC
   const [notice, setNotice] = useState<string | null>(null);
   const [, startTransition] = useTransition();
   const [confirm, setConfirm] = useState<PlanCardView | null>(null);
+
+  function blockedLabel(reason: PlanSwitchBlockedReason | null): string {
+    switch (reason) {
+      case "current":
+        return t("current");
+      case "downgrade_blocked":
+        return tErrors("plan_downgrade_blocked");
+      case "live_billing_required":
+        return t("livePendingTitle");
+      case "platform_managed":
+        return t("platformManagedPlan");
+      case "no_subscription":
+        return t("noSubscriptionPlan");
+      default:
+        return t("choose", { plan: "" });
+    }
+  }
 
   function choose(code: string) {
     setBusy(code);
@@ -48,38 +67,52 @@ export function PlanSwitcher({ plans, canChange }: { plans: PlanCardView[]; canC
         {notice ? <Alert variant="success">{notice}</Alert> : null}
       </div>
       <ul className="grid gap-4 md:grid-cols-3">
-        {plans.map((plan) => (
-          <li
-            key={plan.code}
-            className={
-              plan.current
-                ? "flex flex-col rounded-lg border border-[hsl(var(--tenant-accent))] p-4"
-                : "flex flex-col rounded-lg border p-4"
-            }
-          >
-            <p className="text-sm font-semibold">{plan.name}</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">
-              {plan.priceLabel}
-              <span className="text-sm font-normal text-muted-foreground"> {t("perMonth")}</span>
-            </p>
-            <ul className="mt-3 flex-1 space-y-1 text-sm text-muted-foreground">
-              {plan.limitLines.map((line) => (
-                <li key={line} className="tabular-nums">
-                  {line}
-                </li>
-              ))}
-            </ul>
-            <Button
-              type="button"
-              variant={plan.current ? "outline" : "default"}
-              className="mt-4 min-h-11 w-full cursor-pointer"
-              disabled={!canChange || plan.current || busy !== null}
-              onClick={() => setConfirm(plan)}
+        {plans.map((plan) => {
+          const disabled = !plan.canSwitch || plan.current || busy !== null;
+          const label =
+            plan.current || plan.switchBlockedReason === "current"
+              ? t("current")
+              : !plan.canSwitch
+                ? blockedLabel(plan.switchBlockedReason)
+                : busy === plan.code
+                  ? t("switching")
+                  : t("choose", { plan: plan.name });
+          return (
+            <li
+              key={plan.code}
+              className={
+                plan.current
+                  ? "flex flex-col rounded-lg border border-[hsl(var(--tenant-accent))] p-4"
+                  : "flex flex-col rounded-lg border p-4"
+              }
             >
-              {plan.current ? t("current") : busy === plan.code ? t("switching") : t("choose", { plan: plan.name })}
-            </Button>
-          </li>
-        ))}
+              <p className="text-sm font-semibold">{plan.name}</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums">
+                {plan.priceLabel}
+                <span className="text-sm font-normal text-muted-foreground"> {t("perMonth")}</span>
+              </p>
+              <ul className="mt-3 flex-1 space-y-1 text-sm text-muted-foreground">
+                {plan.limitLines.map((line) => (
+                  <li key={line} className="tabular-nums">
+                    {line}
+                  </li>
+                ))}
+              </ul>
+              <Button
+                type="button"
+                variant={plan.current ? "outline" : "default"}
+                className="mt-4 min-h-11 w-full cursor-pointer"
+                disabled={disabled}
+                title={!plan.canSwitch ? blockedLabel(plan.switchBlockedReason) : undefined}
+                onClick={() => {
+                  if (plan.canSwitch && !plan.current) setConfirm(plan);
+                }}
+              >
+                {label}
+              </Button>
+            </li>
+          );
+        })}
       </ul>
 
       <Dialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
@@ -89,9 +122,10 @@ export function PlanSwitcher({ plans, canChange }: { plans: PlanCardView[]; canC
             {t("confirmBody", { price: confirm?.priceLabel ?? "" })}
           </DialogDescription>
           <ul className="space-y-1 text-sm tabular-nums">
-            {confirm?.limitLines.map((line) => <li key={line}>{line}</li>)}
+            {confirm?.limitLines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
           </ul>
-          {confirm?.downgrade ? <Alert variant="destructive">{t("downgradeWarning")}</Alert> : null}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" className="min-h-11" onClick={() => setConfirm(null)}>
               {tCommon("cancel")}

@@ -21,6 +21,7 @@ import {
   Truck,
   Users,
   Unplug,
+  CircleHelp,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -174,7 +175,18 @@ export function AppShell(props: ShellProps) {
         <div className="flex-1 overflow-y-auto p-2">
           <NavList items={props.navItems} collapsed={collapsed} />
         </div>
-        <div className="border-t p-2">
+        <div className="border-t p-2 space-y-0.5">
+          <Link
+            href="/help"
+            className={cn(
+              "flex min-h-11 lg:min-h-10 w-full items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              collapsed && "justify-center px-0"
+            )}
+            title={tShell("help")}
+          >
+            <CircleHelp className="size-4 shrink-0" aria-hidden="true" />
+            {collapsed ? null : <span>{tShell("help")}</span>}
+          </Link>
           <button
             type="button"
             onClick={toggleCollapsed}
@@ -223,6 +235,13 @@ export function AppShell(props: ShellProps) {
             </span>
           ) : null}
           <SyncStatusPill initial={props.channels} initialHealth={props.syncHealth} nowMs={props.nowMs} />
+          <Link
+            href="/help"
+            className="inline-flex size-11 lg:size-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            aria-label={tShell("help")}
+          >
+            <CircleHelp className="size-5" aria-hidden="true" />
+          </Link>
           <NotificationCenter items={props.notifications} unreadCount={props.unreadCount} nowMs={props.nowMs} />
           <UserMenu email={props.user.email} fullName={props.user.fullName} roleLabel={props.user.roleLabel} />
         </header>

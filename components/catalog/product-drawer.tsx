@@ -3,7 +3,7 @@
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import {
   createProductAction,
@@ -24,7 +24,14 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
+import { CategoryCombobox } from "@/components/catalog/category-combobox";
 import { BARCODE_TYPES, type BarcodeType } from "@/lib/catalog/barcode";
+import {
+  PRODUCT_IMAGE_MAX_BYTES,
+  PRODUCT_IMAGE_MAX_COUNT,
+  PRODUCT_IMAGE_MIME_TYPES,
+  type ProductImageErrorCode,
+} from "@/lib/catalog/images";
 import { StockAdjustSheet } from "@/components/inventory/stock-adjust-sheet";
 import type { CatalogMeta, ProductDetailDTO, StockLevelDTO } from "@/lib/catalog/dto";
 import { fromCm, fromKg, toCm, toKg } from "@/lib/catalog/units";
@@ -49,12 +56,14 @@ export function ProductDrawer({
   historySlot,
   channelsSlot,
   variantParentId,
+  categories,
   onClose,
 }: {
   open: boolean;
   mode: "create" | "edit" | "closed";
   meta: CatalogMeta;
   detail: ProductDetailDTO | null;
+  categories: string[];
   canManage: boolean;
   /** inventory.adjust: shows per-location Adjust on the Inventory tab (first stock for a new SKU). */
   canAdjust: boolean;
@@ -90,6 +99,109 @@ export function ProductDrawer({
   );
   const [adjustRow, setAdjustRow] = useState<StockLevelDTO | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  type QueuedImage = { localId: string; file: File; previewUrl: string; errorCode?: ProductImageErrorCode };
+  const [queuedImages, setQueuedImages] = useState<QueuedImage[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<string | null>(null);
+  const [localCategories, setLocalCategories] = useState(categories);
+
+  useEffect(() => {
+    setLocalCategories(categories);
+  }, [categories]);
+
+  const revokeQueued = useCallback((items: QueuedImage[]) => {
+    for (const item of items) URL.revokeObjectURL(item.previewUrl);
+  }, []);
+
+  useEffect(() => {
+    return () => revokeQueued(queuedImages);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- revoke only on unmount
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      revokeQueued(queuedImages);
+      setQueuedImages([]);
+      setUploadProgress(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset when drawer closes
+  }, [open]);
+
+  const existingImageCount = detail?.images?.length ?? 0;
+  const remainingSlots = Math.max(0, PRODUCT_IMAGE_MAX_COUNT - existingImageCount - queuedImages.length);
+
+  function imageErrorMessage(code: ProductImageErrorCode): string {
+    if (code === "limit_reached") return t("imageErrors.limit_reached", { max: PRODUCT_IMAGE_MAX_COUNT });
+    return t(`imageErrors.${code}`);
+  }
+
+  function validateImageFile(file: File): ProductImageErrorCode | null {
+    if (!PRODUCT_IMAGE_MIME_TYPES.includes(file.type as (typeof PRODUCT_IMAGE_MIME_TYPES)[number])) {
+      return "unsupported_type";
+    }
+    if (file.size > PRODUCT_IMAGE_MAX_BYTES) return "too_large";
+    return null;
+  }
+
+  function queueFiles(files: FileList | File[]) {
+    if (!canManage) return;
+    const list = Array.from(files);
+    const next: QueuedImage[] = [];
+    let slots = remainingSlots;
+    for (const file of list) {
+      if (slots <= 0) break;
+      const code = validateImageFile(file);
+      if (code === "limit_reached" || (existingImageCount + queuedImages.length + next.length >= PRODUCT_IMAGE_MAX_COUNT)) {
+        setError(imageErrorMessage("limit_reached"));
+        break;
+      }
+      if (code) {
+        setError(imageErrorMessage(code));
+        continue;
+      }
+      next.push({ localId: crypto.randomUUID(), file, previewUrl: URL.createObjectURL(file) });
+      slots -= 1;
+    }
+    if (next.length) setQueuedImages((prev) => [...prev, ...next]);
+    if (fileRef.current) fileRef.current.value = "";
+  }
+
+  function removeQueued(localId: string) {
+    setQueuedImages((prev) => {
+      const target = prev.find((i) => i.localId === localId);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((i) => i.localId !== localId);
+    });
+  }
+
+  async function uploadQueuedForProduct(productId: string, queue: QueuedImage[]): Promise<boolean> {
+    if (!queue.length) return true;
+    let index = 0;
+    for (const item of queue) {
+      index += 1;
+      setUploadProgress(t("uploadingImage", { current: index, total: queue.length }));
+      setQueuedImages((prev) => prev.map((q) => (q.localId === item.localId ? { ...q, errorCode: undefined } : q)));
+      const fd = new FormData();
+      fd.set("productId", productId);
+      fd.set("image", item.file);
+      try {
+        const res = await uploadProductImageAction(fd);
+        if (!res.ok) {
+          const code = (res.fieldErrors?.image?.[0] ?? "required") as ProductImageErrorCode;
+          setQueuedImages((prev) => prev.map((q) => (q.localId === item.localId ? { ...q, errorCode: code } : q)));
+          setError(imageErrorMessage(code));
+          return false;
+        }
+        URL.revokeObjectURL(item.previewUrl);
+        setQueuedImages((prev) => prev.filter((q) => q.localId !== item.localId));
+      } catch (err) {
+        console.error("[catalog] image upload failed", err);
+        setError(tErrors("unexpected"));
+        return false;
+      }
+    }
+    setUploadProgress(null);
+    return true;
+  }
 
   const product = detail?.product;
 
@@ -169,6 +281,7 @@ export function ProductDrawer({
     };
 
     startTransition(async () => {
+      const pendingImages = [...queuedImages];
       const result =
         mode === "create"
           ? await createProductAction(payload)
@@ -181,11 +294,31 @@ export function ProductDrawer({
             : { ok: false as const, error: "not_found" as const };
 
       if (result.ok) {
+        if (mode === "create" && "data" in result && result.data?.productId) {
+          const productId = result.data.productId;
+          const uploadsOk = await uploadQueuedForProduct(productId, pendingImages);
+          router.refresh();
+          if (!uploadsOk) {
+            const next = new URLSearchParams();
+            next.set("productId", productId);
+            router.push(`/catalog?${next.toString()}`);
+            setSuccess(t("productSavedImagesPending"));
+            return;
+          }
+          setSuccess(tCommon("saved"));
+          onClose();
+          return;
+        }
+        if (mode === "edit" && product && pendingImages.length > 0) {
+          const uploadsOk = await uploadQueuedForProduct(product.id, pendingImages);
+          router.refresh();
+          if (!uploadsOk) {
+            setSuccess(t("productSavedImagesPending"));
+            return;
+          }
+        }
         setSuccess(tCommon("saved"));
         router.refresh();
-        if (mode === "create" && "data" in result && result.data?.productId) {
-          onClose();
-        }
         return;
       }
       if (result.fieldErrors) {
@@ -199,27 +332,14 @@ export function ProductDrawer({
     });
   }
 
-  function onUploadImage() {
-    const file = fileRef.current?.files?.[0];
-    if (!file || !product) return;
-    const fd = new FormData();
-    fd.set("productId", product.id);
-    fd.set("image", file);
+  function retryQueuedUpload(localId: string) {
+    if (!product) return;
+    const item = queuedImages.find((q) => q.localId === localId);
+    if (!item) return;
     setError(null);
     startTransition(async () => {
-      try {
-        const res = await uploadProductImageAction(fd);
-        if (!res.ok) {
-          setError(message(res));
-          return;
-        }
-        if (fileRef.current) fileRef.current.value = "";
-        router.refresh();
-      } catch (err) {
-        // Framework-level rejection (e.g. body over the Server Action limit) never reaches the action.
-        console.error("[catalog] image upload failed", err);
-        setError(tErrors("unexpected"));
-      }
+      const ok = await uploadQueuedForProduct(product.id, [item]);
+      if (ok) router.refresh();
     });
   }
 
@@ -307,10 +427,23 @@ export function ProductDrawer({
                     <Label htmlFor="pf-brand">{t("fieldBrand")}</Label>
                     <Input id="pf-brand" name="brand" defaultValue={product?.brand ?? ""} className="min-h-11" />
                   </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="pf-category">{t("fieldCategory")}</Label>
-                    <Input id="pf-category" name="category" defaultValue={product?.category ?? ""} className="min-h-11" />
-                  </div>
+                  <CategoryCombobox
+                    id="pf-category"
+                    label={t("fieldCategory")}
+                    name="category"
+                    defaultValue={product?.category}
+                    options={localCategories}
+                    disabled={readOnly}
+                    fieldErrors={fieldErrors.category}
+                    onCreated={(normalized) => {
+                      setLocalCategories((prev) =>
+                        prev.some((c) => c.toLowerCase() === normalized.toLowerCase())
+                          ? prev
+                          : [...prev, normalized].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "accent" }))
+                      );
+                      router.refresh();
+                    }}
+                  />
                 </div>
 
                 <FormSection label={t("sectionBarcode")} />
@@ -505,19 +638,19 @@ export function ProductDrawer({
                   />
                 </div>
 
-                {product && detail?.images ? (
+                {(mode === "create" || (product && detail?.images)) && canManage ? (
                   <>
                     <FormSection label={t("sectionImages")} />
-                    <div className="flex flex-wrap gap-2">
-                      {detail.images.map((img) => (
-                        <div key={img.id} className="relative size-20 overflow-hidden rounded-md border">
-                          {img.url ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={img.url} alt="" className="size-full object-cover" />
-                          ) : (
-                            <span className="flex size-full items-center justify-center text-[10px] text-muted-foreground">?</span>
-                          )}
-                          {canManage ? (
+                    {product && detail?.images ? (
+                      <div className="flex flex-wrap gap-2">
+                        {detail.images.map((img) => (
+                          <div key={img.id} className="relative size-20 overflow-hidden rounded-md border">
+                            {img.url ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={img.url} alt="" className="size-full object-cover" />
+                            ) : (
+                              <span className="flex size-full items-center justify-center text-[10px] text-muted-foreground">?</span>
+                            )}
                             <button
                               type="button"
                               className="absolute inset-x-0 bottom-0 min-h-8 cursor-pointer bg-background/90 text-xs"
@@ -525,18 +658,57 @@ export function ProductDrawer({
                             >
                               {tCommon("remove")}
                             </button>
-                          ) : null}
-                        </div>
-                      ))}
-                    </div>
-                    {canManage ? (
-                      <div className="flex flex-wrap items-end gap-2">
-                        <Input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="min-h-11 max-w-xs" />
-                        <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={onUploadImage} disabled={pending}>
-                          {t("uploadImage")}
-                        </Button>
+                          </div>
+                        ))}
                       </div>
                     ) : null}
+                    {queuedImages.length > 0 ? (
+                      <div className="flex flex-wrap gap-2">
+                        {queuedImages.map((item) => (
+                          <div
+                            key={item.localId}
+                            className="relative size-20 overflow-hidden rounded-md border border-dashed"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={item.previewUrl} alt="" className="size-full object-cover" />
+                            {item.errorCode ? (
+                              <p className="absolute inset-0 flex items-end bg-background/80 p-1 text-[10px] text-destructive">
+                                {imageErrorMessage(item.errorCode)}
+                              </p>
+                            ) : null}
+                            <ImageThumbActions
+                              onRemove={() => removeQueued(item.localId)}
+                              onRetry={item.errorCode && product ? () => retryQueuedUpload(item.localId) : undefined}
+                              removeLabel={tCommon("remove")}
+                              retryLabel={t("retryImage")}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      {t("imageSlots", {
+                        used: existingImageCount + queuedImages.length,
+                        max: PRODUCT_IMAGE_MAX_COUNT,
+                      })}
+                    </p>
+                    {uploadProgress ? <p className="text-sm text-muted-foreground">{uploadProgress}</p> : null}
+                    <div className="flex flex-wrap items-end gap-2">
+                      <Input
+                        ref={fileRef}
+                        type="file"
+                        multiple
+                        accept="image/jpeg,image/png,image/webp"
+                        className="min-h-11 max-w-xs"
+                        disabled={remainingSlots <= 0 || pending}
+                        aria-label={t("pickImages")}
+                        onChange={(e) => {
+                          const picked = e.target.files;
+                          if (picked?.length) queueFiles(picked);
+                        }}
+                      />
+                    </div>
+                    <p className="text-xs text-muted-foreground">{t("imageMultiHint")}</p>
                   </>
                 ) : null}
               </fieldset>
@@ -711,6 +883,31 @@ function BundleEditor({
         {t("addBundleLine")}
       </Button>
       <FieldError id="bundle-errors" messages={fieldErrors} />
+    </div>
+  );
+}
+
+function ImageThumbActions({
+  onRemove,
+  onRetry,
+  removeLabel,
+  retryLabel,
+}: {
+  onRemove: () => void;
+  onRetry?: () => void;
+  removeLabel: string;
+  retryLabel: string;
+}) {
+  return (
+    <div className="absolute inset-x-0 bottom-0 flex min-h-8 bg-background/90">
+      {onRetry ? (
+        <button type="button" className="flex-1 cursor-pointer text-xs" onClick={onRetry}>
+          {retryLabel}
+        </button>
+      ) : null}
+      <button type="button" className="flex-1 cursor-pointer text-xs" onClick={onRemove}>
+        {removeLabel}
+      </button>
     </div>
   );
 }

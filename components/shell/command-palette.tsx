@@ -6,6 +6,7 @@ import {
   Building2,
   ContactRound,
   CreditCard,
+  CircleHelp,
   FileSpreadsheet,
   FileText,
   Kanban,
@@ -172,6 +173,14 @@ export function CommandPalette({
                 </Command.Group>
               ) : null}
               <Command.Group heading={t("groupPreferences")} className="text-xs text-muted-foreground [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5">
+                <Command.Item
+                  value={t("helpGuide")}
+                  className={itemClass}
+                  onSelect={() => run(() => router.push("/help"))}
+                >
+                  <CircleHelp aria-hidden="true" />
+                  <span className="text-foreground">{t("helpGuide")}</span>
+                </Command.Item>
                 <Command.Item
                   value={t("toggleTheme")}
                   className={itemClass}

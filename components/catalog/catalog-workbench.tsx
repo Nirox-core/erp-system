@@ -7,7 +7,7 @@ import {
   type ColumnDef,
   type VisibilityState,
 } from "@tanstack/react-table";
-import { Download, PackagePlus, Trash2 } from "lucide-react";
+import { Download, FileUp, PackagePlus, Trash2 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useMemo, useState, useTransition } from "react";
@@ -34,6 +34,7 @@ import type { ProductDTO, ProductListResult } from "@/lib/catalog/dto";
 import type { ProductListFilters } from "@/lib/catalog/schemas";
 import { formatMoney, formatNumber } from "@/lib/format";
 
+import { CatalogImportDrawer } from "./catalog-import-drawer";
 import { ProductDrawer } from "./product-drawer";
 
 type Facets = { categories: string[]; brands: string[] };
@@ -85,6 +86,7 @@ export function CatalogWorkbench({
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const [actionError, setActionError] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   const currency = list.meta.currency;
 
@@ -265,14 +267,25 @@ export function CatalogWorkbench({
           <p className="text-sm text-muted-foreground">{t("catalogSubtitle")}</p>
         </div>
         {canManage ? (
-          <Button
-            type="button"
-            className="min-h-11 cursor-pointer"
-            onClick={() => pushFilters({ new: "1", productId: undefined })}
-          >
-            <PackagePlus className="size-4" aria-hidden="true" />
-            {t("newProduct")}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11 cursor-pointer"
+              onClick={() => setImportOpen(true)}
+            >
+              <FileUp className="size-4" aria-hidden="true" />
+              {t("importCsv")}
+            </Button>
+            <Button
+              type="button"
+              className="min-h-11 cursor-pointer"
+              onClick={() => pushFilters({ new: "1", productId: undefined })}
+            >
+              <PackagePlus className="size-4" aria-hidden="true" />
+              {t("newProduct")}
+            </Button>
+          </div>
         ) : null}
       </header>
 
@@ -495,12 +508,14 @@ export function CatalogWorkbench({
       </div>
 
       {/* Keyed by target: the drawer's form state (bundle lines, units, alerts) is seeded from `detail`. */}
+      <CatalogImportDrawer open={importOpen} onClose={() => setImportOpen(false)} />
       <ProductDrawer
         key={openNew ? `new-${variantOf ?? ""}` : (openProductId ?? "closed")}
         open={drawerOpen}
         mode={openNew ? "create" : openProductId ? "edit" : "closed"}
         meta={list.meta}
         detail={detail}
+        categories={facets.categories}
         canManage={canManage}
         canAdjust={canAdjust}
         canViewCost={canViewCost}
