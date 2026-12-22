@@ -36,6 +36,7 @@ export function ReturnSheet({ target, onClose }: { target: StockLevelDTO; onClos
           <SheetDescription className="font-mono tabular-nums">{target.sku}</SheetDescription>
         </SheetHeader>
         {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
+        <p className="mt-3 text-xs text-muted-foreground">{t("returnBundleManualHint")}</p>
         <form
           className="mt-4 space-y-3"
           onSubmit={(event) => {

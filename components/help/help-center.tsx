@@ -12,6 +12,7 @@ import type { MembershipRole } from "@/types";
 type GuideId =
   | "businessProfile"
   | "products"
+  | "virtualCombos"
   | "csvImport"
   | "stock"
   | "integrations"
@@ -35,6 +36,7 @@ function guideText(t: ReturnType<typeof useTranslations<"help">>, key: string): 
 const GUIDES: GuideCard[] = [
   { id: "businessProfile", permission: "settings.view", ctaHref: "/settings", ctaPermission: "settings.view", steps: 4 },
   { id: "products", permission: "catalog.view", ctaHref: "/catalog", ctaPermission: "catalog.view", steps: 5 },
+  { id: "virtualCombos", permission: "catalog.view", ctaHref: "/catalog?kind=bundle", ctaPermission: "catalog.view", steps: 5 },
   { id: "csvImport", permission: "catalog.manage", ctaHref: "/catalog/import/sample", ctaPermission: "catalog.manage", steps: 4 },
   { id: "stock", permission: "inventory.view", ctaHref: "/inventory", ctaPermission: "inventory.view", steps: 4 },
   { id: "integrations", permission: "channels.view", ctaHref: "/integrations", ctaPermission: "channels.view", steps: 4 },

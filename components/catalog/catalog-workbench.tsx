@@ -34,6 +34,8 @@ import type { ProductDTO, ProductListResult } from "@/lib/catalog/dto";
 import type { ProductListFilters } from "@/lib/catalog/schemas";
 import { formatMoney, formatNumber } from "@/lib/format";
 
+import { ComboBadge } from "@/components/catalog/combo-badge";
+
 import { CatalogImportDrawer } from "./catalog-import-drawer";
 import { ProductDrawer } from "./product-drawer";
 
@@ -146,7 +148,7 @@ export function CatalogWorkbench({
         header: t("colKind"),
         cell: ({ row }) => {
           const p = row.original;
-          if (p.isBundle) return <StatusBadge tone="info">{t("kindBundle")}</StatusBadge>;
+          if (p.isBundle) return <ComboBadge />;
           if (p.variantOf) return <StatusBadge tone="neutral">{t("kindVariant")}</StatusBadge>;
           return <StatusBadge tone="neutral">{t("kindSimple")}</StatusBadge>;
         },
@@ -155,7 +157,14 @@ export function CatalogWorkbench({
         id: "available",
         header: t("colAvailable"),
         cell: ({ row }) => (
-          <span className="tabular-nums">{formatNumber(row.original.stock.available, locale)}</span>
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="tabular-nums">{formatNumber(row.original.stock.available, locale)}</span>
+            {row.original.isBundle ? (
+              <span className="text-xs text-muted-foreground" title={t("virtualAvailability")}>
+                {t("virtualAvailabilityShort")}
+              </span>
+            ) : null}
+          </span>
         ),
       },
       {

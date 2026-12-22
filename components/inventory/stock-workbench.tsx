@@ -26,7 +26,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import type { StockLevelDTO, StockLevelListResult, WarehouseDTO } from "@/lib/catalog/dto";
+import { ComboBadge } from "@/components/catalog/combo-badge";
+import type { ProductDTO, StockLevelDTO, StockLevelListResult, WarehouseDTO } from "@/lib/catalog/dto";
 import type { StockLevelFilters } from "@/lib/catalog/schemas";
 import { formatNumber } from "@/lib/format";
 
@@ -40,6 +41,7 @@ type UsageHint = { used: number; limit: number | null } | null;
 
 export function StockWorkbench({
   list,
+  virtualCombos,
   warehouses,
   filters,
   canAdjust,
@@ -51,6 +53,8 @@ export function StockWorkbench({
   binsByWarehouse,
 }: {
   list: StockLevelListResult;
+  /** Virtual combo SKUs (no stock_balances rows) with buildable availability totals. */
+  virtualCombos: ProductDTO[];
   warehouses: WarehouseDTO[];
   filters: StockLevelFilters;
   canAdjust: boolean;
@@ -216,6 +220,52 @@ export function StockWorkbench({
         canManage={canManageLocations}
         usage={warehouseUsage}
       />
+
+      {virtualCombos.length > 0 ? (
+        <section className="space-y-2 rounded-md border p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-medium">{t("virtualCombosTitle")}</h2>
+            <ComboBadge />
+          </div>
+          <p className="text-xs text-muted-foreground">{t("virtualCombosHint")}</p>
+          <div className="overflow-x-auto rounded-md border">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b text-left text-xs text-muted-foreground">
+                  <th className="p-2">{t("colSku")}</th>
+                  <th className="p-2">{t("colName")}</th>
+                  <th className="p-2 tabular-nums">{t("colAvailable")}</th>
+                  <th className="p-2">{t("colActions")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {virtualCombos.map((p) => (
+                  <tr key={p.id} className="border-b">
+                    <td className="p-2 font-mono tabular-nums">{p.sku}</td>
+                    <td className="p-2">{p.name}</td>
+                    <td className="p-2">
+                      <span className="tabular-nums">{formatNumber(p.stock.available, locale)}</span>
+                      <span className="ml-2 text-xs text-muted-foreground">{t("virtualAvailabilityShort")}</span>
+                    </td>
+                    <td className="p-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="min-h-11 cursor-pointer"
+                        title={t("bundleStockDerivedHint")}
+                        onClick={() => router.push(`/catalog?productId=${p.id}`)}
+                      >
+                        {t("openProduct")}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
 
       <form
         className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-2 lg:grid-cols-4"

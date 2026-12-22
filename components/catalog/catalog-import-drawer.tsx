@@ -73,9 +73,10 @@ export function CatalogImportDrawer({ open, onClose }: { open: boolean; onClose:
     }
   }
 
-  function mapRowError(field: string, code: string) {
+  function mapRowError(field: string, code: string, sku?: string) {
     const rowKey = `rowErrors.${code}` as Parameters<typeof tImport>[0];
     try {
+      if (sku) return tImport(rowKey, { sku });
       return tImport(rowKey);
     } catch {
       return `${field}: ${code}`;
@@ -161,6 +162,8 @@ export function CatalogImportDrawer({ open, onClose }: { open: boolean; onClose:
           t("commitSuccess", {
             create: summary.create,
             stockIn: summary.stockIn,
+            bundleCreate: summary.bundleCreate,
+            bundleUpdate: summary.bundleUpdate,
             noop: summary.noop,
           })
         );
@@ -207,6 +210,7 @@ export function CatalogImportDrawer({ open, onClose }: { open: boolean; onClose:
             <section className="space-y-3 rounded-md border p-4">
               <h3 className="text-sm font-medium">{t("sampleTitle")}</h3>
               <p className="text-sm text-muted-foreground">{t("rulesBody")}</p>
+              <p className="text-sm text-muted-foreground">{t("rulesBundle")}</p>
               <Button type="button" variant="outline" className="min-h-11 cursor-pointer" asChild>
                 <a href="/catalog/import/sample">
                   <Download className="size-4" aria-hidden="true" />
@@ -305,6 +309,8 @@ function ImportSummaryPills({
     { key: "totalRows" },
     { key: "create" },
     { key: "stockIn" },
+    { key: "bundleCreate" },
+    { key: "bundleUpdate" },
     { key: "noop" },
     { key: "errors", tone: summary.errors > 0 ? "danger" : undefined },
     { key: "unitsIn" },
@@ -330,16 +336,31 @@ function ImportPreviewRow({
   t,
 }: {
   row: CatalogImportRowResult;
-  mapRowError: (field: string, code: string) => string;
+  mapRowError: (field: string, code: string, sku?: string) => string;
   mapWarning: (code: string) => string;
   t: ReturnType<typeof useTranslations<"catalog.importUi">>;
 }) {
   const actionTone =
-    row.action === "error" ? "danger" : row.action === "create" ? "success" : row.action === "stock_in" ? "info" : "neutral";
+    row.action === "error"
+      ? "danger"
+      : row.action === "create"
+        ? "success"
+        : row.action === "stock_in"
+          ? "info"
+          : row.action === "bundle_update"
+            ? "info"
+            : "neutral";
+  const recipe =
+    row.isBundle && row.bundleItems && row.bundleItems.length > 0
+      ? row.bundleItems.map((item) => t("bundleRecipeLine", { sku: item.sku, qty: item.quantity })).join(", ")
+      : null;
   return (
     <TableRow>
       <TableCell className="tabular-nums">{row.row}</TableCell>
-      <TableCell className="font-mono text-xs tabular-nums">{row.sku || "—"}</TableCell>
+      <TableCell className="font-mono text-xs tabular-nums">
+        <div>{row.sku || "—"}</div>
+        {recipe ? <p className="mt-0.5 font-sans text-[11px] text-muted-foreground">{recipe}</p> : null}
+      </TableCell>
       <TableCell>
         <StatusBadge tone={actionTone}>{t(`action_${row.action}`)}</StatusBadge>
       </TableCell>
@@ -353,7 +374,7 @@ function ImportPreviewRow({
         ))}
         {row.errors.map((e, i) => (
           <p key={`${e.field}-${e.code}-${i}`} className="text-destructive">
-            {mapRowError(e.field, e.code)}
+            {mapRowError(e.field, e.code, e.sku)}
           </p>
         ))}
       </TableCell>

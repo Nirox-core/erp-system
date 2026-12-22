@@ -14,7 +14,9 @@ import {
   type ProductSearchHit,
 } from "@/app/(dashboard)/catalog/actions";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
+import { ComboBadge } from "@/components/catalog/combo-badge";
 import { FieldError } from "@/components/catalog/field-hint";
+import { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS } from "@/lib/catalog/bundle-limits";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
@@ -35,7 +37,7 @@ import {
 import { StockAdjustSheet } from "@/components/inventory/stock-adjust-sheet";
 import type { CatalogMeta, ProductDetailDTO, StockLevelDTO } from "@/lib/catalog/dto";
 import { fromCm, fromKg, toCm, toKg } from "@/lib/catalog/units";
-import { formatNumber } from "@/lib/format";
+import { formatMoney, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean };
@@ -480,7 +482,40 @@ export function ProductDrawer({
 
                 <FormSection label={t("sectionPricing")} />
                 <div className="grid gap-3 sm:grid-cols-3">
-                  {canViewCost ? (
+                  {canViewCost && product?.costVisible ? (
+                    <>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="pf-cost">{t("fieldCost")}</Label>
+                        <Input
+                          id="pf-cost"
+                          name="costPrice"
+                          inputMode="decimal"
+                          defaultValue={product.costPrice ?? ""}
+                          className="min-h-11 tabular-nums"
+                        />
+                      </div>
+                      {product.isBundle && product.componentCost !== null ? (
+                        <div className="space-y-1 sm:col-span-3">
+                          <p className="text-xs text-muted-foreground">
+                            {t("fieldComponentCost")}:{" "}
+                            <span className="tabular-nums font-medium text-foreground">
+                              {formatMoney(product.componentCost, meta.currency, locale)}
+                            </span>
+                          </p>
+                        </div>
+                      ) : null}
+                      {product.isBundle && product.effectiveCost !== null ? (
+                        <div className="space-y-1 sm:col-span-3">
+                          <p className="text-xs text-muted-foreground">
+                            {t("fieldEffectiveCost")}:{" "}
+                            <span className="tabular-nums font-medium text-foreground">
+                              {formatMoney(product.effectiveCost, meta.currency, locale)}
+                            </span>
+                          </p>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : canViewCost ? (
                     <div className="space-y-1.5">
                       <Label htmlFor="pf-cost">{t("fieldCost")}</Label>
                       <Input
@@ -558,13 +593,14 @@ export function ProductDrawer({
                     {t("fieldIsBundle")}
                   </label>
                 ) : product?.isBundle ? (
-                  <StatusBadge tone="info">{t("kindBundle")}</StatusBadge>
+                  <ComboBadge />
                 ) : null}
                 {isBundle && (mode === "create" || (mode === "edit" && canManage)) ? (
                   <BundleEditor
                     lines={bundleItems}
                     known={pickerProducts}
                     components={detail?.bundleItems ?? []}
+                    bundleProductId={product?.id ?? null}
                     onChange={setBundleItems}
                     fieldErrors={fieldErrors.bundleItems}
                   />
@@ -735,60 +771,98 @@ export function ProductDrawer({
 
           {tab === "inventory" && product ? (
             <div className="space-y-3">
-              <p className="text-sm text-muted-foreground">{t("stockByWarehouseHint")}</p>
-              <div className="overflow-x-auto rounded-md border">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b text-left text-xs text-muted-foreground">
-                      <th className="p-2">{t("colWarehouse")}</th>
-                      <th className="p-2 tabular-nums">{t("bucketAvailable")}</th>
-                      <th className="p-2 tabular-nums">{t("bucketReserved")}</th>
-                      <th className="p-2 tabular-nums">{t("bucketDamaged")}</th>
-                      <th className="p-2 tabular-nums">{t("bucketInTransit")}</th>
-                      {canAdjustHere ? <th className="p-2">{t("colActions")}</th> : null}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail?.stockByWarehouse.map((row) => (
-                      <tr key={row.warehouseId} className="border-b">
-                        <td className="p-2">
-                          <span className="font-mono tabular-nums">{row.warehouseCode}</span>
-                          {row.lowStock ? (
-                            <StatusBadge tone="warning" className="ml-2">
-                              {row.alertType === "out_of_stock" ? t("alertOut") : t("alertLow")}
-                            </StatusBadge>
-                          ) : null}
-                        </td>
-                        <td className="p-2 tabular-nums">{formatNumber(row.available, locale)}</td>
-                        <td className="p-2 tabular-nums">{formatNumber(row.reserved, locale)}</td>
-                        <td className="p-2 tabular-nums">{formatNumber(row.damaged, locale)}</td>
-                        <td className="p-2 tabular-nums">{formatNumber(row.inTransit, locale)}</td>
-                        {canAdjustHere ? (
-                          <td className="p-2">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="min-h-11 cursor-pointer"
-                              aria-label={`${t("adjustStock")} ${row.warehouseCode}`}
-                              onClick={() => setAdjustRow(row)}
-                            >
-                              {t("adjustStock")}
-                            </Button>
-                          </td>
-                        ) : null}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {t("stockTotals")}{" "}
-                <span className="tabular-nums">
-                  {formatNumber(product.stock.available, locale)} / {formatNumber(product.stock.reserved, locale)} /{" "}
-                  {formatNumber(product.stock.damaged, locale)} / {formatNumber(product.stock.inTransit, locale)}
-                </span>
-              </p>
+              {product.isBundle ? (
+                <>
+                  <p className="text-sm text-muted-foreground">{t("bundleStockDerivedHint")}</p>
+                  <div className="overflow-x-auto rounded-md border">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b text-left text-xs text-muted-foreground">
+                          <th className="p-2">{t("colWarehouse")}</th>
+                          <th className="p-2 tabular-nums">{t("bucketAvailable")}</th>
+                          <th className="p-2">{t("virtualAvailabilityShort")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(detail?.bundleAvailability ?? []).map((row) => (
+                          <tr key={row.warehouseId} className="border-b">
+                            <td className="p-2">
+                              <span className="font-mono tabular-nums">{row.warehouseCode}</span>
+                              <span className="ml-2 text-muted-foreground">{row.warehouseName}</span>
+                            </td>
+                            <td className="p-2 tabular-nums">{formatNumber(row.available, locale)}</td>
+                            <td className="p-2 text-xs text-muted-foreground">{t("virtualAvailability")}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {t("stockTotals")}{" "}
+                    <span className="tabular-nums">
+                      {formatNumber(product.stock.available, locale)} / {formatNumber(product.stock.reserved, locale)} /{" "}
+                      {formatNumber(product.stock.damaged, locale)} / {formatNumber(product.stock.inTransit, locale)}
+                    </span>
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm text-muted-foreground">{t("stockByWarehouseHint")}</p>
+                  <div className="overflow-x-auto rounded-md border">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b text-left text-xs text-muted-foreground">
+                          <th className="p-2">{t("colWarehouse")}</th>
+                          <th className="p-2 tabular-nums">{t("bucketAvailable")}</th>
+                          <th className="p-2 tabular-nums">{t("bucketReserved")}</th>
+                          <th className="p-2 tabular-nums">{t("bucketDamaged")}</th>
+                          <th className="p-2 tabular-nums">{t("bucketInTransit")}</th>
+                          {canAdjustHere ? <th className="p-2">{t("colActions")}</th> : null}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {detail?.stockByWarehouse.map((row) => (
+                          <tr key={row.warehouseId} className="border-b">
+                            <td className="p-2">
+                              <span className="font-mono tabular-nums">{row.warehouseCode}</span>
+                              {row.lowStock ? (
+                                <StatusBadge tone="warning" className="ml-2">
+                                  {row.alertType === "out_of_stock" ? t("alertOut") : t("alertLow")}
+                                </StatusBadge>
+                              ) : null}
+                            </td>
+                            <td className="p-2 tabular-nums">{formatNumber(row.available, locale)}</td>
+                            <td className="p-2 tabular-nums">{formatNumber(row.reserved, locale)}</td>
+                            <td className="p-2 tabular-nums">{formatNumber(row.damaged, locale)}</td>
+                            <td className="p-2 tabular-nums">{formatNumber(row.inTransit, locale)}</td>
+                            {canAdjustHere ? (
+                              <td className="p-2">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="min-h-11 cursor-pointer"
+                                  aria-label={`${t("adjustStock")} ${row.warehouseCode}`}
+                                  onClick={() => setAdjustRow(row)}
+                                >
+                                  {t("adjustStock")}
+                                </Button>
+                              </td>
+                            ) : null}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {t("stockTotals")}{" "}
+                    <span className="tabular-nums">
+                      {formatNumber(product.stock.available, locale)} / {formatNumber(product.stock.reserved, locale)} /{" "}
+                      {formatNumber(product.stock.damaged, locale)} / {formatNumber(product.stock.inTransit, locale)}
+                    </span>
+                  </p>
+                </>
+              )}
             </div>
           ) : null}
 
@@ -832,12 +906,14 @@ function BundleEditor({
   lines,
   known,
   components,
+  bundleProductId,
   onChange,
   fieldErrors,
 }: {
   lines: BundleLine[];
   known: PickerProduct[];
   components: { componentProductId: string; sku: string; name: string }[];
+  bundleProductId: string | null;
   onChange: (lines: BundleLine[]) => void;
   fieldErrors?: string[];
 }) {
@@ -850,6 +926,8 @@ function BundleEditor({
     return seed;
   });
 
+  const filledCount = lines.filter((l) => l.componentProductId).length;
+
   function pick(index: number, hit: ProductSearchHit) {
     setLabels((current) => ({ ...current, [hit.id]: `${hit.sku} — ${hit.name}` }));
     const next = [...lines];
@@ -859,16 +937,35 @@ function BundleEditor({
     onChange(next);
   }
 
+  function addLine() {
+    if (filledCount >= BUNDLE_MAX_COMPONENTS) return;
+    onChange([...lines, { componentProductId: "", quantity: "1" }]);
+  }
+
+  const excludeIds = lines.map((l) => l.componentProductId).filter(Boolean);
+
   return (
     <div className="space-y-2 rounded-md border p-3">
+      <p className="text-xs text-muted-foreground tabular-nums">
+        {t("bundleComponentCount", { count: filledCount, max: BUNDLE_MAX_COMPONENTS })}
+      </p>
+      <p className="text-xs text-muted-foreground">{t("bundleQtyHint", { min: 1, max: BUNDLE_MAX_COMPONENT_QTY })}</p>
       {lines.map((line, idx) => (
-        <div key={`${line.componentProductId}-${idx}`} className="space-y-2">
+        <div key={`${line.componentProductId}-${idx}`} className="space-y-2 rounded border border-dashed p-2">
           <p className="font-mono text-xs tabular-nums">{labels[line.componentProductId] ?? t("pickComponent")}</p>
-          <SkuCombobox label={t("pickComponent")} onPick={(hit) => pick(idx, hit)} />
+          <SkuCombobox
+            label={t("pickComponent")}
+            excludeBundles
+            excludeProductIds={excludeIds.filter((id) => id !== line.componentProductId)}
+            forBundleProductId={bundleProductId}
+            onPick={(hit) => pick(idx, hit)}
+          />
           <div className="flex gap-2">
             <Input
               value={line.quantity}
-              inputMode="decimal"
+              inputMode="numeric"
+              min={1}
+              max={BUNDLE_MAX_COMPONENT_QTY}
               aria-label={t("qty")}
               className="min-h-11 tabular-nums"
               onChange={(e) => {
@@ -883,7 +980,13 @@ function BundleEditor({
           </div>
         </div>
       ))}
-      <Button type="button" variant="outline" className="min-h-11" onClick={() => onChange([...lines, { componentProductId: "", quantity: "1" }])}>
+      <Button
+        type="button"
+        variant="outline"
+        className="min-h-11"
+        disabled={filledCount >= BUNDLE_MAX_COMPONENTS}
+        onClick={addLine}
+      >
         {t("addBundleLine")}
       </Button>
       <FieldError id="bundle-errors" messages={fieldErrors} />

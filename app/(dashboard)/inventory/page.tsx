@@ -4,7 +4,8 @@ import { ZodError } from "zod";
 
 import { StockWorkbench } from "@/components/inventory/stock-workbench";
 import { Alert } from "@/components/ui/alert";
-import { CatalogForbiddenError, listBins, listStockLevels, listTransfers, listWarehouses } from "@/lib/catalog/queries";
+import type { ProductDTO } from "@/lib/catalog/dto";
+import { CatalogForbiddenError, listBins, listProducts, listStockLevels, listTransfers, listWarehouses } from "@/lib/catalog/queries";
 import { stockLevelFiltersSchema } from "@/lib/catalog/schemas";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
@@ -28,6 +29,7 @@ export default async function InventoryPage({ searchParams }: PageProps) {
 
   let filters;
   let list;
+  let virtualCombos: ProductDTO[] = [];
   try {
     filters = stockLevelFiltersSchema.parse({
       q: pickOne(raw.q),
@@ -36,7 +38,18 @@ export default async function InventoryPage({ searchParams }: PageProps) {
       page: pickOne(raw.page),
       pageSize: pickOne(raw.pageSize),
     });
-    list = await listStockLevels(filters);
+    const [stockList, comboList] = await Promise.all([
+      listStockLevels(filters),
+      listProducts({ kind: "bundle", page: 1, pageSize: 25 }).catch(() => ({
+        rows: [],
+        total: 0,
+        page: 1,
+        pageSize: 25,
+        meta: { currency: null, weightUnit: "kg" as const, dimensionUnit: "cm" as const, costVisible: false },
+      })),
+    ]);
+    list = stockList;
+    virtualCombos = comboList.rows;
   } catch (err) {
     if (err instanceof CatalogForbiddenError) forbidden();
     if (err instanceof ZodError) {
@@ -71,6 +84,7 @@ export default async function InventoryPage({ searchParams }: PageProps) {
   return (
     <StockWorkbench
       list={list}
+      virtualCombos={virtualCombos}
       warehouses={warehouses}
       filters={filters}
       canAdjust={can(session.role, "inventory.adjust")}

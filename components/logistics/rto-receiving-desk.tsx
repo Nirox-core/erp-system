@@ -2,9 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useRef, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 
 import { receiveRtoAction } from "@/app/(dashboard)/logistics/actions";
+import { ComboBadge } from "@/components/catalog/combo-badge";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { ShipmentStatusBadge } from "@/components/logistics/logistics-badges";
@@ -13,7 +14,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type { RtoCandidateDto } from "@/lib/logistics/dto";
+import { toScaled } from "@/lib/marketplace/decimal";
+import type { RtoCandidateDto, RtoCandidateItemDto } from "@/lib/logistics/dto";
+
+type LineMode = "component" | "set";
+
+type QtyRow = { good: string; damaged: string };
 
 export function RtoReceivingDesk({
   candidate,
@@ -39,6 +45,14 @@ export function RtoReceivingDesk({
   );
 }
 
+function defaultModes(items: RtoCandidateItemDto[]): Record<string, LineMode> {
+  const out: Record<string, LineMode> = {};
+  for (const line of items) {
+    out[line.orderItemId] = line.isBundle && line.components.length > 0 ? "component" : "set";
+  }
+  return out;
+}
+
 function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onReceived: () => void }) {
   const t = useTranslations("logistics");
   const message = useActionMessage();
@@ -47,27 +61,103 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const idem = useRef(newIdempotencyKey());
-  const [qty, setQty] = useState<Record<string, { good: string; damaged: string }>>({});
+  const [lineQty, setLineQty] = useState<Record<string, QtyRow>>({});
+  const [componentQty, setComponentQty] = useState<Record<string, QtyRow>>({});
+  const [lineModes, setLineModes] = useState<Record<string, LineMode>>(() => defaultModes(candidate.items));
+  const [localError, setLocalError] = useState<string | null>(null);
 
-  const ensureQty = (itemId: string) => qty[itemId] ?? { good: "0", damaged: "0" };
+  const ensureLine = (id: string) => lineQty[id] ?? { good: "0", damaged: "0" };
+  const ensureComp = (id: string) => componentQty[id] ?? { good: "0", damaged: "0" };
+
+  function setMode(orderItemId: string, mode: LineMode) {
+    setLineModes((prev) => ({ ...prev, [orderItemId]: mode }));
+    if (mode === "component") {
+      setLineQty((prev) => {
+        const next = { ...prev };
+        delete next[orderItemId];
+        return next;
+      });
+    } else {
+      setComponentQty((prev) => {
+        const next = { ...prev };
+        for (const line of candidate.items) {
+          if (line.orderItemId !== orderItemId) continue;
+          for (const c of line.components) delete next[c.componentId];
+        }
+        return next;
+      });
+    }
+  }
+
+  const validationError = useMemo(() => {
+    for (const line of candidate.items) {
+      const mode = lineModes[line.orderItemId] ?? "set";
+      if (mode === "component" && line.components.length > 0) {
+        for (const c of line.components) {
+          const q = ensureComp(c.componentId);
+          const sum = toScaled(q.good || "0") + toScaled(q.damaged || "0");
+          const rem = toScaled(c.remaining);
+          if (sum > rem) return t("rtoComponentOver");
+        }
+      } else {
+        const q = ensureLine(line.orderItemId);
+        const sum = toScaled(q.good || "0") + toScaled(q.damaged || "0");
+        const rem = toScaled(line.remaining);
+        if (sum > rem) return t("rtoComponentOver");
+      }
+    }
+    return null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ensure* reads latest state via closure on submit; preview uses deps
+  }, [candidate.items, lineModes, lineQty, componentQty, t]);
+
+  function buildPayload(): { orderItemId: string; componentId?: string | null; availableQty: string; damagedQty: string }[] {
+    const items: { orderItemId: string; componentId?: string | null; availableQty: string; damagedQty: string }[] = [];
+    for (const line of candidate.items) {
+      const mode = lineModes[line.orderItemId] ?? "set";
+      if (mode === "component" && line.components.length > 0) {
+        for (const c of line.components) {
+          const q = ensureComp(c.componentId);
+          if (q.good !== "0" || q.damaged !== "0") {
+            items.push({
+              orderItemId: line.orderItemId,
+              componentId: c.componentId,
+              availableQty: q.good || "0",
+              damagedQty: q.damaged || "0",
+            });
+          }
+        }
+      } else {
+        const q = ensureLine(line.orderItemId);
+        if (q.good !== "0" || q.damaged !== "0") {
+          items.push({
+            orderItemId: line.orderItemId,
+            availableQty: q.good || "0",
+            damagedQty: q.damaged || "0",
+          });
+        }
+      }
+    }
+    return items;
+  }
 
   function onReceive(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!candidate.receivable) return;
     const form = e.currentTarget;
-    const fd = new FormData(form);
     setError(null);
     setNotice(null);
-    const items = candidate.items.map((line) => {
-      const q = ensureQty(line.orderItemId);
-      return { orderItemId: line.orderItemId, availableQty: q.good || "0", damagedQty: q.damaged || "0" };
-    });
+    setLocalError(null);
+    if (validationError) {
+      setLocalError(validationError);
+      return;
+    }
+    const items = buildPayload();
     startTransition(async () => {
       const res = await receiveRtoAction({
         awb: candidate.awb,
         items,
-        closeShort: fd.get("closeShort") === "on",
-        reason: String(fd.get("reason") ?? "") || null,
+        closeShort: fdGet(form, "closeShort") === "on",
+        reason: fdGet(form, "reason") || null,
         creditNoteId: null,
         idempotencyKey: idem.current,
       });
@@ -76,32 +166,15 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
         return;
       }
       idem.current = newIdempotencyKey();
-      setQty({});
+      setLineQty({});
+      setComponentQty({});
+      setLineModes(defaultModes(candidate.items));
       form.reset();
       setNotice(t("rtoReceived"));
       router.refresh();
       onReceived();
     });
   }
-
-  const quantityInput = (itemId: string, sku: string, field: "good" | "damaged") => (
-    <div className="space-y-1">
-      <Label htmlFor={`rto-${field}-${itemId}`}>{field === "good" ? t("rtoGood") : t("rtoDamaged")}</Label>
-      <Input
-        id={`rto-${field}-${itemId}`}
-        aria-label={`${field === "good" ? t("rtoGood") : t("rtoDamaged")} ${sku}`}
-        inputMode="decimal"
-        className="min-h-11 tabular-nums"
-        value={ensureQty(itemId)[field]}
-        onFocus={(e) => e.currentTarget.select()}
-        // A scanner types Enter: it must not submit a receipt from a quantity field.
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.preventDefault();
-        }}
-        onChange={(e) => setQty((prev) => ({ ...prev, [itemId]: { ...(prev[itemId] ?? { good: "0", damaged: "0" }), [field]: e.target.value } }))}
-      />
-    </div>
-  );
 
   return (
     <div className="space-y-3 rounded-md border p-4">
@@ -111,6 +184,7 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
         <span className="text-sm text-muted-foreground tabular-nums">{[candidate.orderNumber, candidate.carrier].filter(Boolean).join(" · ")}</span>
       </div>
       {error ? <Alert variant="destructive">{error}</Alert> : null}
+      {localError ? <Alert variant="destructive">{localError}</Alert> : null}
       {notice ? <Alert variant="success">{notice}</Alert> : null}
       {!candidate.receivable ? (
         <Alert>{t("rtoNotReceivable", { status: t(`status.${candidate.status}`) })}</Alert>
@@ -119,16 +193,26 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
           <fieldset disabled={pending} className="space-y-3">
             <ul className="divide-y text-sm">
               {candidate.items.map((line) => (
-                <li key={line.orderItemId} className="grid gap-2 py-2 sm:grid-cols-5">
-                  <span className="sm:col-span-2">
-                    <span className="font-mono tabular-nums">{line.sku ?? "—"}</span> · {line.name}
-                  </span>
-                  <span className="tabular-nums text-muted-foreground">
-                    {t("rtoShipped")} {line.shipped} · {t("rtoRemaining")} {line.remaining}
-                  </span>
-                  {quantityInput(line.orderItemId, line.sku ?? line.name, "good")}
-                  {quantityInput(line.orderItemId, line.sku ?? line.name, "damaged")}
-                </li>
+                <RtoLine
+                  key={line.orderItemId}
+                  line={line}
+                  mode={lineModes[line.orderItemId] ?? "set"}
+                  onModeChange={(m) => setMode(line.orderItemId, m)}
+                  lineQty={ensureLine(line.orderItemId)}
+                  onLineQtyChange={(field, value) =>
+                    setLineQty((prev) => ({
+                      ...prev,
+                      [line.orderItemId]: { ...(prev[line.orderItemId] ?? { good: "0", damaged: "0" }), [field]: value },
+                    }))
+                  }
+                  onComponentQtyChange={(componentId, field, value) =>
+                    setComponentQty((prev) => ({
+                      ...prev,
+                      [componentId]: { ...(prev[componentId] ?? { good: "0", damaged: "0" }), [field]: value },
+                    }))
+                  }
+                  ensureComp={ensureComp}
+                />
               ))}
             </ul>
             <label className="flex min-h-11 items-center gap-2 text-sm">
@@ -139,12 +223,135 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
               <Label htmlFor="rto-reason">{t("rtoCloseReason")}</Label>
               <Textarea id="rto-reason" name="reason" className="min-h-11" />
             </div>
-            <Button type="submit" className="min-h-11 w-full">
+            <Button type="submit" className="min-h-11 w-full" disabled={Boolean(validationError)}>
               {t("rtoReceive")}
             </Button>
           </fieldset>
         </form>
       )}
+    </div>
+  );
+}
+
+function fdGet(form: HTMLFormElement, name: string): string {
+  return String(new FormData(form).get(name) ?? "");
+}
+
+function RtoLine({
+  line,
+  mode,
+  onModeChange,
+  lineQty,
+  onLineQtyChange,
+  onComponentQtyChange,
+  ensureComp,
+}: {
+  line: RtoCandidateItemDto;
+  mode: LineMode;
+  onModeChange: (mode: LineMode) => void;
+  lineQty: QtyRow;
+  onLineQtyChange: (field: "good" | "damaged", value: string) => void;
+  onComponentQtyChange: (componentId: string, field: "good" | "damaged", value: string) => void;
+  ensureComp: (id: string) => QtyRow;
+}) {
+  const t = useTranslations("logistics");
+  const isCombo = line.isBundle && line.components.length > 0;
+
+  const quantityInputs = (
+    itemId: string,
+    sku: string,
+    q: QtyRow,
+    onChange: (field: "good" | "damaged", value: string) => void
+  ) => (
+    <>
+      {quantityField(itemId, sku, "good", q.good, onChange, t("rtoGood"))}
+      {quantityField(itemId, sku, "damaged", q.damaged, onChange, t("rtoDamaged"))}
+    </>
+  );
+
+  return (
+    <li className="space-y-2 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono tabular-nums">{line.sku ?? "—"}</span>
+        <span>{line.name}</span>
+        {isCombo ? <ComboBadge /> : null}
+      </div>
+      {isCombo ? (
+        <div className="flex flex-wrap gap-2 text-xs">
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === "component" ? "default" : "outline"}
+            className="min-h-11"
+            onClick={() => onModeChange("component")}
+          >
+            {t("rtoGradePerComponent")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === "set" ? "default" : "outline"}
+            className="min-h-11"
+            onClick={() => onModeChange("set")}
+          >
+            {t("rtoGradeWholeSet")}
+          </Button>
+        </div>
+      ) : null}
+      {isCombo && mode === "component" ? (
+        <ul className="space-y-2 rounded-md border bg-muted/30 p-2">
+          {line.components.map((c) => {
+            const q = ensureComp(c.componentId);
+            return (
+              <li key={c.componentId} className="grid gap-2 border-b border-border/60 pb-2 last:border-0 sm:grid-cols-6">
+                <span className="sm:col-span-2">
+                  <span className="text-xs text-muted-foreground">{t("rtoComponentLine")}</span>
+                  <br />
+                  <span className="font-mono tabular-nums">{c.sku}</span> · {c.name}
+                </span>
+                <span className="text-xs tabular-nums text-muted-foreground sm:col-span-2">
+                  {t("rtoQtyPerBundle")} {c.qtyPerBundle} · {t("rtoShipped")} {c.shipped} · {t("rtoRemaining")} {c.remaining}
+                </span>
+                {quantityInputs(c.componentId, c.sku, q, (field, value) => onComponentQtyChange(c.componentId, field, value))}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <div className="grid gap-2 sm:grid-cols-5">
+          <span className="tabular-nums text-muted-foreground sm:col-span-2">
+            {t("rtoShipped")} {line.shipped} · {t("rtoRemaining")} {line.remaining}
+          </span>
+          {quantityInputs(line.orderItemId, line.sku ?? line.name, lineQty, onLineQtyChange)}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function quantityField(
+  itemId: string,
+  sku: string,
+  field: "good" | "damaged",
+  value: string,
+  onChange: (field: "good" | "damaged", value: string) => void,
+  label: string
+) {
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={`rto-${field}-${itemId}`}>{label}</Label>
+      <Input
+        id={`rto-${field}-${itemId}`}
+        aria-label={`${label} ${sku}`}
+        inputMode="decimal"
+        className="min-h-11 tabular-nums"
+        value={value}
+        onFocus={(e) => e.currentTarget.select()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.preventDefault();
+        }}
+        onChange={(e) => onChange(field, e.target.value)}
+      />
     </div>
   );
 }

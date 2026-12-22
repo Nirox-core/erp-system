@@ -236,6 +236,24 @@ export function OrderDetailDrawer({
                   </span>
                   <span className="tabular-nums">{formatNumber(line.quantity, locale)}</span>
                 </div>
+                {line.components.length > 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    {t("includesComponents", {
+                      parts: line.components
+                        .map((c) => {
+                          const qty = formatNumber(c.qtyPerBundle, locale);
+                          const base = `${qty}× ${c.sku}`;
+                          const returned = Number(c.returnedQty) > 0;
+                          if (!returned) return base;
+                          return `${base} (${t("componentReturnProgress", {
+                            returned: formatNumber(c.returnedQty, locale),
+                            total: formatNumber(c.totalQty, locale),
+                          })})`;
+                        })
+                        .join(", "),
+                    })}
+                  </p>
+                ) : null}
                 {canViewMoney ? (
                   <p className="tabular-nums text-muted-foreground">
                     {formatMoney(line.unitPrice, order.currency, locale)} · {t("tax")} {formatMoney(line.taxAmount, order.currency, locale)} · {formatMoney(line.lineTotal, order.currency, locale)}
