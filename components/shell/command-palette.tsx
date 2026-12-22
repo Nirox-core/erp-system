@@ -2,6 +2,7 @@
 
 import { Command } from "cmdk";
 import {
+  BellRing,
   Boxes,
   Building2,
   ContactRound,
@@ -55,6 +56,7 @@ const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   team: Users,
   billing: CreditCard,
   auditLog: ScrollText,
+  alerts: BellRing,
 };
 
 const itemClass =

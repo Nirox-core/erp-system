@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BellRing,
   Boxes,
   Building2,
   CreditCard,
@@ -31,8 +32,12 @@ import { useState } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import type { SyncHealthDTO } from "@/lib/marketplace/dto";
-import type { ChannelStatus, NotificationItem } from "@/lib/tenant/queries";
+import type { ChannelStatus } from "@/lib/tenant/queries";
 import { cn } from "@/lib/utils";
+
+import { AlertToastHost } from "@/components/notifications/alert-toast-host";
+import { NotificationStreamProvider } from "@/components/notifications/notification-stream-provider";
+import type { NotificationDTO } from "@/lib/notifications/dto";
 
 import { CommandPalette } from "./command-palette";
 import type { NavItem, NavKey } from "./nav-config";
@@ -59,6 +64,7 @@ const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   team: Users,
   billing: CreditCard,
   auditLog: ScrollText,
+  alerts: BellRing,
 };
 
 export const SIDEBAR_COOKIE = "oms_sidebar";
@@ -75,8 +81,11 @@ export type ShellProps = {
   user: { email: string; fullName: string | null; roleLabel: string };
   channels: ChannelStatus[];
   syncHealth: SyncHealthDTO | null;
-  notifications: NotificationItem[];
+  notificationItems: NotificationDTO[];
   unreadCount: number;
+  latestSeq: number;
+  alertChimeEnabled: boolean;
+  alertToastEnabled: boolean;
   nowMs: number;
 };
 
@@ -155,6 +164,13 @@ export function AppShell(props: ShellProps) {
   }
 
   return (
+    <NotificationStreamProvider
+      initialItems={props.notificationItems}
+      initialUnread={props.unreadCount}
+      initialLatestSeq={props.latestSeq}
+      chimeEnabled={props.alertChimeEnabled}
+      toastEnabled={props.alertToastEnabled}
+    >
     <div className="tenant-theme flex min-h-screen bg-background" style={props.accentVars as React.CSSProperties}>
       <a
         href="#main"
@@ -242,14 +258,16 @@ export function AppShell(props: ShellProps) {
           >
             <CircleHelp className="size-5" aria-hidden="true" />
           </Link>
-          <NotificationCenter items={props.notifications} unreadCount={props.unreadCount} nowMs={props.nowMs} />
+          <NotificationCenter nowMs={props.nowMs} />
           <UserMenu email={props.user.email} fullName={props.user.fullName} roleLabel={props.user.roleLabel} />
         </header>
         <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
           {props.children}
         </main>
         <Toaster />
+        <AlertToastHost nowMs={props.nowMs} toastEnabled={props.alertToastEnabled} />
       </div>
     </div>
+    </NotificationStreamProvider>
   );
 }

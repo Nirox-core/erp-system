@@ -17,7 +17,8 @@ export type NavKey =
   | "workspace"
   | "team"
   | "billing"
-  | "auditLog";
+  | "auditLog"
+  | "alerts";
 
 export type NavItem = {
   key: NavKey;
@@ -45,4 +46,5 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "team", href: "/settings/team", permission: "members.view", group: "settings" },
   { key: "billing", href: "/settings/billing", permission: "billing.manage", group: "settings" },
   { key: "auditLog", href: "/settings/audit-log", permission: "audit.read", group: "settings" },
+  { key: "alerts", href: "/settings/notifications", permission: "alerts.view", group: "settings" },
 ];

@@ -10,6 +10,8 @@ import { getServerSessionContext, hasTenantSession } from "@/lib/auth/server";
 import { accentStyle } from "@/lib/color";
 import { signBrandingUrl } from "@/lib/supabase/storage";
 import { MarketplaceForbiddenError, getSyncHealth } from "@/lib/marketplace/queries";
+import { getMyNotificationPreferences } from "@/lib/notifications/queries";
+import { shellItemsToDto } from "@/lib/notifications/shell-map";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
@@ -19,10 +21,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
   if (!session.userId) redirect("/sign-in");
   if (!hasTenantSession(session)) redirect("/onboarding");
 
-  const [shell, cookieStore, tRoles] = await Promise.all([
+  const alertsEnabled = can(session.role, "alerts.view");
+  const [shell, cookieStore, tRoles, alertPrefs] = await Promise.all([
     getShellData(),
     cookies(),
     getTranslations("roles"),
+    alertsEnabled ? getMyNotificationPreferences() : Promise.resolve(null),
   ]);
   const logoUrl = await signBrandingUrl(session.tenantId, shell.tenant.logoPath);
 
@@ -50,8 +54,11 @@ export default async function DashboardLayout({ children }: { children: React.Re
       user={{ email: session.email ?? "", fullName: session.fullName, roleLabel: tRoles(session.role) }}
       channels={shell.channels}
       syncHealth={syncHealth}
-      notifications={shell.notifications}
+      notificationItems={shellItemsToDto(shell.notifications)}
       unreadCount={shell.unreadCount}
+      latestSeq={shell.latestSeq}
+      alertChimeEnabled={alertPrefs?.chimeEnabled ?? true}
+      alertToastEnabled={alertPrefs?.toastEnabled ?? true}
       nowMs={Date.now()}
     >
       {children}

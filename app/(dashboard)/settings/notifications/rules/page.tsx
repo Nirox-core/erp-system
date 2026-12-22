@@ -1,0 +1,49 @@
+import { forbidden } from "next/navigation";
+import { getTranslations } from "next-intl/server";
+
+import { getMeteredMessagingQuota } from "@/app/(dashboard)/settings/notifications/_lib/metered-quota";
+import { AlertRulesSection } from "@/components/notifications/alert-rules-section";
+import { AlertSettingsForm } from "@/components/notifications/alert-settings-form";
+import { ChannelConnectorsSection } from "@/components/notifications/channel-connectors-section";
+import { SandboxSimulatorPanel } from "@/components/notifications/sandbox-simulator-panel";
+import { WebhookSecretCard } from "@/components/notifications/webhook-secret-card";
+import { requirePagePermission } from "@/lib/auth/guards";
+import { can } from "@/lib/auth/rbac";
+import { listChannelConnections } from "@/lib/marketplace/queries";
+import { getAlertAdminView } from "@/lib/notifications/queries";
+import { getShellData } from "@/lib/tenant/queries";
+
+export const dynamic = "force-dynamic";
+
+export default async function NotificationRulesPage() {
+  const session = await requirePagePermission("alerts.view", "/settings/notifications/rules");
+  if (!can(session.role, "alerts.manage")) forbidden();
+
+  const t = await getTranslations("alerts");
+  const [admin, meteredQuota, shell, connections] = await Promise.all([
+    getAlertAdminView(),
+    getMeteredMessagingQuota(),
+    getShellData(),
+    listChannelConnections().catch(() => []),
+  ]);
+
+  const webhookConnections = connections.map((c) => ({
+    id: c.id,
+    channel: c.channel,
+    label: `${c.channel} (${c.region})`,
+  }));
+
+  return (
+    <div className="space-y-6">
+      <header className="space-y-1">
+        <h1 className="text-base font-semibold">{t("rulesPageTitle")}</h1>
+        <p className="text-sm text-muted-foreground">{t("rulesPageSubtitle")}</p>
+      </header>
+      <AlertSettingsForm key={admin.settings.updatedAt ?? "new"} settings={admin.settings} />
+      <AlertRulesSection rules={admin.rules} />
+      <ChannelConnectorsSection channels={admin.channels} meteredQuota={meteredQuota} />
+      <WebhookSecretCard connections={webhookConnections} />
+      {shell.tenant.sandboxMode && can(session.role, "alerts.sandbox") ? <SandboxSimulatorPanel /> : null}
+    </div>
+  );
+}

@@ -18,7 +18,8 @@ type GuideId =
   | "integrations"
   | "ordersPos"
   | "crmQuotes"
-  | "logistics";
+  | "logistics"
+  | "realtimeAlerts";
 
 type GuideCard = {
   id: GuideId;
@@ -43,6 +44,13 @@ const GUIDES: GuideCard[] = [
   { id: "ordersPos", permission: "orders.view", ctaHref: "/orders", ctaPermission: "orders.view", steps: 4 },
   { id: "crmQuotes", permission: "crm.view", ctaHref: "/crm", ctaPermission: "crm.view", steps: 4 },
   { id: "logistics", permission: "logistics.view", ctaHref: "/logistics", ctaPermission: "logistics.view", steps: 4 },
+  {
+    id: "realtimeAlerts",
+    permission: "alerts.view",
+    ctaHref: "/settings/notifications",
+    ctaPermission: "alerts.view",
+    steps: 5,
+  },
 ];
 
 export function HelpCenter({ role }: { role: MembershipRole }) {

@@ -1,39 +1,55 @@
 "use client";
 
-import { Bell } from "lucide-react";
+import { Bell, Volume2, VolumeX, WifiOff } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 
 import { markNotificationsReadAction } from "@/app/(dashboard)/actions";
+import { useNotificationStream } from "@/components/notifications/notification-stream-provider";
+import { NotificationListItem } from "@/components/notifications/notification-list-item";
 import { Button } from "@/components/ui/button";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { formatRelative } from "@/lib/format";
-import type { NotificationItem } from "@/lib/tenant/queries";
+import { isTabChimeMuted, setTabChimeMuted } from "@/lib/notifications/chime";
 import { cn } from "@/lib/utils";
 
-/** Notification Center shell: server-fetched, tenant-scoped list. Live push arrives in Phase 7. */
-export function NotificationCenter({
-  items,
-  unreadCount,
-  nowMs,
-}: {
-  items: NotificationItem[];
-  unreadCount: number;
-  nowMs: number;
-}) {
+export function NotificationCenter({ nowMs }: { nowMs: number }) {
   const t = useTranslations("shell");
+  const tAlerts = useTranslations("alerts");
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [markOnePending, startMarkOne] = useTransition();
   const reportError = useActionErrorToast();
+  const { items, unreadCount, latestSeq, streamState, reconnect, markItemReadLocal } = useNotificationStream();
+  const [chimeMuted, setChimeMuted] = useState(false);
+
+  useEffect(() => {
+    setChimeMuted(isTabChimeMuted());
+  }, []);
+
+  function toggleChime() {
+    const next = !chimeMuted;
+    setTabChimeMuted(next);
+    setChimeMuted(next);
+  }
 
   function markAllRead() {
     startTransition(async () => {
-      const result = await markNotificationsReadAction();
+      const result = await markNotificationsReadAction({ upToSeq: latestSeq });
       if (result.ok) router.refresh();
       else reportError(result);
+    });
+  }
+
+  function markOne(id: string) {
+    startMarkOne(async () => {
+      const result = await markNotificationsReadAction({ ids: [id] });
+      if (result.ok) {
+        markItemReadLocal(id);
+        router.refresh();
+      } else reportError(result);
     });
   }
 
@@ -49,58 +65,68 @@ export function NotificationCenter({
             aria-hidden="true"
             className="absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-4 text-destructive-foreground tabular-nums"
           >
-            {unreadCount > 9 ? "9+" : unreadCount}
+            {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         ) : null}
+        {streamState === "paused" ? (
+          <span className="absolute bottom-0.5 right-0.5 size-1.5 rounded-full bg-amber-500" aria-hidden="true" />
+        ) : null}
       </PopoverTrigger>
-      <PopoverContent className="w-96">
+      <PopoverContent className="w-96 p-0">
         <div className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
           <div>
             <p className="text-sm font-medium">{t("notifications")}</p>
             <p className="text-xs text-muted-foreground tabular-nums">{t("notificationsUnread", { count: unreadCount })}</p>
           </div>
-          {unreadCount > 0 ? (
-            <Button variant="outline" size="sm" className="min-h-11 cursor-pointer lg:min-h-8" onClick={markAllRead} disabled={pending}>
-              {t("markAllRead")}
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-10 shrink-0 cursor-pointer"
+              aria-label={chimeMuted ? tAlerts("unmuteChime") : tAlerts("muteChime")}
+              onClick={toggleChime}
+            >
+              {chimeMuted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
             </Button>
-          ) : null}
+            {unreadCount > 0 ? (
+              <Button variant="outline" size="sm" className="min-h-9 cursor-pointer" onClick={markAllRead} disabled={pending}>
+                {t("markAllRead")}
+              </Button>
+            ) : null}
+          </div>
         </div>
+        {streamState === "paused" ? (
+          <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+            <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="flex-1">{tAlerts("livePaused")}</span>
+            <Button type="button" variant="outline" size="sm" className="h-8 cursor-pointer tabular-nums" onClick={reconnect}>
+              {tAlerts("reconnect")}
+            </Button>
+          </div>
+        ) : null}
         {items.length === 0 ? (
           <p className="px-4 py-6 text-center text-sm text-muted-foreground">{t("noNotifications")}</p>
         ) : (
           <ul className="max-h-96 divide-y overflow-y-auto" aria-live="polite">
-            {items.map((n) => {
-              const body = (
-                <>
-                  <span className="flex items-start gap-2">
-                    <span
-                      aria-hidden="true"
-                      className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", n.read ? "bg-transparent" : "bg-tenant")}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className={cn("block text-sm", !n.read && "font-medium")}>{n.title}</span>
-                      {n.body ? <span className="block text-xs text-muted-foreground">{n.body}</span> : null}
-                      <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
-                        {formatRelative(n.createdAt, nowMs)}
-                      </span>
-                    </span>
-                  </span>
-                </>
-              );
-              return (
-                <li key={n.id}>
-                  {n.deepLink ? (
-                    <Link href={n.deepLink} className="block px-4 py-3 transition-colors hover:bg-accent">
-                      {body}
-                    </Link>
-                  ) : (
-                    <div className="px-4 py-3">{body}</div>
-                  )}
-                </li>
-              );
-            })}
+            {items.map((n) => (
+              <li key={n.id}>
+                <NotificationListItem
+                  item={n}
+                  nowMs={nowMs}
+                  compact
+                  onMarkRead={markOne}
+                  markReadPending={markOnePending}
+                />
+              </li>
+            ))}
           </ul>
         )}
+        <div className="border-t px-4 py-2.5">
+          <Link href="/settings/notifications" className={cn("text-xs font-medium text-muted-foreground hover:text-foreground")}>
+            {tAlerts("openFeed")}
+          </Link>
+        </div>
       </PopoverContent>
     </Popover>
   );
