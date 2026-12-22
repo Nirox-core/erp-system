@@ -10,8 +10,16 @@ import { createWarehouseAction } from "@/app/(dashboard)/catalog/actions";
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction, toActionFailure } from "@/lib/auth/guards";
+import { assertFresh, catalogFailure, invalidInput, requireRoleLocked, StaleRecordError } from "@/lib/catalog/action-helpers";
 import { withTenant } from "@/lib/db";
-import type { ActionResult } from "@/lib/db/errors";
+import type { ActionFailure, ActionResult, ActionResultWith } from "@/lib/db/errors";
+import {
+  businessProfileUpdateSchema,
+  myProfileUpdateSchema,
+  type BusinessProfileUpdateInput,
+  type MyProfileUpdateInput,
+} from "@/lib/tenant/business-profile";
+import { validateTaxRegistration } from "@/lib/tenant/tax-registration";
 import { sniffImage } from "@/lib/storage/image-sniff";
 import { removeBrandingObject, uploadBrandingObject } from "@/lib/supabase/storage";
 
@@ -144,5 +152,232 @@ export async function addLocationAction(input: LocationInput): Promise<ActionRes
   });
   if (!result.ok) return result;
   revalidatePath("/settings/billing");
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Business & tax profile (tenant_admin) and the signed-in user's own display name
+// ---------------------------------------------------------------------------
+type BusinessRow = {
+  updated_at: string;
+  country_code: string;
+  name: string;
+  legal_name: string | null;
+  support_email: string | null;
+  support_phone: string | null;
+  registered_address: Record<string, unknown>;
+  timezone: string | null;
+  weight_unit: string | null;
+  dimension_unit: string | null;
+  invoice_footer: string | null;
+  base_currency: string | null;
+};
+
+type TaxRow = { id: string; tax_regime: string; country_code: string; config: Record<string, unknown>; updated_at: string };
+
+/** Field-level rejection raised inside the transaction (nothing written yet; rolls back cleanly). */
+class ProfileFieldError extends Error {
+  readonly fieldErrors: Record<string, string[]>;
+  constructor(fieldErrors: Record<string, string[]>) {
+    super("Business profile field rejected");
+    this.name = "ProfileFieldError";
+    this.fieldErrors = fieldErrors;
+  }
+}
+
+function configString(config: Record<string, unknown>, key: string): string | null {
+  const v = config[key];
+  return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+/**
+ * Edit the workspace business profile and the default tax profile's seller registration
+ * (tax_id / home_region / eori). Country and tax regime stay fixed; base currency is editable only
+ * until the first order / invoice / quotation / credit note (tenants_10_base_currency_lock backs
+ * this up). Issued documents keep their seller snapshot. One audit row per changed record.
+ */
+export async function updateBusinessProfileAction(
+  input: BusinessProfileUpdateInput
+): Promise<ActionResultWith<{ updatedAt: string }>> {
+  const guard = await guardTenantAction("settings.manage", "settings.business_profile");
+  if (!guard.ok) return guard.failure;
+  const { session } = guard;
+  const parsed = businessProfileUpdateSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+
+  try {
+    const updatedAt = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, ["tenant_admin"]);
+      const tenants = await tx.execute<BusinessRow>(sql`
+        select updated_at, country_code, name, legal_name, support_email, support_phone, registered_address,
+               timezone, weight_unit, dimension_unit, invoice_footer, base_currency
+        from public.tenants for update
+      `);
+      const before = tenants[0];
+      if (!before) throw new Error("Tenant row not visible in verified context");
+      assertFresh(before.updated_at, v.expectedUpdatedAt);
+
+      const taxRows = await tx.execute<TaxRow>(sql`
+        select id, tax_regime, country_code, config, updated_at from public.tax_profiles
+        where is_default order by created_at limit 1 for update
+      `);
+      const tax = taxRows[0] ?? null;
+      if (tax ? v.expectedTaxProfileUpdatedAt === null : v.expectedTaxProfileUpdatedAt !== null) {
+        throw new StaleRecordError();
+      }
+      if (tax) assertFresh(tax.updated_at, v.expectedTaxProfileUpdatedAt ?? undefined);
+
+      // Tax registration is validated against the stored regime, never a client-chosen one.
+      let registration: { taxId: string | null; homeRegion: string | null; eori: string | null } | null = null;
+      if (tax) {
+        const checked = validateTaxRegistration({
+          regime: tax.tax_regime,
+          countryCode: tax.country_code,
+          taxId: v.tax.taxId,
+          homeRegion: v.tax.homeRegion,
+          eori: v.tax.eori,
+        });
+        if (!checked.ok) {
+          throw new ProfileFieldError(
+            Object.fromEntries(Object.entries(checked.errors).map(([field, code]) => [field, [code as string]]))
+          );
+        }
+        registration = checked.value;
+      } else if (v.tax.taxId || v.tax.homeRegion || v.tax.eori) {
+        throw new ProfileFieldError({ taxId: ["no_tax_profile"] });
+      }
+
+      if (v.baseCurrency !== before.base_currency) {
+        const locked = await tx.execute<{ locked: boolean }>(sql`
+          select (exists (select 1 from public.orders) or exists (select 1 from public.invoices)
+                  or exists (select 1 from public.quotations) or exists (select 1 from public.credit_notes)) as locked
+        `);
+        if (locked[0]?.locked) throw new ProfileFieldError({ baseCurrency: ["base_currency_locked"] });
+      }
+
+      const address: Record<string, string> = { countryCode: before.country_code.trim() };
+      for (const [key, value] of Object.entries(v.address)) if (value) address[key] = value;
+      const after = {
+        name: v.name,
+        legal_name: v.legalName,
+        support_email: v.supportEmail,
+        support_phone: v.supportPhone,
+        registered_address: address,
+        timezone: v.timezone,
+        weight_unit: v.weightUnit,
+        dimension_unit: v.dimensionUnit,
+        invoice_footer: v.invoiceFooter,
+        base_currency: v.baseCurrency,
+      };
+      // RLS tenants_update_own also requires tenant_admin; the id comes from the verified context.
+      const updated = await tx.execute<{ updated_at: string }>(sql`
+        update public.tenants set
+          name = ${after.name}, legal_name = ${after.legal_name},
+          support_email = ${after.support_email}, support_phone = ${after.support_phone},
+          registered_address = ${JSON.stringify(after.registered_address)}::jsonb,
+          timezone = ${after.timezone}, weight_unit = ${after.weight_unit}, dimension_unit = ${after.dimension_unit},
+          invoice_footer = ${after.invoice_footer}, base_currency = ${after.base_currency}
+        where id = app.current_tenant_id()
+        returning updated_at
+      `);
+      if (updated.length !== 1) throw Object.assign(new Error("Business profile update not permitted"), { code: "42501" });
+      await logAction(tx, {
+        action: AUDIT_ACTIONS.settingsUpdated,
+        entityType: "business_profile",
+        entityId: session.tenantId,
+        summary: "Business profile updated",
+        // Same keys as `after` (lock stamp and read-only country excluded).
+        before: {
+          name: before.name,
+          legal_name: before.legal_name,
+          support_email: before.support_email,
+          support_phone: before.support_phone,
+          registered_address: before.registered_address,
+          timezone: before.timezone,
+          weight_unit: before.weight_unit,
+          dimension_unit: before.dimension_unit,
+          invoice_footer: before.invoice_footer,
+          base_currency: before.base_currency,
+        },
+        after: { ...after },
+      });
+
+      if (tax && registration) {
+        const beforeReg = {
+          tax_id: configString(tax.config, "tax_id"),
+          home_region: configString(tax.config, "home_region"),
+          eori: configString(tax.config, "eori"),
+        };
+        const afterReg = { tax_id: registration.taxId, home_region: registration.homeRegion, eori: registration.eori };
+        if (JSON.stringify(beforeReg) !== JSON.stringify(afterReg)) {
+          // Only the three seller-registration keys change; rates / inclusive flag are untouched.
+          await tx.execute(sql`
+            update public.tax_profiles
+            set config = (config - 'tax_id' - 'home_region' - 'eori') || jsonb_strip_nulls(${JSON.stringify(afterReg)}::jsonb)
+            where id = ${tax.id}::uuid
+          `);
+          await logAction(tx, {
+            action: AUDIT_ACTIONS.taxProfileUpdated,
+            entityType: "tax_profile",
+            entityId: tax.id,
+            summary: "Seller tax registration updated",
+            before: beforeReg,
+            after: afterReg,
+            metadata: { tax_regime: tax.tax_regime },
+          });
+        }
+      }
+      return updated[0]?.updated_at ?? before.updated_at;
+    });
+    revalidatePath("/", "layout");
+    return { ok: true, data: { updatedAt: new Date(updatedAt).toISOString() } };
+  } catch (err) {
+    if (err instanceof ProfileFieldError) return { ok: false, error: "invalid_input", fieldErrors: err.fieldErrors };
+    const failure: ActionFailure = catalogFailure(err, "settings-business-profile");
+    // DB backstop (tenants_10_base_currency_lock) for a document created after the check above.
+    if (failure.fieldErrors?.base_currency) {
+      return { ok: false, error: "invalid_input", fieldErrors: { baseCurrency: ["base_currency_locked"] } };
+    }
+    return failure;
+  }
+}
+
+/**
+ * The signed-in user edits their own display name. Self-scoped by `app.current_app_user_id()` and
+ * the users_update_self policy; only `full_name` is writable (no role, tenant or email changes).
+ */
+export async function updateMyProfileAction(input: MyProfileUpdateInput): Promise<ActionResult> {
+  const guard = await guardTenantAction(null, "settings.my_profile");
+  if (!guard.ok) return guard.failure;
+  const parsed = myProfileUpdateSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const { fullName } = parsed.data;
+
+  try {
+    await withTenant(async (tx) => {
+      const rows = await tx.execute<{ id: string; full_name: string | null }>(sql`
+        select id, full_name from public.users where id = app.current_app_user_id() and deleted_at is null for update
+      `);
+      const me = rows[0];
+      if (!me) throw Object.assign(new Error("User row not found"), { code: "OM002" });
+      if (me.full_name === fullName) return;
+      const updated = await tx.execute(sql`
+        update public.users set full_name = ${fullName} where id = app.current_app_user_id()
+      `);
+      if (updated.count !== 1) throw Object.assign(new Error("Profile update not permitted"), { code: "42501" });
+      await logAction(tx, {
+        action: AUDIT_ACTIONS.userProfileUpdated,
+        entityType: "user",
+        entityId: me.id,
+        summary: "Display name updated",
+        before: { full_name: me.full_name },
+        after: { full_name: fullName },
+      });
+    });
+  } catch (err) {
+    return toActionFailure(err, "settings-my-profile");
+  }
+  revalidatePath("/", "layout");
   return { ok: true };
 }

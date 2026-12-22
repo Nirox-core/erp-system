@@ -15,6 +15,7 @@ export type AppErrorCode =
   | "invitation_pending"
   | "same_plan"
   | "plan_too_small"
+  | "plan_downgrade_blocked"
   | "duplicate"
   | "conflict"
   | "billing_not_configured"
@@ -75,6 +76,7 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM016: "same_plan",
   OM017: "plan_too_small",
   OM018: "billing_not_configured",
+  OM019: "plan_downgrade_blocked",
   OM020: "product_in_use",
   OM021: "transfer_closed",
   OM022: "not_stockable",

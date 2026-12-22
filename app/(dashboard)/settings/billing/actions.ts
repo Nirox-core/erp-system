@@ -17,7 +17,8 @@ const changePlanSchema = z.object({ planCode: z.string().regex(/^[a-z0-9_]{2,40}
 /**
  * Plan change: the BillingAdapter (Razorpay for IN/INR, Stripe elsewhere; Sandbox in Phase 2)
  * confirms the subscription, then `app.rpc_change_plan` applies it (admin-only, internal plans
- * rejected, downgrade must fit usage) and `billing.plan_changed` is logged in the same tx.
+ * rejected, lower tier_rank refused with OM019, lateral moves must fit usage) and
+ * `billing.plan_changed` is logged in the same tx.
  * The price is read on the server — the client only sends a plan code.
  */
 export async function changePlanAction(input: { planCode: string }): Promise<ActionResult> {
@@ -31,6 +32,8 @@ export async function changePlanAction(input: { planCode: string }): Promise<Act
 
   const price = await getPlanPrice(planCode);
   if (!price || !price.currency) return { ok: false, error: "not_found" };
+  // Self-service downgrades are blocked (OM019 in app.rpc_change_plan); refuse before the provider call.
+  if (price.isDowngrade) return { ok: false, error: "plan_downgrade_blocked" };
 
   const adapter = billingAdapterFor(price.countryCode, price.currency);
   if (!adapter.supportsCurrency(price.currency)) return { ok: false, error: "invalid_input" };

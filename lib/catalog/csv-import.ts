@@ -1,0 +1,435 @@
+/**
+ * Bulk catalog + stock-in CSV import: parsing, per-row validation and DTOs. Pure and client-safe,
+ * so the same rules run in unit tests, in the Part 2 preview UI and in the server actions.
+ *
+ * Row semantics (decided in SQL by app.rpc_catalog_import, which knows the tenant catalog):
+ *   - unknown SKU  -> create the product (name + selling_price required), optional opening stock
+ *   - live SKU     -> stock-in only; product metadata columns are ignored (never overwritten)
+ *   - bundle / non-tracked / soft-deleted SKU, unknown warehouse -> row error
+ * This module only checks shape: formula injection, decimals, formats, caps, duplicate pairs.
+ */
+import { z } from "zod";
+
+import { CATEGORY_MAX_LENGTH, normalizeCategory } from "./category.ts";
+
+export const CATALOG_IMPORT_MAX_BYTES = 2 * 1024 * 1024;
+export const CATALOG_IMPORT_MAX_ROWS = 500;
+
+export const CATALOG_IMPORT_HEADERS = [
+  "sku",
+  "name",
+  "category",
+  "barcode",
+  "unit_of_measure",
+  "cost_price",
+  "mrp",
+  "selling_price",
+  "tax_code",
+  "weight_kg",
+  "warehouse_code",
+  "stock_qty",
+  "reason",
+] as const;
+export type CatalogImportHeader = (typeof CATALOG_IMPORT_HEADERS)[number];
+
+/** Columns that describe the product; ignored (warning) on rows for an existing SKU. */
+export const CATALOG_IMPORT_METADATA_COLUMNS = [
+  "name",
+  "category",
+  "barcode",
+  "unit_of_measure",
+  "cost_price",
+  "mrp",
+  "selling_price",
+  "tax_code",
+  "weight_kg",
+] as const satisfies readonly CatalogImportHeader[];
+
+/** Batch idempotency key. Shorter than the stock key limit so `<key>:r<row>` still fits (120). */
+export const catalogImportKeySchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{7,99}$/);
+
+// ---------------------------------------------------------------------------
+// RFC 4180 parser
+// ---------------------------------------------------------------------------
+export type CsvParseError = "empty" | "unterminated_quote" | "too_many_rows" | "too_large" | "binary";
+
+export class CsvParseFailure extends Error {
+  readonly code: CsvParseError;
+  constructor(code: CsvParseError) {
+    super(`CSV parse failed: ${code}`);
+    this.code = code;
+    this.name = "CsvParseFailure";
+  }
+}
+
+/**
+ * Parse CSV text into records. Handles a UTF-8 BOM, quoted fields with embedded commas / quotes /
+ * newlines, CRLF or LF records. Fully blank lines are skipped. `maxRecords` bounds work on hostile
+ * input (header + data rows).
+ */
+export function parseCsv(text: string, maxRecords = CATALOG_IMPORT_MAX_ROWS + 1): string[][] {
+  if (text.includes("\u0000")) throw new CsvParseFailure("binary");
+  const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const records: string[][] = [];
+  let record: string[] = [];
+  let field = "";
+  let inQuotes = false;
+  let fieldStarted = false;
+
+  const endRecord = () => {
+    record.push(field);
+    const blank = record.length === 1 && record[0].trim() === "";
+    if (!blank) {
+      if (records.length >= maxRecords) throw new CsvParseFailure("too_many_rows");
+      records.push(record);
+    }
+    record = [];
+    field = "";
+    fieldStarted = false;
+  };
+
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+    if (ch === '"' && !fieldStarted) {
+      inQuotes = true;
+      fieldStarted = true;
+    } else if (ch === ",") {
+      record.push(field);
+      field = "";
+      fieldStarted = false;
+    } else if (ch === "\r") {
+      if (src[i + 1] === "\n") i += 1;
+      endRecord();
+    } else if (ch === "\n") {
+      endRecord();
+    } else {
+      field += ch;
+      fieldStarted = true;
+    }
+  }
+  if (inQuotes) throw new CsvParseFailure("unterminated_quote");
+  if (field !== "" || record.length > 0) endRecord();
+  if (records.length === 0) throw new CsvParseFailure("empty");
+  return records;
+}
+
+// ---------------------------------------------------------------------------
+// Row validation
+// ---------------------------------------------------------------------------
+/** Spreadsheet formula starts (also after leading whitespace) and control-character starts. */
+const FORMULA_START = /^(?:\s*[=+\-@]|[\t\r\n])/;
+const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+
+const blankToNull = (v: unknown) => (typeof v === "string" && v.trim() === "" ? null : v);
+
+const safeText = (max: number) =>
+  z
+    .string()
+    .refine((v) => !FORMULA_START.test(v), "formula_injection")
+    .refine((v) => !CONTROL_CHARS.test(v), "control_characters")
+    .transform((v) => v.trim())
+    .pipe(z.string().max(max, "too_long"));
+
+const optional = <T extends z.ZodTypeAny>(schema: T) => z.preprocess(blankToNull, schema.nullable());
+
+const decimal = (pattern: RegExp) =>
+  z
+    .string()
+    .transform((v) => v.trim())
+    .pipe(z.string().regex(pattern, "invalid_decimal"));
+
+const MONEY = /^\d{1,10}(\.\d{1,4})?$/;
+const WEIGHT = /^\d{1,6}(\.\d{1,4})?$/;
+const QTY = /^-?\d{1,10}(\.\d{1,4})?$/;
+
+const stockQtySchema = decimal(QTY)
+  .refine((v) => !v.startsWith("-"), "stock_qty_negative")
+  .refine((v) => !/^0+(\.0+)?$/.test(v), "stock_qty_not_positive");
+
+export const catalogImportRowSchema = z.object({
+  sku: z
+    .string()
+    .refine((v) => !FORMULA_START.test(v), "formula_injection")
+    .transform((v) => v.trim())
+    .pipe(z.string().min(1, "required").regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/, "invalid_sku")),
+  name: optional(safeText(200)),
+  category: optional(safeText(CATEGORY_MAX_LENGTH).transform((v) => normalizeCategory(v))),
+  barcode: optional(
+    z
+      .string()
+      .refine((v) => !FORMULA_START.test(v), "formula_injection")
+      .transform((v) => v.trim())
+      .pipe(z.string().regex(/^[\x20-\x7E]{1,128}$/, "invalid_barcode"))
+  ),
+  unit_of_measure: optional(
+    z
+      .string()
+      .transform((v) => v.trim().toLowerCase())
+      .pipe(z.string().regex(/^[a-z]{1,10}$/, "invalid_uom"))
+  ),
+  cost_price: optional(decimal(MONEY)),
+  mrp: optional(decimal(MONEY)),
+  selling_price: optional(decimal(MONEY)),
+  tax_code: optional(
+    z
+      .string()
+      .transform((v) => v.trim())
+      .pipe(z.string().regex(/^[A-Za-z0-9._ -]{1,40}$/, "invalid_tax_code"))
+  ),
+  weight_kg: optional(decimal(WEIGHT)),
+  warehouse_code: optional(
+    z
+      .string()
+      .transform((v) => v.trim().toUpperCase())
+      .pipe(z.string().regex(/^[A-Z0-9][A-Z0-9-]{1,19}$/, "invalid_warehouse_code"))
+  ),
+  stock_qty: optional(stockQtySchema),
+  reason: optional(safeText(200)),
+});
+
+export type CatalogImportRow = z.infer<typeof catalogImportRowSchema> & { row: number };
+
+export type CatalogImportParseResult = {
+  rows: CatalogImportRow[];
+  /** Rows that failed shape validation (action "error"); never sent to the database. */
+  invalid: CatalogImportRowResult[];
+  /** Data rows read from the file (valid + invalid). */
+  totalRows: number;
+};
+
+export type CatalogImportFileError =
+  | CsvParseError
+  | "missing_sku_column"
+  | "unknown_column"
+  | "duplicate_column"
+  | "no_data_rows";
+
+export class CatalogImportFileFailure extends Error {
+  readonly code: CatalogImportFileError;
+  readonly column: string | null;
+  constructor(code: CatalogImportFileError, column: string | null = null) {
+    super(`CSV import rejected: ${code}`);
+    this.code = code;
+    this.column = column;
+    this.name = "CatalogImportFileFailure";
+  }
+}
+
+function headerKey(raw: string): string {
+  return raw.replace(/^\uFEFF/, "").trim().toLowerCase();
+}
+
+/**
+ * Validate CSV text into normalized rows + row-level issues. Throws CatalogImportFileFailure for
+ * problems with the file as a whole (size, header, structure). Row numbers are 1-based data rows
+ * (the header is row 0), matching what a spreadsheet shows minus the header line.
+ */
+export function parseCatalogImport(text: string): CatalogImportParseResult {
+  if (new TextEncoder().encode(text).byteLength > CATALOG_IMPORT_MAX_BYTES) {
+    throw new CatalogImportFileFailure("too_large");
+  }
+  let records: string[][];
+  try {
+    records = parseCsv(text);
+  } catch (err) {
+    if (err instanceof CsvParseFailure) throw new CatalogImportFileFailure(err.code);
+    throw err;
+  }
+  const header = records[0].map(headerKey);
+  const known = new Set<string>(CATALOG_IMPORT_HEADERS);
+  const seen = new Set<string>();
+  for (const h of header) {
+    if (!known.has(h)) throw new CatalogImportFileFailure("unknown_column", h.slice(0, 40));
+    if (seen.has(h)) throw new CatalogImportFileFailure("duplicate_column", h);
+    seen.add(h);
+  }
+  if (!seen.has("sku")) throw new CatalogImportFileFailure("missing_sku_column");
+
+  const data = records.slice(1);
+  if (data.length === 0) throw new CatalogImportFileFailure("no_data_rows");
+
+  const rows: CatalogImportRow[] = [];
+  const invalid: CatalogImportRowResult[] = [];
+  const pairs = new Set<string>();
+  const skuIndex = header.indexOf("sku");
+
+  data.forEach((cells, index) => {
+    const rowNo = index + 1;
+    const reject = (errors: { field: string; code: string }[]) =>
+      invalid.push({
+        row: rowNo,
+        // Display only (already length-capped); the cell is never written anywhere.
+        sku: (cells[skuIndex] ?? "").trim().slice(0, 64),
+        action: "error",
+        warehouseCode: null,
+        stockQty: null,
+        productId: null,
+        errors,
+        warnings: [],
+      });
+    if (cells.length > header.length && cells.slice(header.length).some((c) => c.trim() !== "")) {
+      reject([{ field: "row", code: "too_many_cells" }]);
+      return;
+    }
+    const raw: Record<string, string> = {};
+    for (const h of CATALOG_IMPORT_HEADERS) raw[h] = "";
+    header.forEach((h, i) => {
+      raw[h] = cells[i] ?? "";
+    });
+    const parsed = catalogImportRowSchema.safeParse(raw);
+    if (!parsed.success) {
+      reject(parsed.error.issues.map((issue) => ({ field: String(issue.path[0] ?? "row"), code: issue.message })));
+      return;
+    }
+    // Same SKU twice for the same warehouse cell: ambiguous (sum? overwrite?) -> reject the repeat.
+    // Blank vs explicit default-warehouse codes are caught again in SQL after resolution.
+    const pairKey = `${parsed.data.sku}\u0000${parsed.data.warehouse_code ?? ""}`;
+    if (pairs.has(pairKey)) {
+      reject([{ field: "sku", code: "duplicate_row" }]);
+      return;
+    }
+    pairs.add(pairKey);
+    rows.push({ ...parsed.data, row: rowNo });
+  });
+
+  return { rows, invalid, totalRows: data.length };
+}
+
+// ---------------------------------------------------------------------------
+// Results (returned by preview / commit actions; produced by app.rpc_catalog_import)
+// ---------------------------------------------------------------------------
+export type CatalogImportRowAction = "create" | "stock_in" | "noop" | "error";
+
+export type CatalogImportRowErrorCode =
+  | "name_required"
+  | "selling_price_required"
+  | "unknown_warehouse"
+  | "no_warehouse"
+  | "not_stockable"
+  | "sku_deleted"
+  | "duplicate_row"
+  | "barcode_taken"
+  | "duplicate_barcode"
+  | "quota_exceeded";
+
+export type CatalogImportRowWarningCode = "metadata_ignored" | "no_stock_qty";
+
+export type CatalogImportRowResult = {
+  row: number;
+  sku: string;
+  action: CatalogImportRowAction;
+  warehouseCode: string | null;
+  stockQty: string | null;
+  productId: string | null;
+  /** Validation (shape) issues from parseCatalogImport, or a catalog rule from SQL. */
+  errors: { field: string; code: string }[];
+  warnings: CatalogImportRowWarningCode[];
+};
+
+export type CatalogImportSummary = {
+  totalRows: number;
+  create: number;
+  stockIn: number;
+  noop: number;
+  errors: number;
+  /** Sum of stock_qty that is (or would be) posted, NUMERIC(14,4) text. */
+  unitsIn: string;
+};
+
+export type CatalogImportResult = {
+  status: "preview" | "committed" | "replayed" | "rejected";
+  batchId: string | null;
+  summary: CatalogImportSummary;
+  rows: CatalogImportRowResult[];
+};
+
+/** Payload sent to app.rpc_catalog_import (snake_case = SQL jsonb keys). */
+export function toRpcRows(rows: CatalogImportRow[]): Record<string, string | number | null>[] {
+  return rows.map((r) => ({
+    row: r.row,
+    sku: r.sku,
+    name: r.name,
+    category: r.category,
+    barcode: r.barcode,
+    uom: r.unit_of_measure,
+    cost_price: r.cost_price,
+    mrp: r.mrp,
+    selling_price: r.selling_price,
+    tax_code: r.tax_code,
+    weight_kg: r.weight_kg,
+    warehouse_code: r.warehouse_code,
+    stock_qty: r.stock_qty,
+    reason: r.reason,
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Sample CSV
+// ---------------------------------------------------------------------------
+/**
+ * Template rows: a new SKU with opening stock, a new SKU without stock, and a stock-in for an
+ * existing SKU (only sku / warehouse_code / stock_qty / reason filled). Currency-neutral prices;
+ * tax_code is left blank because codes come from the tenant's own tax profile.
+ */
+export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogImportHeader, string>[] {
+  return [
+    {
+      sku: "TSHIRT-BLK-M",
+      name: "Cotton T-Shirt Black (M)",
+      category: "Men's Wear",
+      barcode: "",
+      unit_of_measure: "ea",
+      cost_price: "180.00",
+      mrp: "599.00",
+      selling_price: "499.00",
+      tax_code: "",
+      weight_kg: "0.2",
+      warehouse_code: warehouseCode,
+      stock_qty: "25",
+      reason: "Opening stock",
+    },
+    {
+      sku: "MUG-CER-350",
+      name: "Ceramic Mug 350ml",
+      category: "Home & Kitchen",
+      barcode: "",
+      unit_of_measure: "ea",
+      cost_price: "95.50",
+      mrp: "",
+      selling_price: "249.00",
+      tax_code: "",
+      weight_kg: "0.35",
+      warehouse_code: "",
+      stock_qty: "",
+      reason: "",
+    },
+    {
+      sku: "EXISTING-SKU-001",
+      name: "",
+      category: "",
+      barcode: "",
+      unit_of_measure: "",
+      cost_price: "",
+      mrp: "",
+      selling_price: "",
+      tax_code: "",
+      weight_kg: "",
+      warehouse_code: warehouseCode,
+      stock_qty: "40",
+      reason: "Supplier delivery",
+    },
+  ];
+}

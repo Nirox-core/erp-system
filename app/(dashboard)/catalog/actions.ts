@@ -8,7 +8,8 @@ import { z } from "zod";
 
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
-import { guardTenantAction } from "@/lib/auth/guards";
+import { guardTenantAction, recordDenied } from "@/lib/auth/guards";
+import { can } from "@/lib/auth/rbac";
 import {
   assertFresh,
   CATALOG_WRITERS,
@@ -29,14 +30,24 @@ import {
   warehouseUpdateSchema,
 } from "@/lib/catalog/schemas";
 import { CatalogForbiddenError, findProductByCode, listProducts, listStockLevels } from "@/lib/catalog/queries";
+import {
+  CATALOG_IMPORT_MAX_BYTES,
+  CatalogImportFileFailure,
+  catalogImportKeySchema,
+  parseCatalogImport,
+  toRpcRows,
+  type CatalogImportParseResult,
+  type CatalogImportResult,
+  type CatalogImportRowResult,
+  type CatalogImportRowWarningCode,
+} from "@/lib/catalog/csv-import";
 import type { ProductDTO } from "@/lib/catalog/dto";
+import { PRODUCT_IMAGE_MAX_BYTES, PRODUCT_IMAGE_MAX_COUNT } from "@/lib/catalog/images";
 import { toCm, toKg } from "@/lib/catalog/units";
 import { withTenant, type DbTx } from "@/lib/db";
-import type { ActionResult, ActionResultWith } from "@/lib/db/errors";
+import type { ActionFailure, ActionResult, ActionResultWith } from "@/lib/db/errors";
 import { sniffImage } from "@/lib/storage/image-sniff";
 import { removeProductImageObjects, uploadProductImageObject } from "@/lib/supabase/storage";
-
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 type ProductColumns = {
   sku: string;
@@ -322,7 +333,9 @@ export async function setBundleItemsAction(input: z.input<typeof bundleItemsSche
 // ---------------------------------------------------------------------------
 // Product images (private bucket; magic-byte validated; signed URLs on read)
 // ---------------------------------------------------------------------------
-export async function uploadProductImageAction(formData: FormData): Promise<ActionResultWith<{ imageId: string }>> {
+export async function uploadProductImageAction(
+  formData: FormData
+): Promise<ActionResultWith<{ imageId: string; imageCount: number; remainingSlots: number }>> {
   const guard = await guardTenantAction("catalog.manage", "catalog.image.upload");
   if (!guard.ok) return guard.failure;
   const { session } = guard;
@@ -333,20 +346,41 @@ export async function uploadProductImageAction(formData: FormData): Promise<Acti
   if (!(file instanceof File) || file.size === 0) {
     return { ok: false, error: "invalid_input", fieldErrors: { image: ["required"] } };
   }
-  if (file.size > MAX_IMAGE_BYTES) {
+  if (file.size > PRODUCT_IMAGE_MAX_BYTES) {
     return { ok: false, error: "invalid_input", fieldErrors: { image: ["too_large"] } };
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
   const kind = sniffImage(bytes);
   if (!kind) return { ok: false, error: "invalid_input", fieldErrors: { image: ["unsupported_type"] } };
 
+  // Check role, product and the image cap before writing the Storage object, so a demoted user or
+  // a full product never leaves an orphaned upload. The insert below re-checks all three.
+  try {
+    const count = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, CATALOG_WRITERS);
+      const rows = await tx.execute<{ n: number }>(sql`
+        select count(i.id)::int as n from public.products p
+        left join public.product_images i on i.product_id = p.id
+        where p.id = ${productId.data}::uuid and p.deleted_at is null
+        group by p.id
+      `);
+      if (!rows[0]) throwNotFound();
+      return rows[0].n;
+    });
+    if (count >= PRODUCT_IMAGE_MAX_COUNT) {
+      return { ok: false, error: "invalid_input", fieldErrors: { image: ["limit_reached"] } };
+    }
+  } catch (err) {
+    return catalogFailure(err, "catalog-image-upload-precheck");
+  }
+
   // Path is built from the verified session tenant + validated product id, never from input names.
   const path = `${session.tenantId}/products/${productId.data}/${randomUUID()}.${kind.ext}`;
   await uploadProductImageObject(session.tenantId, productId.data, path, bytes, kind.mime);
 
-  let imageId: string;
+  let result: { imageId: string; imageCount: number };
   try {
-    imageId = await withTenant(async (tx) => {
+    result = await withTenant(async (tx) => {
       await requireRoleLocked(tx, CATALOG_WRITERS);
       const product = await lockLiveProduct(tx, productId.data);
       if (!product) throwNotFound();
@@ -361,6 +395,9 @@ export async function uploadProductImageAction(formData: FormData): Promise<Acti
       `);
       const id = rows[0]?.id;
       if (!id) throw new Error("Image insert returned no id");
+      const counted = await tx.execute<{ n: number }>(sql`
+        select count(*)::int as n from public.product_images where product_id = ${productId.data}::uuid
+      `);
       await logAction(tx, {
         action: AUDIT_ACTIONS.catalogImageAdded,
         entityType: "product",
@@ -368,16 +405,27 @@ export async function uploadProductImageAction(formData: FormData): Promise<Acti
         summary: `Image added to ${product.sku}`,
         metadata: { image_id: id, content_type: kind.mime, byte_size: bytes.byteLength },
       });
-      return id;
+      return { imageId: id, imageCount: counted[0]?.n ?? 0 };
     });
   } catch (err) {
     await removeProductImageObjects(session.tenantId, [path]).catch((cleanupErr: unknown) =>
       console.error("[catalog] orphaned product image cleanup failed", cleanupErr)
     );
-    return catalogFailure(err, "catalog-image-upload");
+    const failure = catalogFailure(err, "catalog-image-upload");
+    // Lost a race for the last slot: same field error as the pre-check.
+    if (failure.fieldErrors?.image_limit) {
+      return { ok: false, error: "invalid_input", fieldErrors: { image: ["limit_reached"] } };
+    }
+    return failure;
   }
   revalidateCatalog();
-  return { ok: true, data: { imageId } };
+  return {
+    ok: true,
+    data: {
+      ...result,
+      remainingSlots: Math.max(PRODUCT_IMAGE_MAX_COUNT - result.imageCount, 0),
+    },
+  };
 }
 
 export async function removeProductImageAction(input: z.input<typeof productImageRemoveSchema>): Promise<ActionResult> {
@@ -726,4 +774,172 @@ export async function lookupProductAction(
     console.error("[catalog-lookup] lookup failed", err);
     throw err;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Bulk catalog + stock-in CSV import (preview = dry run, commit = all rows or none)
+// ---------------------------------------------------------------------------
+const CSV_MIME_TYPES = new Set(["", "text/csv", "text/plain", "application/csv", "application/vnd.ms-excel"]);
+
+type SqlImportRow = {
+  row: number;
+  sku: string;
+  action: CatalogImportRowResult["action"];
+  warehouse_code: string | null;
+  stock_qty: string | null;
+  product_id: string | null;
+  errors: { field: string; code: string }[];
+  warnings: CatalogImportRowWarningCode[];
+};
+
+type SqlImportResult = {
+  status: CatalogImportResult["status"];
+  batch_id: string | null;
+  summary: { total_rows: number; create: number; stock_in: number; noop: number; errors: number; units_in: string };
+  rows: SqlImportRow[];
+};
+
+function fileFailure(code: string, column: string | null = null): ActionFailure {
+  return { ok: false, error: "invalid_input", detail: column, fieldErrors: { file: [code] } };
+}
+
+type ImportFileRead = { failure: ActionFailure } | { parsed: CatalogImportParseResult };
+
+/** Read + shape-validate the uploaded CSV (no DB access). */
+async function readImportFile(formData: FormData): Promise<ImportFileRead> {
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) return { failure: fileFailure("empty") };
+  if (file.size > CATALOG_IMPORT_MAX_BYTES) return { failure: fileFailure("too_large") };
+  if (!CSV_MIME_TYPES.has(file.type) || !/\.csv$/i.test(file.name)) return { failure: fileFailure("unsupported_type") };
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+  } catch (err) {
+    if (err instanceof TypeError) return { failure: fileFailure("binary") };
+    throw err;
+  }
+  try {
+    return { parsed: parseCatalogImport(text) };
+  } catch (err) {
+    if (err instanceof CatalogImportFileFailure) return { failure: fileFailure(err.code, err.column) };
+    throw err;
+  }
+}
+
+function mergeImportResult(
+  res: SqlImportResult | null,
+  invalid: CatalogImportRowResult[],
+  totalRows: number,
+  status: CatalogImportResult["status"]
+): CatalogImportResult {
+  const dbRows: CatalogImportRowResult[] = (res?.rows ?? []).map((r) => ({
+    row: r.row,
+    sku: r.sku,
+    action: r.action,
+    warehouseCode: r.warehouse_code,
+    stockQty: r.stock_qty,
+    productId: r.product_id,
+    errors: r.errors,
+    warnings: r.warnings,
+  }));
+  const s = res?.summary;
+  return {
+    status,
+    batchId: res?.batch_id ?? null,
+    summary: {
+      totalRows,
+      create: s?.create ?? 0,
+      stockIn: s?.stock_in ?? 0,
+      noop: s?.noop ?? 0,
+      errors: (s?.errors ?? 0) + invalid.length,
+      unitsIn: s?.units_in ?? "0.0000",
+    },
+    rows: [...dbRows, ...invalid].sort((a, b) => a.row - b.row),
+  };
+}
+
+async function runCatalogImport(
+  formData: FormData,
+  commit: boolean
+): Promise<ActionResultWith<CatalogImportResult>> {
+  const target = commit ? "catalog.import.commit" : "catalog.import.preview";
+  const guard = await guardTenantAction("catalog.manage", target);
+  if (!guard.ok) return guard.failure;
+  const { session } = guard;
+
+  let key: string | null = null;
+  if (commit) {
+    const parsedKey = catalogImportKeySchema.safeParse(formData.get("idempotencyKey"));
+    if (!parsedKey.success) return { ok: false, error: "invalid_input", fieldErrors: { idempotencyKey: ["invalid"] } };
+    key = parsedKey.data;
+  }
+
+  const read = await readImportFile(formData);
+  if ("failure" in read) return read.failure;
+  const { parsed } = read;
+
+  // Stock quantities post ledger movements: the caller also needs inventory.adjust.
+  if (parsed.rows.some((r) => r.stock_qty !== null) && !can(session.role, "inventory.adjust")) {
+    await recordDenied(session, "inventory.adjust", target);
+    return { ok: false, error: "forbidden" };
+  }
+
+  // Shape errors block a commit; the valid rows are still classified so the user sees every issue.
+  const applyRows = commit && parsed.invalid.length === 0;
+  if (parsed.rows.length === 0) {
+    return { ok: true, data: mergeImportResult(null, parsed.invalid, parsed.totalRows, commit ? "rejected" : "preview") };
+  }
+
+  try {
+    const result = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, CATALOG_WRITERS);
+      const rows = await tx.execute<{ result: SqlImportResult }>(sql`
+        select app.rpc_catalog_import(${JSON.stringify(toRpcRows(parsed.rows))}::jsonb, ${applyRows}, ${key}) as result
+      `);
+      const out = rows[0]?.result;
+      if (!out) throw new Error("Catalog import RPC returned no row");
+      if (out.status === "committed") {
+        const warehouses = [...new Set(out.rows.map((r) => r.warehouse_code).filter((c): c is string => !!c))];
+        // Counts and codes only: no prices, costs or row contents in the action log.
+        await logAction(tx, {
+          action: AUDIT_ACTIONS.catalogCsvImport,
+          entityType: "catalog_import",
+          entityId: out.batch_id,
+          summary: `CSV import: ${out.summary.create} created, ${out.summary.stock_in} stocked, ${out.summary.noop} unchanged`,
+          metadata: {
+            batch_id: out.batch_id,
+            total_rows: out.summary.total_rows,
+            created_count: out.summary.create,
+            stocked_count: out.rows.filter((r) => r.stock_qty !== null && r.action !== "error").length,
+            noop_count: out.summary.noop,
+            units_in: out.summary.units_in,
+            warehouse_codes: warehouses.slice(0, 20),
+          },
+        });
+      }
+      return out;
+    });
+    const status = commit && !applyRows ? "rejected" : result.status;
+    if (result.status === "committed") revalidateCatalog();
+    return { ok: true, data: mergeImportResult(result, parsed.invalid, parsed.totalRows, status) };
+  } catch (err) {
+    return catalogFailure(err, commit ? "catalog-import-commit" : "catalog-import-preview");
+  }
+}
+
+/**
+ * Dry run: validates the CSV and classifies every row against the live catalog (create / stock_in /
+ * noop / error) without writing anything. FormData: `file` (.csv, max 2 MB, max 500 rows).
+ */
+export async function previewCatalogImportAction(formData: FormData): Promise<ActionResultWith<CatalogImportResult>> {
+  return runCatalogImport(formData, false);
+}
+
+/**
+ * Commit: same validation, then creates new SKUs and posts stock-ins in one transaction (all rows or
+ * none; any row error -> status "rejected", nothing written). FormData: `file`, `idempotencyKey`
+ * (one per file selection; a repeat with the same file replays as status "replayed").
+ */
+export async function commitCatalogImportAction(formData: FormData): Promise<ActionResultWith<CatalogImportResult>> {
+  return runCatalogImport(formData, true);
 }

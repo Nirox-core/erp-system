@@ -7,6 +7,7 @@
 import { z } from "zod";
 
 import { BARCODE_TYPES, isValidGtin } from "./barcode";
+import { CATEGORY_MAX_LENGTH, normalizeCategory } from "./category";
 import { DIMENSION_UNITS, WEIGHT_UNITS } from "./units";
 
 const decimal = (pattern: RegExp) =>
@@ -61,7 +62,8 @@ const productFields = {
   name: z.string().trim().min(1).max(200),
   description: optionalText(5000),
   brand: optionalText(120),
-  category: optionalText(120),
+  // Canonical Title Case (same rule as the products_05_normalize_category trigger).
+  category: optionalText(CATEGORY_MAX_LENGTH).transform(normalizeCategory),
   barcode: emptyToNull(z.string().trim().regex(/^[\x20-\x7E]{1,128}$/, "invalid_barcode")),
   barcodeType: emptyToNull(z.enum(BARCODE_TYPES)),
   uom: z.string().trim().toLowerCase().regex(/^[a-z]{1,10}$/).default("ea"),

@@ -14,6 +14,7 @@
 
 ## Before / During Phase 8 (Procurement, Reconciliation & `/admin`)
 - [Due: Phase 8] [From: Action Log audit] Enable `impersonated_admin` audit-log writes once `/admin` audited impersonation ships.
+- [Due: Phase 8] [From: Phase 6.5 Part 1] Add an audited `super_admin` plan-downgrade path in `/admin` (tenant self-service downgrades are now refused with OM019 by `app.rpc_change_plan`).
 
 ## Before Public Launch / Multi-Instance Deploy
 - [Due: Launch] [From: Phase 2 audit] Add a scheduled job to expire trials while exempting Tenant #1 (`Founder/Internal`).
@@ -29,7 +30,7 @@
 - [Due: Launch] [From: Phase 3] Hold one idempotency key per open adjust/transfer sheet (ref, reset on close) so a retry after a timeout dedupes; today a key is minted per click.
 - [Due: Launch] [From: Phase 3] Product drawer polish: render `FieldError`/`aria-invalid` on every field, aria-labels on bundle lines and image input, 44px checkboxes, translated Columns menu, replace `window.confirm`/`prompt` with accessible dialogs, `router.push(..., { scroll: false })`, and a first-run empty state.
 - [Due: Launch] [From: Phase 3] Check the pre-deploy migration 016 constraints (`products_sku_format`, `uom_format`, `hsn_sac_format`, `stock_balances_nonneg`) against existing production rows (use NOT VALID + VALIDATE if any violate).
-- [Due: Launch] [From: Phase 3] Upload order: check role/product before writing the Storage object (today an object can be orphaned by a demoted user; the orphan sweep above covers residue); add per-user rate limit on 10k-row CSV exports.
+- [Due: Launch] [From: Phase 3] Add a per-user rate limit on 10k-row CSV exports.
 - [Due: Launch] [From: Phase 3] `/inventory/ledger` returns HTTP 200 with the rendered 403 page because `loading.tsx` streams first; decide between dropping the skeleton and a middleware role check.
 - [Due: Launch] [From: Phase 3] Pool sizing / `connect_timeout` and retry policy for the production pooler; the local 8-way concurrent-adjust integration test hit an intermittent `CONNECT_TIMEOUT` on Docker Desktop (Windows) even with an idle pool (test now pre-warms connections).
 - [Due: Launch] [From: Phase 3] Add pgTAP cases: cross-tenant transfer receive/cancel, `product_images` path CHECK, bundle/variant concurrent-delete race, and warehouse_staff cost-blindness through audit history.
@@ -116,3 +117,9 @@
 - [Due: Launch] [From: Phase 6] The disconnect message for open courier jobs reads "before deleting"; give disconnect and delete separate texts.
 - [Due: Launch] [From: Phase 6] KNOWN BOUNDARY: public `/track` and courier-webhook rate limits are per server instance; the audit coalescing for refused webhooks is per connection per minute (see the shared-limit item above).
 - [Due: Launch] [From: Phase 6] Local E2E on the 7.9 GB laptop: Playwright tracing (`trace: "retain-on-failure"` in `playwright.config.ts`) freezes pages when under ~100 MB RAM is free; run Phase 6 with `--trace off` (all 18 cases pass in under 2 minutes) or keep tracing for CI machines only.
+- [Due: Launch] [From: Phase 6.5 Part 1] Print `tenants.registered_address` and the support contact in the invoice / quotation seller snapshot (`app.invoice_from_order`, quote PDF); today the address is stored and editable but no document prints it.
+- [Due: Launch] [From: Phase 6.5 Part 1] KNOWN BOUNDARY: `tenants_10_base_currency_lock` cannot see an order / invoice / quotation inserted by a concurrent, still-uncommitted transaction; take a shared lock on the tenant row (or a per-tenant advisory lock) in document-creating RPCs before relying on it under concurrency.
+- [Due: Launch] [From: Phase 6.5 Part 1] Check production rows against the NOT VALID constraints `tenants_legal_name_length` / `tenants_timezone_format`, then `VALIDATE CONSTRAINT`.
+- [Due: Launch] [From: Phase 6.5 Part 1] Confirm with the product owner: CSV import rejects soft-deleted SKUs (no re-create under the same SKU), a blank `warehouse_code` means the earliest-created location, a commit is all-or-nothing, and an existing-SKU row with metadata only warns (`metadata_ignored`).
+- [Due: Launch] [From: Phase 6.5 Part 1] Add a per-user rate limit for CSV import preview / commit and a retention rule for `catalog_import_batches`.
+- [Due: Launch] [From: Phase 6.5 Part 1] KNOWN BOUNDARY: SQL `app.normalize_category` uses the database ctype for upper / lower; it matches the JS helper for Latin scripts (verified locally), but check non-Latin scripts (Turkish dotted I, Greek final sigma) on the production collation.

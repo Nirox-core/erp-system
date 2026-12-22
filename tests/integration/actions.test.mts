@@ -41,6 +41,7 @@ const team = await import("@/app/(dashboard)/settings/team/actions");
 const settings = await import("@/app/(dashboard)/settings/actions");
 const shell = await import("@/app/(dashboard)/actions");
 const billing = await import("@/app/(dashboard)/settings/billing/actions");
+const tenantQueries = await import("@/lib/tenant/queries");
 const onboarding = await import("@/app/onboarding/actions");
 // @ts-expect-error -- plain ESM dev script without type declarations
 const devUsers = (await import("../../scripts/dev-users.mjs")) as {
@@ -263,6 +264,15 @@ describe("Phase 2 server actions (real sessions, real DB)", () => {
         assert.ok((await auditRows(session.tenantId!, "billing.plan_changed")).length === 1);
         const internal = await billing.changePlanAction({ planCode: "founder_internal" });
         assert.equal(internal.ok, false);
+        // Phase 6.5: self-service downgrades are blocked (OM019); the picker gets the same answer.
+        const downgrade = await billing.changePlanAction({ planCode: "starter" });
+        assert.equal(downgrade.ok ? "ok" : downgrade.error, "plan_downgrade_blocked");
+        const overview = await tenantQueries.getBillingOverview();
+        const byCode = Object.fromEntries(overview.plans.map((p) => [p.code, p.switchBlockedReason]));
+        assert.deepEqual(
+          { starter: byCode.starter, growth: byCode.growth, scale: byCode.scale },
+          { starter: "downgrade_blocked", growth: "current", scale: null }
+        );
       } else {
         const blocked = await billing.changePlanAction({ planCode: "scale" });
         assert.equal(blocked.ok ? "ok" : blocked.error, "billing_not_configured");

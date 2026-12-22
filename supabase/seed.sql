@@ -89,7 +89,7 @@ SELECT * FROM (VALUES
     'IN',
     'IN_GST',
     true,
-    '{"tax_id": "27AABCF1234A1Z5", "home_region": "27", "prices_include_tax": true, "default_rate": "18"}'::jsonb
+    '{"tax_id": "27AABCF1234A1ZE", "home_region": "27", "prices_include_tax": true, "default_rate": "18"}'::jsonb
   ),
   (
     'b0000000-0000-4000-8000-000000000002'::uuid,
@@ -210,7 +210,7 @@ INSERT INTO public.plans (
   50000, 100000, 20, 30, 20, 50, 3000, 1000
 ) ON CONFLICT (code) DO NOTHING;
 
-UPDATE public.plans SET display_order = v.ord, prices_minor = v.prices
+UPDATE public.plans SET display_order = v.ord, tier_rank = v.ord, prices_minor = v.prices
 FROM (VALUES
   ('founder_internal', 0, '{}'::jsonb),
   ('starter', 1, '{"INR": 149900, "USD": 2900, "GBP": 2300, "EUR": 2700, "AED": 10900}'::jsonb),

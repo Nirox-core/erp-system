@@ -28,6 +28,7 @@
     "invitation_pending": "An invitation for that email is already pending.",
     "same_plan": "You're already on this plan.",
     "plan_too_small": "That plan doesn't fit your current usage ({detail}).",
+    "plan_downgrade_blocked": "Moving to a smaller plan isn't available from the app. Contact support to downgrade.",
     "duplicate": "That code is already in use.",
     "conflict": "Someone else changed this at the same time. Try again.",
     "unexpected": "Something went wrong. Try again in a moment.",
@@ -365,7 +366,24 @@
     "logoTooLarge": "Logo must be 512 KB or smaller.",
     "logoUnsupported": "Use a PNG, JPEG, or WebP image.",
     "locationAdded": "Location added.",
-    "locationCount": "{used} of {limit} locations used"
+    "locationCount": "{used} of {limit} locations used",
+    "businessProfileErrors": {
+      "invalid_gstin": "Enter a 15-character GSTIN, e.g. 27AAPFU0939F1ZV.",
+      "invalid_gstin_checksum": "This GSTIN's check digit is wrong. Check for a typo.",
+      "invalid_state_code": "Enter a 2-digit GST state code, e.g. 27.",
+      "gstin_state_mismatch": "The state code must match the first two digits of the GSTIN.",
+      "invalid_vat": "Enter a VAT number with its country prefix, e.g. GB123456789.",
+      "invalid_eori": "Enter an EORI number with its country prefix.",
+      "invalid_trn": "Enter the 15-digit Tax Registration Number.",
+      "invalid_ein": "Enter the EIN as 12-3456789.",
+      "invalid_bn": "Enter the 9-digit Business Number, optionally with RT0001.",
+      "invalid_region": "Enter a 2-letter state or province code.",
+      "invalid_tax_id": "Use 2-32 letters, numbers, spaces or dashes.",
+      "invalid_email": "Enter a valid email address.",
+      "invalid_phone": "Use digits, spaces, +, ( ) or - (3-24 characters).",
+      "invalid_postal_code": "Enter a valid postal code.",
+      "base_currency_locked": "The base currency can't change once orders, invoices or quotations exist."
+    }
   },
   "team": {
     "title": "Team",
@@ -651,7 +669,56 @@
     "compensateReason": "Compensating entry for ledger #{seq}",
     "warehouseUsage": "{used} of {limit} locations",
     "warehouseUsageUnlimited": "{used} locations",
-    "deletedSku": "deleted"
+    "deletedSku": "deleted",
+    "import": {
+      "fileErrors": {
+        "empty": "The file is empty.",
+        "too_large": "The file is larger than 2 MB.",
+        "too_many_rows": "A file can have at most 500 rows. Split it into smaller files.",
+        "unterminated_quote": "A quoted cell is never closed. Check the file in a spreadsheet app.",
+        "binary": "This doesn't look like a CSV text file.",
+        "missing_sku_column": "The header row needs a sku column.",
+        "unknown_column": "Unknown column: {column}. Download the sample CSV for the supported columns.",
+        "duplicate_column": "Column {column} appears twice.",
+        "no_data_rows": "The file has a header row but no data rows.",
+        "unsupported_type": "Upload a .csv file."
+      },
+      "rowErrors": {
+        "required": "Required.",
+        "invalid_sku": "Use letters, numbers, dot, dash, slash or underscore (max 64).",
+        "invalid_decimal": "Use a plain number with up to 4 decimals.",
+        "invalid_barcode": "Barcodes use printable characters only (max 128).",
+        "invalid_uom": "Unit of measure uses letters only (max 10), e.g. ea, kg, box.",
+        "invalid_tax_code": "Tax codes use letters, numbers, dot, dash, space or underscore.",
+        "invalid_warehouse_code": "Warehouse codes use capital letters, numbers and dashes.",
+        "formula_injection": "Cells can't start with =, +, -, or @.",
+        "control_characters": "Remove hidden control characters from this cell.",
+        "too_long": "This cell is too long.",
+        "too_many_cells": "This row has more cells than the header.",
+        "stock_qty_negative": "Stock quantity can't be negative. Use an adjustment for write-offs.",
+        "stock_qty_not_positive": "Stock quantity must be more than 0, or leave it blank.",
+        "duplicate_row": "This SKU and warehouse already appear earlier in the file.",
+        "name_required": "New SKUs need a name.",
+        "selling_price_required": "New SKUs need a selling price.",
+        "unknown_warehouse": "No location has this warehouse code.",
+        "no_warehouse": "Add a location before importing stock.",
+        "not_stockable": "Bundles and non-tracked items don't hold stock.",
+        "sku_deleted": "This SKU was deleted. Use a new SKU.",
+        "barcode_taken": "Another product already uses this barcode.",
+        "duplicate_barcode": "This barcode appears earlier in the file.",
+        "quota_exceeded": "Your plan's SKU limit is reached. Upgrade to import more SKUs."
+      },
+      "rowWarnings": {
+        "metadata_ignored": "Existing SKU: product details in this row were ignored, only stock is added.",
+        "no_stock_qty": "Existing SKU with no stock quantity: nothing to do."
+      }
+    },
+    "imageErrors": {
+      "required": "Choose an image.",
+      "too_large": "Each image must be 5 MB or smaller.",
+      "unsupported_type": "Use PNG, JPEG or WebP images.",
+      "limit_reached": "A product can have up to {max} images."
+    }
   },
   "integrations": {
     "subnav": "Integrations sections",

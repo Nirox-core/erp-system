@@ -417,13 +417,17 @@ function isUuid(value: string): boolean {
 /** Distinct categories / brands for filter dropdowns. */
 export async function listCatalogFacets(): Promise<{ categories: string[]; brands: string[] }> {
   return withCatalogRead("catalog.view", async (tx) => {
+    // Categories are stored canonical (products_05_normalize_category), so DISTINCT is one entry
+    // per category; sorted case-insensitively for the Creatable Category Combobox.
     const rows = await tx.execute<{ kind: "category" | "brand"; value: string }>(sql`
-      select 'category' as kind, category as value from public.products
-      where deleted_at is null and category is not null group by category
-      union all
-      select 'brand', brand from public.products
-      where deleted_at is null and brand is not null group by brand
-      order by 1, 2
+      select kind, value from (
+        select 'category' as kind, category as value from public.products
+        where deleted_at is null and category is not null group by category
+        union all
+        select 'brand', brand from public.products
+        where deleted_at is null and brand is not null group by brand
+      ) f
+      order by kind, lower(value), value
       limit 1000
     `);
     return {
