@@ -181,7 +181,34 @@ export type RtoCandidateDto = {
   receivable: boolean;
   orderId: string;
   orderNumber: string | null;
-  items: { orderItemId: string; sku: string | null; name: string; shipped: string; received: string; remaining: string }[];
+  items: RtoCandidateItemDto[];
+};
+
+/**
+ * One order line on the receiving desk. Combo / bundle lines also list their snapshot components so
+ * each component can be graded Good / Damaged on its own (quantities in component units, capped
+ * at shipped = fulfilled sets x qty per set). Simple lines have `components: []`.
+ */
+export type RtoCandidateItemDto = {
+  orderItemId: string;
+  sku: string | null;
+  name: string;
+  isBundle: boolean;
+  shipped: string;
+  received: string;
+  remaining: string;
+  components: RtoCandidateComponentDto[];
+};
+
+export type RtoCandidateComponentDto = {
+  componentId: string;
+  productId: string;
+  sku: string;
+  name: string;
+  qtyPerBundle: string;
+  shipped: string;
+  received: string;
+  remaining: string;
 };
 
 export type RateOptionDto = {

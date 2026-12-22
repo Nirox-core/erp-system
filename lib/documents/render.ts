@@ -336,14 +336,26 @@ export function picklistDocument(
       { key: "qty", label: "Qty", width: 0.1, align: "right" },
       { key: "picked", label: "Picked", width: 0.12, align: "center" },
     ],
-    rows: order.items.map((i) => ({
-      n: String(i.lineNo),
-      sku: i.sku ?? "",
-      item: i.name,
-      bin: (i.productId ? bins.get(i.productId) : null) ?? "",
-      qty: `${formatQty(i.quantity)}${i.uom !== "ea" ? ` ${i.uom}` : ""}`,
-      picked: "[   ]",
-    })),
+    // Combo lines: the bundle row is a heading (nothing to pick); its snapshot components are
+    // picked individually, indented under it with their own bin and total quantity.
+    rows: order.items.flatMap((i) => [
+      {
+        n: String(i.lineNo),
+        sku: i.sku ?? "",
+        item: i.components.length > 0 ? `${i.name} (combo)` : i.name,
+        bin: i.components.length > 0 ? "" : ((i.productId ? bins.get(i.productId) : null) ?? ""),
+        qty: `${formatQty(i.quantity)}${i.uom !== "ea" ? ` ${i.uom}` : ""}`,
+        picked: i.components.length > 0 ? "" : "[   ]",
+      },
+      ...i.components.map((c) => ({
+        n: "",
+        sku: `  - ${c.sku}`,
+        item: `  ${c.name} (${formatQty(c.qtyPerBundle)} per set)`,
+        bin: bins.get(c.productId) ?? "",
+        qty: `${formatQty(c.totalQty)}${c.uom !== "ea" ? ` ${c.uom}` : ""}`,
+        picked: "[   ]",
+      })),
+    ]),
     totals: [],
     taxSummary: [],
     notes: [],
@@ -373,7 +385,15 @@ export function packingSlipDocument(order: OrderDetail, seller: SellerHeader): D
       { key: "item", label: "Item", width: 0.55, wrap: true },
       { key: "qty", label: "Qty", width: 0.15, align: "right" },
     ],
-    rows: order.items.map((i) => ({ n: String(i.lineNo), sku: i.sku ?? "", item: i.name, qty: formatQty(i.quantity) })),
+    rows: order.items.flatMap((i) => [
+      { n: String(i.lineNo), sku: i.sku ?? "", item: i.name, qty: formatQty(i.quantity) },
+      ...i.components.map((c) => ({
+        n: "",
+        sku: `  - ${c.sku}`,
+        item: `  ${c.name}`,
+        qty: formatQty(c.totalQty),
+      })),
+    ]),
     totals: [{ label: "Total units", value: formatUnits(units), strong: true }],
     taxSummary: [],
     notes: [],

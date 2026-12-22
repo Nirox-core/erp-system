@@ -2,12 +2,22 @@
  * Channel stock quantity: sellable units across the connection's source warehouses, minus the
  * buffer, capped by the max listing quantity, never negative. Integer/BigInt only.
  */
+import { bundleSetsBuildable } from "../catalog/bundle-math.ts";
 import { floorUnits, toScaled } from "./decimal.ts";
 
 export type StockSnapshot =
   | { kind: "simple"; available: string }
   | { kind: "untracked" }
-  | { kind: "bundle"; components: { perBundle: string; available: string; tracked: boolean }[] };
+  | {
+      kind: "bundle";
+      components: { perBundle: string; available: string; tracked: boolean }[];
+      /**
+       * Virtual sets across the source warehouses: sum over warehouses of floor(min(component
+       * available / qty)) (app.bundle_available_qty). Preferred over the pooled component totals,
+       * which would overstate sets whose components sit in different warehouses.
+       */
+      buildable?: string;
+    };
 
 /** Matches the CHECK limits on buffer_stock / max_listing_qty. */
 export const MAX_CHANNEL_QTY = 1_000_000;
@@ -34,14 +44,10 @@ export function computePushQuantity(
   } else if (stock.kind === "simple") {
     units = floorUnits(toScaled(stock.available));
   } else {
-    units = null;
-    for (const c of stock.components) {
-      if (!c.tracked) continue;
-      const per = toScaled(c.perBundle);
-      if (per <= BigInt(0)) continue;
-      const avail = toScaled(c.available);
-      const buildable = avail <= BigInt(0) ? BigInt(0) : avail / per;
-      units = units === null || buildable < units ? buildable : units;
+    units = bundleSetsBuildable(stock.components);
+    if (units !== null && stock.buildable !== undefined) {
+      const perWarehouse = floorUnits(toScaled(stock.buildable));
+      units = perWarehouse < BigInt(0) ? BigInt(0) : perWarehouse;
     }
   }
 

@@ -269,7 +269,7 @@ const ORDER = {
   items: [
     {
       lineNo: 1, productId: "p1", sku: "SKU-1", name: "Widget", uom: "ea", quantity: "2",
-      unitPrice: "98765.4321", lineTotal: "123456.78", taxAmount: "5432.1",
+      unitPrice: "98765.4321", lineTotal: "123456.78", taxAmount: "5432.1", components: [],
     },
   ],
 };

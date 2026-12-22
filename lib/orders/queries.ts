@@ -18,6 +18,7 @@ import {
   type InvoiceItemDto,
   type InvoiceListItem,
   type OrderDetail,
+  type OrderItemComponentDto,
   type OrderItemDto,
   type OrderListFilters,
   type OrderListItem,
@@ -243,6 +244,36 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
       tax_rate::text as tax_rate, tax_amount::text as tax_amount, line_total::text as line_total, tax_components
     from public.order_items where order_id = ${orderId}::uuid order by line_no
   `);
+  const componentRows = await tx.execute<{
+    id: string;
+    order_item_id: string;
+    component_product_id: string;
+    sku: string;
+    name: string;
+    uom: string;
+    qty_per_bundle: string;
+    total_component_qty: string;
+    returned_qty: string;
+  }>(sql`
+    select id, order_item_id, component_product_id, sku, name, uom, qty_per_bundle::text as qty_per_bundle,
+      total_component_qty::text as total_component_qty, returned_qty::text as returned_qty
+    from public.order_item_components where order_id = ${orderId}::uuid order by order_item_id, sku
+  `);
+  const componentsByItem = new Map<string, OrderItemComponentDto[]>();
+  for (const c of componentRows) {
+    const list = componentsByItem.get(c.order_item_id) ?? [];
+    list.push({
+      id: c.id,
+      productId: c.component_product_id,
+      sku: c.sku,
+      name: c.name,
+      uom: c.uom,
+      qtyPerBundle: c.qty_per_bundle,
+      totalQty: c.total_component_qty,
+      returnedQty: c.returned_qty,
+    });
+    componentsByItem.set(c.order_item_id, list);
+  }
   const m = ctx.canViewMoney;
   const invoices = can(ctx.role, "invoices.view")
     ? await queryInvoices(tx, [sql`i.order_id = ${orderId}::uuid`], 50, 0)
@@ -299,6 +330,7 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
         taxAmount: money(i.tax_amount, m),
         lineTotal: money(i.line_total, m),
         taxComponents: m ? components(i.tax_components) : null,
+        components: componentsByItem.get(i.id) ?? [],
       })
     ),
     invoices,

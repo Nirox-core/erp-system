@@ -661,8 +661,11 @@
       "pill_noop": "No-op",
       "pill_errors": "Errors",
       "pill_unitsIn": "Units in",
+      "pill_bundleCreate": "Bundles created",
+      "pill_bundleUpdate": "Bundles updated",
       "action_create": "Create",
       "action_stock_in": "Stock-in",
+      "action_bundle_update": "Update recipe",
       "action_noop": "No-op",
       "action_error": "Error"
     },
@@ -794,11 +797,26 @@
         "sku_deleted": "This SKU was deleted. Use a new SKU.",
         "barcode_taken": "Another product already uses this barcode.",
         "duplicate_barcode": "This barcode appears earlier in the file.",
-        "quota_exceeded": "Your plan's SKU limit is reached. Upgrade to import more SKUs."
+        "quota_exceeded": "Your plan's SKU limit is reached. Upgrade to import more SKUs.",
+        "invalid_bundle_items": "Write bundle items as SKU:qty pairs separated by |, e.g. SKU_A:1|SKU_B:2.",
+        "bundle_items_too_many": "A bundle can have at most 50 component SKUs.",
+        "bundle_items_quantity": "Component quantities must be whole numbers from 1 to 9999.",
+        "bundle_items_duplicate": "A component SKU appears twice in this bundle.",
+        "bundle_items_self": "A bundle can't contain itself.",
+        "bundle_not_stockable": "Bundles don't hold stock — leave stock_qty blank. Stock comes from the components.",
+        "bundle_type_change": "This SKU is a regular product. Bundle items can't turn it into a bundle.",
+        "component_self": "A bundle can't contain itself.",
+        "component_duplicate": "A component SKU appears twice in this bundle.",
+        "component_ambiguous": "This component SKU matches more than one product. Use the exact SKU.",
+        "component_is_bundle": "Bundles can't contain other bundles.",
+        "component_not_stockable": "Components must be stock-tracked SKUs.",
+        "component_deleted": "This component SKU was deleted.",
+        "component_not_found": "No product or earlier row has this component SKU."
       },
       "rowWarnings": {
         "metadata_ignored": "Existing SKU: product details in this row were ignored, only stock is added.",
-        "no_stock_qty": "Existing SKU with no stock quantity: nothing to do."
+        "no_stock_qty": "Existing SKU with no stock quantity: nothing to do.",
+        "bundle_unchanged": "Bundle recipe is unchanged: nothing to do."
       }
     },
     "imageErrors": {

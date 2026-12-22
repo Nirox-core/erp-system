@@ -937,7 +937,12 @@ export async function receiveRtoAction(
   const v = parsed.data;
   const payload = {
     awb: v.awb,
-    items: v.items.map((i) => ({ order_item_id: i.orderItemId, available_qty: i.availableQty, damaged_qty: i.damagedQty })),
+    items: v.items.map((i) => ({
+      order_item_id: i.orderItemId,
+      ...(i.componentId ? { component_id: i.componentId } : {}),
+      available_qty: i.availableQty,
+      damaged_qty: i.damagedQty,
+    })),
     complete: v.closeShort,
     reason: v.reason,
     credit_note_id: v.creditNoteId,

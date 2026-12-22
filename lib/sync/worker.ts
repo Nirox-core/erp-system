@@ -120,6 +120,7 @@ const contextSchema = z.object({
       z.object({
         kind: z.literal("bundle"),
         components: z.array(z.object({ per_bundle: dec, available: dec, tracked: z.boolean() })),
+        buildable: dec.optional(),
       }),
     ])
     .nullable(),
@@ -279,6 +280,7 @@ function stockSnapshot(stock: NonNullable<JobContext["stock"]>): StockSnapshot {
   return {
     kind: "bundle",
     components: stock.components.map((c) => ({ perBundle: c.per_bundle, available: c.available, tracked: c.tracked })),
+    ...(stock.buildable !== undefined ? { buildable: stock.buildable } : {}),
   };
 }
 

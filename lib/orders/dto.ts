@@ -93,6 +93,19 @@ export type OrderItemDto = {
   taxAmount: string | null;
   lineTotal: string | null;
   taxComponents: TaxComponentDto[] | null;
+  /** Combo / bundle lines: recipe snapshot taken when the line was created (empty for simple SKUs). No money. */
+  components: OrderItemComponentDto[];
+};
+
+export type OrderItemComponentDto = {
+  id: string;
+  productId: string;
+  sku: string;
+  name: string;
+  uom: string;
+  qtyPerBundle: string;
+  totalQty: string;
+  returnedQty: string;
 };
 
 export type OrderDetail = OrderListItem & {

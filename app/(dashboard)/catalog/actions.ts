@@ -29,7 +29,7 @@ import {
   warehouseCreateSchema,
   warehouseUpdateSchema,
 } from "@/lib/catalog/schemas";
-import { CatalogForbiddenError, findProductByCode, listProducts, listStockLevels } from "@/lib/catalog/queries";
+import { CatalogForbiddenError, findProductByCode, listAvailabilityAt, listProducts } from "@/lib/catalog/queries";
 import {
   CATALOG_IMPORT_MAX_BYTES,
   CatalogImportFileFailure,
@@ -706,19 +706,10 @@ function toSearchHit(product: ProductDTO, currency: string | null, available?: s
   };
 }
 
-async function availabilityFor(
-  warehouseId: string | undefined,
-  q: string,
-  productIds: string[]
-): Promise<Map<string, string>> {
+/** Per-location availability; bundles report their virtual (buildable) quantity. */
+async function availabilityFor(warehouseId: string | undefined, productIds: string[]): Promise<Map<string, string>> {
   if (!warehouseId || productIds.length === 0) return new Map();
-  const levels = await listStockLevels({ q, warehouseId, page: 1, pageSize: 50 });
-  const wanted = new Set(productIds);
-  const map = new Map<string, string>();
-  for (const row of levels.rows) {
-    if (wanted.has(row.productId)) map.set(row.productId, row.available);
-  }
-  return map;
+  return listAvailabilityAt(warehouseId, productIds);
 }
 
 /** Server-side SKU / name search for comboboxes. Cost and margin are never returned. */
@@ -733,7 +724,6 @@ export async function searchProductsAction(
     const list = await listProducts({ q: parsed.data.q, page: 1, pageSize: 20 });
     const stock = await availabilityFor(
       parsed.data.warehouseId,
-      parsed.data.q,
       list.rows.map((row) => row.id)
     );
     return {
@@ -766,7 +756,7 @@ export async function lookupProductAction(
   try {
     const product = await findProductByCode(parsed.data.code);
     if (!product) return { ok: true, data: null };
-    const stock = await availabilityFor(parsed.data.warehouseId, product.sku, [product.id]);
+    const stock = await availabilityFor(parsed.data.warehouseId, [product.id]);
     const meta = await listProducts({ q: product.sku, page: 1, pageSize: 1 });
     return { ok: true, data: toSearchHit(product, meta.meta.currency, stock.get(product.id)) };
   } catch (err) {
@@ -788,14 +778,25 @@ type SqlImportRow = {
   warehouse_code: string | null;
   stock_qty: string | null;
   product_id: string | null;
-  errors: { field: string; code: string }[];
+  is_bundle: boolean;
+  bundle_items: { sku: string; product_id: string | null; quantity: number }[] | null;
+  errors: { field: string; code: string; sku?: string }[];
   warnings: CatalogImportRowWarningCode[];
 };
 
 type SqlImportResult = {
   status: CatalogImportResult["status"];
   batch_id: string | null;
-  summary: { total_rows: number; create: number; stock_in: number; noop: number; errors: number; units_in: string };
+  summary: {
+    total_rows: number;
+    create: number;
+    stock_in: number;
+    noop: number;
+    errors: number;
+    units_in: string;
+    bundle_create: number;
+    bundle_update: number;
+  };
   rows: SqlImportRow[];
 };
 
@@ -839,6 +840,10 @@ function mergeImportResult(
     warehouseCode: r.warehouse_code,
     stockQty: r.stock_qty,
     productId: r.product_id,
+    isBundle: r.is_bundle,
+    bundleItems: r.bundle_items
+      ? r.bundle_items.map((c) => ({ sku: c.sku, productId: c.product_id, quantity: c.quantity }))
+      : null,
     errors: r.errors,
     warnings: r.warnings,
   }));
@@ -853,6 +858,8 @@ function mergeImportResult(
       noop: s?.noop ?? 0,
       errors: (s?.errors ?? 0) + invalid.length,
       unitsIn: s?.units_in ?? "0.0000",
+      bundleCreate: s?.bundle_create ?? 0,
+      bundleUpdate: s?.bundle_update ?? 0,
     },
     rows: [...dbRows, ...invalid].sort((a, b) => a.row - b.row),
   };
@@ -912,6 +919,8 @@ async function runCatalogImport(
             created_count: out.summary.create,
             stocked_count: out.rows.filter((r) => r.stock_qty !== null && r.action !== "error").length,
             noop_count: out.summary.noop,
+            bundle_created_count: out.summary.bundle_create,
+            bundle_updated_count: out.summary.bundle_update,
             units_in: out.summary.units_in,
             warehouse_codes: warehouses.slice(0, 20),
           },

@@ -7,6 +7,7 @@
 import { z } from "zod";
 
 import { BARCODE_TYPES, isValidGtin } from "./barcode";
+import { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS } from "./bundle-limits";
 import { CATEGORY_MAX_LENGTH, normalizeCategory } from "./category";
 import { DIMENSION_UNITS, WEIGHT_UNITS } from "./units";
 
@@ -52,9 +53,17 @@ const variantAttributesSchema = z
   .refine((attrs) => Object.keys(attrs).length <= 10, "too_many_attributes")
   .default({});
 
+/** Whole component quantity 1..9999 per bundle ("2" or "2.0000"); same rule as the DB CHECK. */
+const bundleQuantitySchema = z
+  .union([z.string(), z.number()])
+  .transform((v) => String(v).trim())
+  .pipe(z.string().regex(/^\d{1,4}(\.0{1,4})?$/, "bundle_quantity"))
+  .transform((v) => String(Number(v)))
+  .refine((v) => Number(v) >= 1 && Number(v) <= BUNDLE_MAX_COMPONENT_QTY, "bundle_quantity");
+
 const bundleItemSchema = z.object({
   componentProductId: z.string().uuid(),
-  quantity: quantitySchema,
+  quantity: bundleQuantitySchema,
 });
 
 const productFields = {
@@ -100,7 +109,7 @@ export const productCreateSchema = z
   .object({
     ...productFields,
     isBundle: z.boolean().default(false),
-    bundleItems: z.array(bundleItemSchema).max(50).default([]),
+    bundleItems: z.array(bundleItemSchema).max(BUNDLE_MAX_COMPONENTS).default([]),
   })
   .superRefine((value, ctx) => {
     checkBarcode(value, ctx);
@@ -138,7 +147,7 @@ export const productDeleteSchema = z.object({
 export const bundleItemsSchema = z
   .object({
     bundleProductId: z.string().uuid(),
-    items: z.array(bundleItemSchema).min(1).max(50),
+    items: z.array(bundleItemSchema).min(1).max(BUNDLE_MAX_COMPONENTS),
   })
   .superRefine((value, ctx) => {
     const ids = value.items.map((i) => i.componentProductId);

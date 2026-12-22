@@ -94,16 +94,13 @@ export type PricedQuote = {
   pricesIncludeTax: boolean;
 };
 
-/** Read-only availability (RLS scoped). A bundle can sell as many sets as its scarcest component allows. */
+/** Read-only availability (RLS scoped). Bundles are virtual: floor(min(component available / qty)), 0 without components. */
 async function loadAvailable(tx: DbTx, warehouseId: string | null | undefined, ids: string[]): Promise<Map<string, string>> {
   if (!warehouseId || ids.length === 0) return new Map();
   const list = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
   const rows = await tx.execute<{ id: string; available: string | null }>(sql`
-    select p.id, (case when p.is_bundle then (
-        select min(floor(coalesce(b.available, 0) / x.quantity)) from public.product_bundle_items x
-        left join public.stock_balances b on b.tenant_id = x.tenant_id and b.product_id = x.component_product_id
-          and b.warehouse_id = ${warehouseId}::uuid
-        where x.tenant_id = p.tenant_id and x.bundle_product_id = p.id)
+    select p.id, (case when p.is_bundle
+        then app.bundle_available_qty(p.tenant_id, p.id, array[${warehouseId}::uuid])
       else coalesce((select b.available from public.stock_balances b
         where b.tenant_id = p.tenant_id and b.product_id = p.id and b.warehouse_id = ${warehouseId}::uuid), 0)
       end)::text as available

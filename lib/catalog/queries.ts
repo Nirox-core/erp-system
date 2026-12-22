@@ -16,6 +16,7 @@ import {
   stringRecord,
   toProductDTO,
   type BinDTO,
+  type BundleAvailabilityDTO,
   type BundleComponentDTO,
   type CatalogMeta,
   type LedgerEntryDTO,
@@ -96,23 +97,30 @@ async function loadMeta(tx: DbTx, costVisible: boolean): Promise<CatalogMeta> {
 // ---------------------------------------------------------------------------
 // Products
 // ---------------------------------------------------------------------------
-const AVAILABLE_EXPR = sql`(case when p.is_bundle then coalesce(kit.buildable, 0) else coalesce(s.available, 0) end)`;
+// Bundles are virtual: floor(min(component available / qty)) per warehouse, summed (app.bundle_available_qty).
+const AVAILABLE_EXPR = sql`(case when p.is_bundle then app.bundle_available_qty(p.tenant_id, p.id, null) else coalesce(s.available, 0) end)`;
 
 function productSelect(costVisible: boolean): SQL {
   // cost_price is only reachable through app.product_costs() (role-checked in SQL; other roles get
   // no rows). Roles without catalog.view_cost never even call it.
+  // Bundles without their own cost_price use the derived sum(component cost x qty)
+  // (app.bundle_component_costs, admin / ops only); an explicit bundle cost wins.
   const cost = costVisible ? sql`pc.cost_price::text` : sql`null::text`;
+  const componentCost = costVisible ? sql`bc.component_cost::text` : sql`null::text`;
+  const effective = sql`coalesce(pc.cost_price, bc.component_cost)`;
   const margin = costVisible
-    ? sql`case when p.selling_price > 0 and pc.cost_price is not null
-            then round((p.selling_price - pc.cost_price) / p.selling_price * 100, 2)::text end`
+    ? sql`case when p.selling_price > 0 and ${effective} is not null
+            then round((p.selling_price - ${effective}) / p.selling_price * 100, 2)::text end`
     : sql`null::text`;
   const costJoin = costVisible
-    ? sql`left join lateral app.product_costs(array[p.id]) pc on true`
+    ? sql`left join lateral app.product_costs(array[p.id]) pc on true
+          left join lateral app.bundle_component_costs(array[p.id]) bc on p.is_bundle`
     : sql``;
   return sql`
     select
       p.id, p.sku, p.name, p.description, p.brand, p.category, p.barcode, p.barcode_type, p.uom,
       ${cost} as cost_price,
+      ${componentCost} as component_cost,
       ${margin} as margin_pct,
       p.mrp::text as mrp, p.selling_price::text as selling_price,
       p.weight_kg::text as weight_kg, p.length_cm::text as length_cm,
@@ -133,19 +141,6 @@ function productSelect(costVisible: boolean): SQL {
       from public.stock_balances b
       where b.tenant_id = p.tenant_id and b.product_id = p.id
     ) s on true
-    left join lateral (
-      -- Bundles: per warehouse, the scarcest component limits how many kits can be built.
-      select sum(x.wh_build) as buildable from (
-        select min(floor(coalesce(b.available, 0) / bi.quantity)) as wh_build
-        from public.warehouses w
-        join public.product_bundle_items bi
-          on bi.tenant_id = w.tenant_id and bi.bundle_product_id = p.id
-        left join public.stock_balances b
-          on b.tenant_id = bi.tenant_id and b.product_id = bi.component_product_id and b.warehouse_id = w.id
-        where p.is_bundle and w.tenant_id = p.tenant_id
-        group by w.id
-      ) x
-    ) kit on true
     left join lateral (
       select count(*) as n from public.stock_alerts a
       where a.tenant_id = p.tenant_id and a.product_id = p.id and a.status = 'open'
@@ -319,6 +314,15 @@ export async function getProductDetail(productId: string): Promise<ProductDetail
         `)
       : [];
 
+    const bundleStock = row.is_bundle
+      ? await tx.execute<{ warehouse_id: string; code: string; name: string; available: string }>(sql`
+          select w.id as warehouse_id, w.code, w.name, ba.available::text as available
+          from app.bundle_available_by_warehouse(app.current_tenant_id(), ${id}, null) ba
+          join public.warehouses w on w.id = ba.warehouse_id
+          order by w.code
+        `)
+      : [];
+
     const variants = await tx.execute<{
       id: string;
       sku: string;
@@ -370,6 +374,12 @@ export async function getProductDetail(productId: string): Promise<ProductDetail
       product: toProductDTO(row, ctx.costVisible),
       meta: await loadMeta(tx, ctx.costVisible),
       stockByWarehouse: stock.map(toStockLevel),
+      bundleAvailability: bundleStock.map<BundleAvailabilityDTO>((b) => ({
+        warehouseId: b.warehouse_id,
+        warehouseCode: b.code,
+        warehouseName: b.name,
+        available: b.available,
+      })),
       variants: variants.map<VariantSummaryDTO>((v) => ({
         id: v.id,
         sku: v.sku,
@@ -398,6 +408,7 @@ export async function getProductDetail(productId: string): Promise<ProductDetail
     product: result.product,
     meta: result.meta,
     stockByWarehouse: result.stockByWarehouse,
+    bundleAvailability: result.bundleAvailability,
     variants: result.variants,
     bundleItems: result.bundleItems,
     images: result.images.map<ProductImageDTO>((i) => ({
@@ -477,6 +488,32 @@ function stockLevelWhere(f: StockLevelFilters): SQL {
 }
 
 /** Per-warehouse x SKU availability grid. Readable by every role (no cost fields). */
+/**
+ * Available quantity per product at one location (POS / order / quote pickers). Simple SKUs read
+ * stock_balances; bundles are virtual (app.bundle_available_by_warehouse) and never get balance rows.
+ * A missing balance row reads as 0. Caps at 200 ids.
+ */
+export async function listAvailabilityAt(warehouseId: string, productIds: string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(productIds.filter(isUuid))].slice(0, 200);
+  if (!isUuid(warehouseId) || ids.length === 0) return new Map();
+  return withCatalogRead("inventory.view", async (tx) => {
+    const rows = await tx.execute<{ id: string; available: string }>(sql`
+      select p.id,
+             (case when p.is_bundle
+                then coalesce((select ba.available
+                               from app.bundle_available_by_warehouse(p.tenant_id, p.id, array[${warehouseId}::uuid]) ba), 0)
+                else coalesce((select b.available from public.stock_balances b
+                               where b.tenant_id = p.tenant_id and b.warehouse_id = ${warehouseId}::uuid
+                                 and b.product_id = p.id), 0)
+              end)::text as available
+      from public.products p
+      where p.deleted_at is null
+        and p.id = any(${`{${ids.join(",")}}`}::uuid[])
+    `);
+    return new Map(rows.map((r) => [r.id, r.available]));
+  });
+}
+
 export async function listStockLevels(
   input: Partial<Record<keyof StockLevelFilters, unknown>> = {}
 ): Promise<StockLevelListResult> {

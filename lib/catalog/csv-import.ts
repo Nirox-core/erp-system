@@ -6,11 +6,18 @@
  *   - unknown SKU  -> create the product (name + selling_price required), optional opening stock
  *   - live SKU     -> stock-in only; product metadata columns are ignored (never overwritten)
  *   - bundle / non-tracked / soft-deleted SKU, unknown warehouse -> row error
+ *   - bundle_items ("SKU_A:1|SKU_B:2") on an unknown SKU -> create a virtual bundle (no stock_qty);
+ *     on an existing bundle -> replace its recipe; on an existing simple SKU -> bundle_type_change
+ * Components resolve case-insensitively against live SKUs or simple SKUs created in the same file
+ * (SQL applies simple rows first, then bundles, in one transaction).
  * This module only checks shape: formula injection, decimals, formats, caps, duplicate pairs.
  */
 import { z } from "zod";
 
+import { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS } from "./bundle-limits.ts";
 import { CATEGORY_MAX_LENGTH, normalizeCategory } from "./category.ts";
+
+export { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS };
 
 export const CATALOG_IMPORT_MAX_BYTES = 2 * 1024 * 1024;
 export const CATALOG_IMPORT_MAX_ROWS = 500;
@@ -29,6 +36,7 @@ export const CATALOG_IMPORT_HEADERS = [
   "warehouse_code",
   "stock_qty",
   "reason",
+  "bundle_items",
 ] as const;
 export type CatalogImportHeader = (typeof CATALOG_IMPORT_HEADERS)[number];
 
@@ -44,6 +52,8 @@ export const CATALOG_IMPORT_METADATA_COLUMNS = [
   "tax_code",
   "weight_kg",
 ] as const satisfies readonly CatalogImportHeader[];
+
+/** Recipe limits (same as app.tg_bundle_items_validate). */
 
 /** Batch idempotency key. Shorter than the stock key limit so `<key>:r<row>` still fits (120). */
 export const catalogImportKeySchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{7,99}$/);
@@ -155,50 +165,104 @@ const MONEY = /^\d{1,10}(\.\d{1,4})?$/;
 const WEIGHT = /^\d{1,6}(\.\d{1,4})?$/;
 const QTY = /^-?\d{1,10}(\.\d{1,4})?$/;
 
+export type BundleItemInput = { sku: string; quantity: number };
+
+const BUNDLE_PAIR = /^([A-Za-z0-9][A-Za-z0-9._/-]{0,63})\s*:\s*(\d{1,4})$/;
+
+/**
+ * "SKU_A:1|SKU_B:2" -> [{sku, quantity}]. Whole quantities 1..9999, at most 50 pairs, no SKU twice
+ * (case-insensitive). Returns an error code instead of throwing.
+ */
+export function parseBundleItems(raw: string): { ok: true; items: BundleItemInput[] } | { ok: false; code: string } {
+  const pairs = raw.split("|").map((p) => p.trim());
+  if (pairs.length > BUNDLE_MAX_COMPONENTS) return { ok: false, code: "bundle_items_too_many" };
+  const items: BundleItemInput[] = [];
+  const seen = new Set<string>();
+  for (const pair of pairs) {
+    const m = BUNDLE_PAIR.exec(pair);
+    if (!m) return { ok: false, code: "invalid_bundle_items" };
+    const quantity = Number(m[2]);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > BUNDLE_MAX_COMPONENT_QTY) {
+      return { ok: false, code: "bundle_items_quantity" };
+    }
+    const key = m[1].toLowerCase();
+    if (seen.has(key)) return { ok: false, code: "bundle_items_duplicate" };
+    seen.add(key);
+    items.push({ sku: m[1], quantity });
+  }
+  return { ok: true, items };
+}
+
+const bundleItemsCellSchema = z
+  .string()
+  .refine((v) => !FORMULA_START.test(v), "formula_injection")
+  .refine((v) => !CONTROL_CHARS.test(v), "control_characters")
+  .transform((v, ctx) => {
+    const parsed = parseBundleItems(v.trim());
+    if (!parsed.ok) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: parsed.code });
+      return z.NEVER;
+    }
+    return parsed.items;
+  });
+
 const stockQtySchema = decimal(QTY)
   .refine((v) => !v.startsWith("-"), "stock_qty_negative")
   .refine((v) => !/^0+(\.0+)?$/.test(v), "stock_qty_not_positive");
 
-export const catalogImportRowSchema = z.object({
-  sku: z
-    .string()
-    .refine((v) => !FORMULA_START.test(v), "formula_injection")
-    .transform((v) => v.trim())
-    .pipe(z.string().min(1, "required").regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/, "invalid_sku")),
-  name: optional(safeText(200)),
-  category: optional(safeText(CATEGORY_MAX_LENGTH).transform((v) => normalizeCategory(v))),
-  barcode: optional(
-    z
+export const catalogImportRowSchema = z
+  .object({
+    sku: z
       .string()
       .refine((v) => !FORMULA_START.test(v), "formula_injection")
       .transform((v) => v.trim())
-      .pipe(z.string().regex(/^[\x20-\x7E]{1,128}$/, "invalid_barcode"))
-  ),
-  unit_of_measure: optional(
-    z
-      .string()
-      .transform((v) => v.trim().toLowerCase())
-      .pipe(z.string().regex(/^[a-z]{1,10}$/, "invalid_uom"))
-  ),
-  cost_price: optional(decimal(MONEY)),
-  mrp: optional(decimal(MONEY)),
-  selling_price: optional(decimal(MONEY)),
-  tax_code: optional(
-    z
-      .string()
-      .transform((v) => v.trim())
-      .pipe(z.string().regex(/^[A-Za-z0-9._ -]{1,40}$/, "invalid_tax_code"))
-  ),
-  weight_kg: optional(decimal(WEIGHT)),
-  warehouse_code: optional(
-    z
-      .string()
-      .transform((v) => v.trim().toUpperCase())
-      .pipe(z.string().regex(/^[A-Z0-9][A-Z0-9-]{1,19}$/, "invalid_warehouse_code"))
-  ),
-  stock_qty: optional(stockQtySchema),
-  reason: optional(safeText(200)),
-});
+      .pipe(z.string().min(1, "required").regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/, "invalid_sku")),
+    name: optional(safeText(200)),
+    category: optional(safeText(CATEGORY_MAX_LENGTH).transform((v) => normalizeCategory(v))),
+    barcode: optional(
+      z
+        .string()
+        .refine((v) => !FORMULA_START.test(v), "formula_injection")
+        .transform((v) => v.trim())
+        .pipe(z.string().regex(/^[\x20-\x7E]{1,128}$/, "invalid_barcode"))
+    ),
+    unit_of_measure: optional(
+      z
+        .string()
+        .transform((v) => v.trim().toLowerCase())
+        .pipe(z.string().regex(/^[a-z]{1,10}$/, "invalid_uom"))
+    ),
+    cost_price: optional(decimal(MONEY)),
+    mrp: optional(decimal(MONEY)),
+    selling_price: optional(decimal(MONEY)),
+    tax_code: optional(
+      z
+        .string()
+        .transform((v) => v.trim())
+        .pipe(z.string().regex(/^[A-Za-z0-9._ -]{1,40}$/, "invalid_tax_code"))
+    ),
+    weight_kg: optional(decimal(WEIGHT)),
+    warehouse_code: optional(
+      z
+        .string()
+        .transform((v) => v.trim().toUpperCase())
+        .pipe(z.string().regex(/^[A-Z0-9][A-Z0-9-]{1,19}$/, "invalid_warehouse_code"))
+    ),
+    stock_qty: optional(stockQtySchema),
+    reason: optional(safeText(200)),
+    bundle_items: optional(bundleItemsCellSchema),
+  })
+  .superRefine((row, ctx) => {
+    // Runs even when a field failed (zod keeps the raw value), so only act on a parsed recipe.
+    if (!Array.isArray(row.bundle_items) || typeof row.sku !== "string") return;
+    // A bundle is virtual: its stock is derived from the components.
+    if (row.stock_qty !== null) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["stock_qty"], message: "bundle_not_stockable" });
+    }
+    if (row.bundle_items.some((c) => c.sku.toLowerCase() === row.sku.toLowerCase())) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bundle_items"], message: "bundle_items_self" });
+    }
+  });
 
 export type CatalogImportRow = z.infer<typeof catalogImportRowSchema> & { row: number };
 
@@ -277,6 +341,8 @@ export function parseCatalogImport(text: string): CatalogImportParseResult {
         warehouseCode: null,
         stockQty: null,
         productId: null,
+        isBundle: (cells[header.indexOf("bundle_items")] ?? "").trim() !== "",
+        bundleItems: null,
         errors,
         warnings: [],
       });
@@ -311,7 +377,7 @@ export function parseCatalogImport(text: string): CatalogImportParseResult {
 // ---------------------------------------------------------------------------
 // Results (returned by preview / commit actions; produced by app.rpc_catalog_import)
 // ---------------------------------------------------------------------------
-export type CatalogImportRowAction = "create" | "stock_in" | "noop" | "error";
+export type CatalogImportRowAction = "create" | "stock_in" | "bundle_update" | "noop" | "error";
 
 export type CatalogImportRowErrorCode =
   | "name_required"
@@ -323,9 +389,29 @@ export type CatalogImportRowErrorCode =
   | "duplicate_row"
   | "barcode_taken"
   | "duplicate_barcode"
-  | "quota_exceeded";
+  | "quota_exceeded"
+  | "bundle_not_stockable"
+  | "bundle_type_change"
+  | "component_self"
+  | "component_duplicate"
+  | "component_ambiguous"
+  | "component_is_bundle"
+  | "component_not_stockable"
+  | "component_deleted"
+  | "component_not_found";
 
-export type CatalogImportRowWarningCode = "metadata_ignored" | "no_stock_qty";
+/** Shape-level bundle_items codes from parseCatalogImport (never sent to SQL). */
+export type CatalogImportBundleShapeCode =
+  | "invalid_bundle_items"
+  | "bundle_items_too_many"
+  | "bundle_items_quantity"
+  | "bundle_items_duplicate"
+  | "bundle_items_self";
+
+export type CatalogImportRowWarningCode = "metadata_ignored" | "no_stock_qty" | "bundle_unchanged";
+
+/** A resolved recipe line; productId is null in a preview for a SKU created by the same file. */
+export type CatalogImportBundleItem = { sku: string; productId: string | null; quantity: number };
 
 export type CatalogImportRowResult = {
   row: number;
@@ -334,8 +420,12 @@ export type CatalogImportRowResult = {
   warehouseCode: string | null;
   stockQty: string | null;
   productId: string | null;
-  /** Validation (shape) issues from parseCatalogImport, or a catalog rule from SQL. */
-  errors: { field: string; code: string }[];
+  /** Row creates / updates a virtual bundle (or names an existing one). */
+  isBundle: boolean;
+  /** Resolved recipe for bundle rows without errors; null otherwise. */
+  bundleItems: CatalogImportBundleItem[] | null;
+  /** Validation (shape) issues from parseCatalogImport, or a catalog rule from SQL. `sku` names the component. */
+  errors: { field: string; code: string; sku?: string }[];
   warnings: CatalogImportRowWarningCode[];
 };
 
@@ -347,6 +437,9 @@ export type CatalogImportSummary = {
   errors: number;
   /** Sum of stock_qty that is (or would be) posted, NUMERIC(14,4) text. */
   unitsIn: string;
+  /** Bundles created (included in `create`) and existing recipes replaced. */
+  bundleCreate: number;
+  bundleUpdate: number;
 };
 
 export type CatalogImportResult = {
@@ -356,8 +449,10 @@ export type CatalogImportResult = {
   rows: CatalogImportRowResult[];
 };
 
+export type CatalogImportRpcRow = Record<string, string | number | null | BundleItemInput[]>;
+
 /** Payload sent to app.rpc_catalog_import (snake_case = SQL jsonb keys). */
-export function toRpcRows(rows: CatalogImportRow[]): Record<string, string | number | null>[] {
+export function toRpcRows(rows: CatalogImportRow[]): CatalogImportRpcRow[] {
   return rows.map((r) => ({
     row: r.row,
     sku: r.sku,
@@ -373,6 +468,7 @@ export function toRpcRows(rows: CatalogImportRow[]): Record<string, string | num
     warehouse_code: r.warehouse_code,
     stock_qty: r.stock_qty,
     reason: r.reason,
+    bundle_items: r.bundle_items,
   }));
 }
 
@@ -380,9 +476,10 @@ export function toRpcRows(rows: CatalogImportRow[]): Record<string, string | num
 // Sample CSV
 // ---------------------------------------------------------------------------
 /**
- * Template rows: a new SKU with opening stock, a new SKU without stock, and a stock-in for an
- * existing SKU (only sku / warehouse_code / stock_qty / reason filled). Currency-neutral prices;
- * tax_code is left blank because codes come from the tenant's own tax profile.
+ * Template rows: a new SKU with opening stock, a new SKU without stock, a stock-in for an
+ * existing SKU (only sku / warehouse_code / stock_qty / reason filled) and a combo built from the
+ * two new SKUs of the same file. Currency-neutral prices; tax_code is left blank because codes
+ * come from the tenant's own tax profile.
  */
 export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogImportHeader, string>[] {
   return [
@@ -400,6 +497,7 @@ export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogIm
       warehouse_code: warehouseCode,
       stock_qty: "25",
       reason: "Opening stock",
+      bundle_items: "",
     },
     {
       sku: "MUG-CER-350",
@@ -415,6 +513,7 @@ export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogIm
       warehouse_code: "",
       stock_qty: "",
       reason: "",
+      bundle_items: "",
     },
     {
       sku: "EXISTING-SKU-001",
@@ -430,6 +529,23 @@ export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogIm
       warehouse_code: warehouseCode,
       stock_qty: "40",
       reason: "Supplier delivery",
+      bundle_items: "",
+    },
+    {
+      sku: "COMBO-TEE-MUG",
+      name: "T-Shirt + Mug Combo",
+      category: "Gift Sets",
+      barcode: "",
+      unit_of_measure: "ea",
+      cost_price: "",
+      mrp: "",
+      selling_price: "699.00",
+      tax_code: "",
+      weight_kg: "0.55",
+      warehouse_code: "",
+      stock_qty: "",
+      reason: "",
+      bundle_items: "TSHIRT-BLK-M:1|MUG-CER-350:1",
     },
   ];
 }

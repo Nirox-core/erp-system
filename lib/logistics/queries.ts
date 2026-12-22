@@ -19,6 +19,7 @@ import type {
   ManifestDto,
   NdrCaseDto,
   Paged,
+  RtoCandidateComponentDto,
   RtoCandidateDto,
   ShipmentDetail,
   ShipmentListItem,
@@ -529,6 +530,39 @@ export async function getRtoCandidate(awb: string): Promise<RtoCandidateDto | nu
     const items = await tx.execute<{ id: string; sku: string | null; name: string; shipped: string; received: string; remaining: string }>(sql`
       select id, sku, name, fulfilled_qty::text as shipped, returned_qty::text as received, (fulfilled_qty - returned_qty)::text as remaining
       from public.order_items where order_id = ${r.order_id}::uuid order by line_no`);
+    // Combo lines: shipped component units = fulfilled sets x qty per set (same rule as app.order_stock_apply).
+    const comps = await tx.execute<{
+      id: string;
+      order_item_id: string;
+      component_product_id: string;
+      sku: string;
+      name: string;
+      qty_per_bundle: string;
+      shipped: string;
+      received: string;
+      remaining: string;
+    }>(sql`
+      select c.id, c.order_item_id, c.component_product_id, c.sku, c.name, c.qty_per_bundle::text as qty_per_bundle,
+        round(i.fulfilled_qty * c.qty_per_bundle, 4)::text as shipped, c.returned_qty::text as received,
+        greatest(round(i.fulfilled_qty * c.qty_per_bundle, 4) - c.returned_qty, 0)::text as remaining
+      from public.order_item_components c
+      join public.order_items i on i.tenant_id = c.tenant_id and i.id = c.order_item_id
+      where c.order_id = ${r.order_id}::uuid order by c.order_item_id, c.sku`);
+    const byItem = new Map<string, RtoCandidateComponentDto[]>();
+    for (const c of comps) {
+      const list = byItem.get(c.order_item_id) ?? [];
+      list.push({
+        componentId: c.id,
+        productId: c.component_product_id,
+        sku: c.sku,
+        name: c.name,
+        qtyPerBundle: c.qty_per_bundle,
+        shipped: c.shipped,
+        received: c.received,
+        remaining: c.remaining,
+      });
+      byItem.set(c.order_item_id, list);
+    }
     return {
       shipmentId: r.id,
       awb: r.awb,
@@ -537,7 +571,19 @@ export async function getRtoCandidate(awb: string): Promise<RtoCandidateDto | nu
       receivable: r.status === "rto_in_transit" || r.status === "rto_delivered",
       orderId: r.order_id,
       orderNumber: r.order_number,
-      items: items.map((i) => ({ orderItemId: i.id, sku: i.sku, name: i.name, shipped: i.shipped, received: i.received, remaining: i.remaining })),
+      items: items.map((i) => {
+        const components = byItem.get(i.id) ?? [];
+        return {
+          orderItemId: i.id,
+          sku: i.sku,
+          name: i.name,
+          isBundle: components.length > 0,
+          shipped: i.shipped,
+          received: i.received,
+          remaining: i.remaining,
+          components,
+        };
+      }),
     };
   });
 }

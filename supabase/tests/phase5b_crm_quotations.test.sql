@@ -3,6 +3,8 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SELECT plan(1);
+-- 6.6: marketplace fan-out is flushed at commit; this suite checks the queue inside one transaction.
+SET CONSTRAINTS public.stock_balances_enqueue_push, public.product_bundle_items_enqueue_push IMMEDIATE;
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (as migration owner)

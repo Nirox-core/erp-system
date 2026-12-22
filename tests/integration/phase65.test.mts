@@ -110,9 +110,11 @@ describe("phase 6.5 part 1", () => {
     assert.match(res.headers.get("content-disposition") ?? "", /attachment; filename="catalog-import-sample.csv"/);
     const text = await res.text();
     const lines = text.replace(/^\uFEFF/, "").trim().split("\r\n");
-    assert.equal(lines[0], HEADER);
-    assert.equal(lines.length, 4);
+    // 6.6 appends the bundle_items column.
+    assert.equal(lines[0], `${HEADER},bundle_items`);
+    assert.equal(lines.length, 5);
     assert.ok(lines[3]!.startsWith(`EXISTING-SKU-001,,,,,,,,,,${whCode},40,`), lines[3]);
+    assert.ok(lines[4]!.startsWith("COMBO-TEE-MUG,") && lines[4]!.endsWith(",TSHIRT-BLK-M:1|MUG-CER-350:1"), lines[4]);
   });
 
   it("CSV import: preview, rejected commit, commit, replay and redacted audit row", async () => {
@@ -148,7 +150,7 @@ describe("phase 6.5 part 1", () => {
     assert.deepEqual([first.data.status, second.data.status].sort(), ["committed", "replayed"]);
     assert.equal(first.data.batchId, second.data.batchId);
     const committed = first.data.status === "committed" ? first.data : second.data;
-    assert.deepEqual(committed.summary, { totalRows: 3, create: 2, stockIn: 1, noop: 0, errors: 0, unitsIn: "10.0000" });
+    assert.deepEqual(committed.summary, { totalRows: 3, create: 2, stockIn: 1, noop: 0, errors: 0, unitsIn: "10.0000", bundleCreate: 0, bundleUpdate: 0 });
     assert.deepEqual(committed.rows[1]!.warnings, ["metadata_ignored"]);
     const n1Id = committed.rows[0]!.productId;
     assert.ok(n1Id);

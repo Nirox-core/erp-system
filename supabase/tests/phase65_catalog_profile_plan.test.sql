@@ -4,6 +4,8 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SELECT plan(1);
+-- 6.6: marketplace fan-out is flushed at commit; this suite checks the queue inside one transaction.
+SET CONSTRAINTS public.stock_balances_enqueue_push, public.product_bundle_items_enqueue_push IMMEDIATE;
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (as migration owner)
@@ -135,7 +137,7 @@ BEGIN
     INTO v_res FROM pg_catalog.jsonb_array_elements(v->'rows') r;
   IF v_res->>'1' <> 'create'
      OR v_res->>'2' <> 'stock_in:metadata_ignored'
-     OR v_res->>'3' <> 'error:not_stockable'
+     OR v_res->>'3' <> 'error:bundle_not_stockable'
      OR v_res->>'4' <> 'error:sku_deleted'
      OR v_res->>'5' <> 'error:unknown_warehouse'
      OR v_res->>'6' <> 'error:name_required'

@@ -189,9 +189,28 @@ export const rtoReceiveSchema = z
   .object({
     awb: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{3,59}$/, "invalid_awb"),
     items: z
-      .array(z.object({ orderItemId: uuid, availableQty: nonNegativeQuantitySchema, damagedQty: nonNegativeQuantitySchema }).strict())
+      .array(
+        z
+          .object({
+            orderItemId: uuid,
+            /** Combo lines: grade one snapshot component (component units). Omit to grade whole sets. */
+            componentId: optional(uuid),
+            availableQty: nonNegativeQuantitySchema,
+            damagedQty: nonNegativeQuantitySchema,
+          })
+          .strict()
+      )
       .max(500)
-      .refine((items) => new Set(items.map((i) => i.orderItemId)).size === items.length, "duplicate"),
+      .refine(
+        (items) => new Set(items.map((i) => `${i.orderItemId}:${i.componentId ?? ""}`)).size === items.length,
+        "duplicate"
+      )
+      // A combo line is graded either per set or per component, never both in one receipt.
+      .refine(
+        (items) =>
+          !items.some((a) => a.componentId === null && items.some((b) => b.orderItemId === a.orderItemId && b.componentId !== null)),
+        "mixed_grading"
+      ),
     /** Close the return although some units are missing (a reason is then required). */
     closeShort: z.boolean().default(false),
     reason: optional(printable(300)),

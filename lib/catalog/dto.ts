@@ -52,7 +52,11 @@ type ProductCommon = {
 export type ProductStaffDTO = ProductCommon & {
   costVisible: true;
   costPrice: string | null;
-  /** (selling - cost) / selling * 100, 2 dp; null when either price is missing. */
+  /** Bundles only: sum(component cost x qty); null when a component has no cost. */
+  componentCost: string | null;
+  /** costPrice ?? componentCost: the cost used for marginPct. */
+  effectiveCost: string | null;
+  /** (selling - effectiveCost) / selling * 100, 2 dp; null when either price is missing. */
   marginPct: string | null;
 };
 
@@ -93,6 +97,14 @@ export type BundleComponentDTO = {
   available: string;
 };
 
+/** Virtual (buildable) bundle quantity at one location: floor(min(component available / qty)). */
+export type BundleAvailabilityDTO = {
+  warehouseId: string;
+  warehouseCode: string;
+  warehouseName: string;
+  available: string;
+};
+
 export type VariantSummaryDTO = {
   id: string;
   sku: string;
@@ -128,6 +140,8 @@ export type ProductDetailDTO = {
   product: ProductDTO;
   meta: CatalogMeta;
   stockByWarehouse: StockLevelDTO[];
+  /** Bundles only (empty otherwise): virtual availability per location; no stock_balances rows exist. */
+  bundleAvailability: BundleAvailabilityDTO[];
   variants: VariantSummaryDTO[];
   bundleItems: BundleComponentDTO[];
   images: ProductImageDTO[];
@@ -240,6 +254,7 @@ export type ProductRow = {
   barcode_type: string | null;
   uom: string;
   cost_price: string | null;
+  component_cost: string | null;
   margin_pct: string | null;
   mrp: string | null;
   selling_price: string | null;
@@ -318,5 +333,12 @@ export function toProductDTO(row: ProductRow, costVisible: boolean): ProductDTO 
     updatedAt: toIso(row.updated_at),
   };
   if (!costVisible) return { ...common, costVisible: false };
-  return { ...common, costVisible: true, costPrice: row.cost_price, marginPct: row.margin_pct };
+  return {
+    ...common,
+    costVisible: true,
+    costPrice: row.cost_price,
+    componentCost: row.component_cost,
+    effectiveCost: row.cost_price ?? row.component_cost,
+    marginPct: row.margin_pct,
+  };
 }
