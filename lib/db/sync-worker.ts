@@ -190,6 +190,105 @@ export async function loadCourierWebhookTarget(connectionId: string): Promise<Co
 
 export type CourierWebhookCounts = { applied: number; recorded: number; duplicate: number; unmatched: number };
 
+// ---------------------------------------------------------------------------
+// Phase 7: notification outbox + marketplace order notifications (same restricted login)
+// ---------------------------------------------------------------------------
+export type ClaimedNotificationJob = {
+  outbox_id: string;
+  lease_token: string;
+  tenant_id: string;
+  channel: string;
+  provider: string;
+  sandbox: boolean;
+  config_id: string;
+  attempts: number;
+  max_attempts: number;
+  message: unknown;
+  recipient: unknown;
+  target: unknown;
+};
+
+export async function claimNotificationJobs(opts: {
+  limit: number;
+  leaseSeconds: number;
+  tenantId: string | null;
+  sandboxOnly: boolean;
+}): Promise<ClaimedNotificationJob[]> {
+  const c = getClient();
+  await assertRole(c);
+  return c<ClaimedNotificationJob[]>`
+    select * from app.notify_claim_jobs(${opts.limit}::int, ${opts.leaseSeconds}::int, ${opts.tenantId}::uuid, ${opts.sandboxOnly})`;
+}
+
+/** Sealed channel secrets for a live job this worker currently leases (never logged). */
+export async function loadNotificationJobCredentials(outboxId: string, lease: string): Promise<{ ciphertext: Buffer; keyVersion: number } | null> {
+  const c = getClient();
+  const rows = await c<{ ciphertext: Buffer; key_version: number }[]>`
+    select ciphertext, key_version from app.notify_job_credentials(${outboxId}::uuid, ${lease}::uuid)`;
+  const row = rows[0];
+  return row ? { ciphertext: row.ciphertext, keyVersion: row.key_version } : null;
+}
+
+export async function loadNotificationPushSubscription(outboxId: string, lease: string): Promise<{ ciphertext: Buffer; keyVersion: number } | null> {
+  const c = getClient();
+  const rows = await c<{ ciphertext: Buffer; key_version: number }[]>`
+    select ciphertext, key_version from app.notify_job_push_subscription(${outboxId}::uuid, ${lease}::uuid)`;
+  const row = rows[0];
+  return row ? { ciphertext: row.ciphertext, keyVersion: row.key_version } : null;
+}
+
+export async function finishNotificationJob(outboxId: string, lease: string, outcome: Record<string, unknown>): Promise<string> {
+  const c = getClient();
+  const rows = await c<{ status: string }[]>`
+    select app.notify_job_finish(${outboxId}::uuid, ${lease}::uuid, ${JSON.stringify(outcome)}::text::jsonb) as status`;
+  return rows[0]?.status ?? "unknown";
+}
+
+/** Cron only: SLA warnings + CRM follow-ups due (returns alerts raised). */
+export async function scanDueNotifications(limit: number): Promise<number> {
+  const c = getClient();
+  await assertRole(c);
+  const rows = await c<{ r: { sla_warnings?: number; followups?: number } | null }[]>`select app.notify_scan_due(${limit}::int) as r`;
+  const r = rows[0]?.r;
+  return (r?.sla_warnings ?? 0) + (r?.followups ?? 0);
+}
+
+export type MarketplaceWebhookTarget = {
+  tenant_id: string;
+  channel: string;
+  region: string;
+  sandbox: boolean;
+  ciphertext: Buffer | null;
+  key_version: number | null;
+};
+
+/** Webhook verification key of one active marketplace connection (never its API credentials). */
+export async function loadMarketplaceWebhookTarget(connectionId: string): Promise<MarketplaceWebhookTarget | null> {
+  const c = getClient();
+  await assertRole(c);
+  const rows = await c<MarketplaceWebhookTarget[]>`select * from app.marketplace_webhook_secret(${connectionId}::uuid)`;
+  return rows[0] ?? null;
+}
+
+/** Amazon SQS routing: the single live connection that owns a SellerId, or null. */
+export async function marketplaceConnectionForSeller(channel: "amazon", sellerId: string): Promise<string | null> {
+  const c = getClient();
+  await assertRole(c);
+  const rows = await c<{ id: string | null }[]>`select app.marketplace_connection_for_seller(${channel}, ${sellerId}) as id`;
+  return rows[0]?.id ?? null;
+}
+
+export type MarketplaceIngestCounts = { received: number; new: number; duplicate: number };
+
+/** Call only after the signature / relay secret was verified. */
+export async function ingestMarketplaceEvents(connectionId: string, events: Record<string, unknown>[]): Promise<MarketplaceIngestCounts> {
+  const c = getClient();
+  await assertRole(c);
+  const rows = await c<{ counts: MarketplaceIngestCounts }[]>`
+    select app.marketplace_event_ingest(${connectionId}::uuid, ${JSON.stringify(events)}::text::jsonb) as counts`;
+  return rows[0]?.counts ?? { received: 0, new: 0, duplicate: 0 };
+}
+
 /** Call only after the signature was verified. */
 export async function ingestCourierWebhook(connectionId: string, events: Record<string, unknown>[]): Promise<CourierWebhookCounts> {
   const c = getClient();

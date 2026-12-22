@@ -55,24 +55,50 @@ export async function switchWorkspaceAction(input: { tenantId: string }): Promis
   return { ok: true };
 }
 
+const markReadSchema = z
+  .object({
+    ids: z.array(z.string().uuid()).min(1).max(100).optional(),
+    upToSeq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  })
+  .strict()
+  .refine((v) => !(v.ids && v.upToSeq), { message: "ids and upToSeq are exclusive" });
+
 /**
- * Marks the workspace's notifications read. Read state is workspace-wide in Phase 2 (per-user
- * receipts arrive with live alerts in Phase 7), so the change is action-logged with its count.
+ * Phase 7 per-user read receipts. Inserts the caller's own rows into notification_reads (the DB
+ * guard forces user_id = session user and checks the alert is visible to them under RLS), so one
+ * member reading an alert never clears it for anyone else. Reading a surge summary also reads its
+ * members. No input = everything visible and unread (capped); `upToSeq` = everything up to the
+ * cursor the client last rendered (a stale tab never marks alerts it has not shown).
  */
-export async function markNotificationsReadAction(): Promise<ActionResult> {
-  const guard = await guardTenantAction(null, "notifications.read");
+export async function markNotificationsReadAction(input: { ids?: string[]; upToSeq?: number } = {}): Promise<ActionResult> {
+  const guard = await guardTenantAction("alerts.view", "notifications.read");
   if (!guard.ok) return guard.failure;
+  const parsed = markReadSchema.safeParse(input ?? {});
+  if (!parsed.success) return { ok: false, error: "invalid_input" };
+  const { ids, upToSeq } = parsed.data;
   try {
     await withTenant(async (tx) => {
-      const rows = await tx.execute<{ id: string }>(
-        sql`update public.notifications set read_at = now() where read_at is null returning id`
-      );
+      const filter = ids
+        ? sql`(n.id = any(${`{${ids.join(",")}}`}::uuid[]) or n.batch_of = any(${`{${ids.join(",")}}`}::uuid[]))`
+        : upToSeq !== undefined
+          ? sql`n.seq <= ${upToSeq}`
+          : sql`true`;
+      const rows = await tx.execute<{ notification_id: string }>(sql`
+        insert into public.notification_reads (tenant_id, notification_id)
+        select n.tenant_id, n.id from public.notifications n
+        where ${filter}
+          and not exists (select 1 from public.notification_reads r where r.tenant_id = n.tenant_id and r.notification_id = n.id)
+        order by n.seq desc
+        limit 5000
+        on conflict do nothing
+        returning notification_id`);
       if (rows.length === 0) return;
       await logAction(tx, {
-        action: AUDIT_ACTIONS.notificationsReadAll,
+        action: ids ? AUDIT_ACTIONS.notificationsRead : AUDIT_ACTIONS.notificationsReadAll,
         entityType: "notification",
+        entityId: ids && ids.length === 1 ? ids[0] : undefined,
         summary: `Marked ${rows.length} notifications read`,
-        metadata: { count: rows.length },
+        metadata: { count: rows.length, scope: ids ? "ids" : upToSeq !== undefined ? "up_to_seq" : "all" },
       });
     });
   } catch (err) {

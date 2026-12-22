@@ -138,6 +138,21 @@ export function courierWebhookContext(tenantId: string, connectionId: string): s
   return `omschannel:courier_webhook:v1:${tenantId}:${connectionId}`;
 }
 
+/** AAD context for a notification channel config (Slack webhook URL, bot tokens, SMTP / SMS / WhatsApp keys). */
+export function notificationChannelContext(tenantId: string, configId: string, channel: string, provider: string): string {
+  return `omschannel:notification_channel:v1:${tenantId}:${configId}:${channel}:${provider}`;
+}
+
+/** AAD context for a Web Push subscription (endpoint + p256dh/auth keys), bound to its owner. */
+export function pushSubscriptionContext(tenantId: string, subscriptionId: string, userId: string): string {
+  return `omschannel:push_subscription:v1:${tenantId}:${subscriptionId}:${userId}`;
+}
+
+/** AAD context for a marketplace connection's inbound webhook secret. */
+export function marketplaceWebhookContext(tenantId: string, connectionId: string, channel: string): string {
+  return `omschannel:marketplace_webhook:v1:${tenantId}:${connectionId}:${channel}`;
+}
+
 /** AAD context for a channel connection row. */
 export function channelCredentialContext(tenantId: string, connectionId: string, channel: string): string {
   return `omschannel:channel_credentials:v1:${tenantId}:${connectionId}:${channel}`;

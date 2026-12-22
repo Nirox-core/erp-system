@@ -375,8 +375,8 @@ INSERT INTO public.notifications (tenant_id, event_type, external_order_id, titl
 VALUES
   ('b0000000-0000-4000-8000-000000000001', 'order.created', 'AMA-000001', 'New Amazon order AMA-000001',
    'Ready to pack at Mumbai Primary.', '/dashboard', 'order.created:AMA-000001', now() - interval '9 hours'),
-  ('b0000000-0000-4000-8000-000000000001', 'stock.low', NULL, 'Low stock: FND-BKP-20L',
-   '9 units left at Mumbai Primary (reorder point 15).', '/dashboard', 'stock.low:FND-BKP-20L', now() - interval '2 hours'),
-  ('b0000000-0000-4000-8000-000000000001', 'channel.sync_error', NULL, 'Shopify sync failing',
-   'Last successful sync 3 hours ago. Reconnect the channel.', '/dashboard', 'channel.sync_error:shopify', now() - interval '3 hours')
+  ('b0000000-0000-4000-8000-000000000001', 'inventory.low_stock', NULL, 'Low stock: FND-BKP-20L',
+   '9 units left at Mumbai Primary (reorder point 15).', '/dashboard', 'inventory.low_stock:FND-BKP-20L', now() - interval '2 hours'),
+  ('b0000000-0000-4000-8000-000000000001', 'sync.failed', NULL, 'Shopify sync failing',
+   'Last successful sync 3 hours ago. Reconnect the channel.', '/dashboard', 'sync.failed:shopify', now() - interval '3 hours')
 ON CONFLICT (tenant_id, dedupe_key) DO NOTHING;

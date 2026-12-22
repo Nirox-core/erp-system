@@ -123,6 +123,18 @@ export const AUDIT_ACTIONS = {
   manifestHandedOver: "manifest.handed_over",
   ndrActionSubmitted: "ndr.action_submitted",
   alertRuleUpdated: "alert.rule_updated",
+  // Phase 7 alerts. Channel secrets are audited as "alert.channel_credential_updated" with masked
+  // previews only (settings_audit_action_visible hides "credential" actions from non-admins).
+  notificationsRead: "notification.read",
+  alertSettingsUpdated: "alert.settings_updated",
+  alertChannelSaved: "alert.channel_saved",
+  alertChannelCredentialUpdated: "alert.channel_credential_updated",
+  alertChannelRemoved: "alert.channel_removed",
+  alertPreferencesUpdated: "alert.preferences_updated",
+  alertPushSubscribed: "alert.push_subscribed",
+  alertPushUnsubscribed: "alert.push_unsubscribed",
+  alertSandboxTriggered: "alert.sandbox_triggered",
+  marketplaceWebhookSecretRotated: "marketplace.webhook_secret_rotated",
   webhookReceived: "webhook.received",
   exportCsv: "export.csv",
   exportPdfZip: "export.pdf_zip",

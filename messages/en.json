@@ -77,7 +77,11 @@
     "ndr_state": "This delivery case can't take that action ({detail}).",
     "rto_state": "This parcel can't be received ({detail}).",
     "courier_rejected": "The courier refused the request ({detail}).",
-    "rate_limited": "Too many requests. Wait a minute and try again."
+    "rate_limited": "Too many requests. Wait a minute and try again.",
+    "notification_channel_inactive": "This alert channel is turned off or failing ({detail}).",
+    "messaging_quota": "Your WhatsApp / SMS allowance for this month is used up.",
+    "sandbox_only": "The alert simulator only runs in Sandbox Mode.",
+    "notification_config": "This alert channel setting is not valid ({detail})."
   },
   "roles": {
     "super_admin": "Super Admin",

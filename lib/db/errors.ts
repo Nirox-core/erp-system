@@ -55,7 +55,11 @@ export type AppErrorCode =
   | "ndr_state"
   | "rto_state"
   | "courier_rejected"
-  | "rate_limited";
+  | "rate_limited"
+  | "notification_channel_inactive"
+  | "messaging_quota"
+  | "sandbox_only"
+  | "notification_config";
 
 const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   "42501": "forbidden",
@@ -106,6 +110,10 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM063: "shipment_exists",
   OM064: "ndr_state",
   OM065: "rto_state",
+  OM070: "notification_channel_inactive",
+  OM071: "messaging_quota",
+  OM072: "sandbox_only",
+  OM073: "notification_config",
   "23505": "duplicate",
   "40001": "conflict",
   "40P01": "conflict",

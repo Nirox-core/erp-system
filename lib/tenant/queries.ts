@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm";
 import { can } from "@/lib/auth/rbac";
 import { withTenant } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
+import { selectFeed, selectLatestSeq, selectUnreadCount } from "@/lib/notifications/queries";
 import { planSwitchBlockedReason, type CurrentPlan, type PlanSwitchBlockedReason } from "@/lib/tenant/plan-rules";
 import { regimeUsesEori, regimeUsesHomeRegion, taxIdKindFor, type TaxIdKind } from "@/lib/tenant/tax-registration";
 import { isMembershipRole, type MembershipRole } from "@/types";
@@ -37,10 +38,14 @@ export type ChannelStatus = {
 
 export type NotificationItem = {
   id: string;
+  seq: number;
   title: string;
   body: string | null;
   eventType: string;
+  severity: "info" | "warning" | "critical";
   deepLink: string | null;
+  isBatch: boolean;
+  batchCount: number | null;
   createdAt: string;
   read: boolean;
 };
@@ -50,6 +55,8 @@ export type ShellData = {
   channels: ChannelStatus[];
   notifications: NotificationItem[];
   unreadCount: number;
+  /** SSE cursor: pass as `?after=` to /api/notifications/stream. */
+  latestSeq: number;
 };
 
 type TenantRow = {
@@ -114,23 +121,11 @@ export async function getShellData(): Promise<ShellData> {
       order by channel, region
     `);
 
-    const notifications = await tx.execute<{
-      id: string;
-      title: string;
-      body: string | null;
-      event_type: string;
-      deep_link: string | null;
-      created_at: DbTimestamp;
-      read_at: DbTimestamp | null;
-    }>(sql`
-      select id, title, body, event_type, deep_link, created_at, read_at
-      from public.notifications
-      order by created_at desc
-      limit 20
-    `);
-    const unread = await tx.execute<{ n: number }>(sql`
-      select count(*)::int as n from public.notifications where read_at is null
-    `);
+    // Phase 7: per-user read receipts (notification_reads) and audience RLS; surge members are
+    // folded into their summary row.
+    const notifications = await selectFeed(tx, { limit: 20 });
+    const unreadCount = await selectUnreadCount(tx);
+    const latestSeq = await selectLatestSeq(tx);
 
     return {
       tenant: mapTenant(tenant),
@@ -144,14 +139,19 @@ export async function getShellData(): Promise<ShellData> {
       })),
       notifications: notifications.map((n) => ({
         id: n.id,
+        seq: n.seq,
         title: n.title,
         body: n.body,
-        eventType: n.event_type,
-        deepLink: n.deep_link && n.deep_link.startsWith("/") && !n.deep_link.startsWith("//") ? n.deep_link : null,
-        createdAt: iso(n.created_at) ?? "",
-        read: n.read_at !== null,
+        eventType: n.eventType,
+        severity: n.severity,
+        deepLink: n.deepLink,
+        isBatch: n.isBatch,
+        batchCount: n.batchCount,
+        createdAt: n.createdAt,
+        read: n.read,
       })),
-      unreadCount: unread[0]?.n ?? 0,
+      unreadCount,
+      latestSeq,
     };
   });
 }

@@ -76,6 +76,12 @@ export const PERMISSIONS = {
   "logistics.cancel": ["tenant_admin", "operations_manager"],
   "logistics.ndr": ["tenant_admin", "operations_manager"],
   "logistics.rto": ["tenant_admin", "operations_manager", "warehouse_staff"],
+  // Phase 7 alerts. Every member reads their own feed and edits their own preferences; rules,
+  // channels (encrypted secrets), quiet hours / surge and delivery logs are managers only.
+  "alerts.view": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
+  "alerts.manage": ["tenant_admin", "operations_manager"],
+  "alerts.sandbox": ["tenant_admin", "operations_manager"],
+  "alerts.delivery_logs": ["tenant_admin", "operations_manager"],
 } as const satisfies Record<string, readonly MembershipRole[]>;
 
 export type Permission = keyof typeof PERMISSIONS;

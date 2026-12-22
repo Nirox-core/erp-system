@@ -179,14 +179,21 @@ describe("Phase 2 server actions (real sessions, real DB)", () => {
     assert.ok(rows.some((r) => r.entity_id?.startsWith(`workspace.switch:${SANDBOX_TENANT}`)));
   });
 
-  it("notifications: mark-all-read is action-logged with its count", async () => {
+  it("notifications: mark-all-read writes per-user receipts and is action-logged with its count", async () => {
     await as("admin");
     const session = await getServerSessionContext();
-    const [{ unread }] = await withVerifiedTenant(session.accessToken!, TENANT_ONE, (tx) =>
-      tx.execute<{ unread: number }>(sql`select count(*)::int as unread from public.notifications where read_at is null`)
-    );
+    const unreadSql = sql`select count(*)::int as unread from public.notifications n
+      where not exists (select 1 from public.notification_reads r where r.tenant_id = n.tenant_id and r.notification_id = n.id)`;
+    const [{ unread }] = await withVerifiedTenant(session.accessToken!, TENANT_ONE, (tx) => tx.execute<{ unread: number }>(unreadSql));
     assert.deepEqual(await shell.markNotificationsReadAction(), { ok: true });
     if (unread > 0) assert.ok((await auditRows(TENANT_ONE, "notification.read_all")).length > 0);
+    const [{ unread: after }] = await withVerifiedTenant(session.accessToken!, TENANT_ONE, (tx) => tx.execute<{ unread: number }>(unreadSql));
+    assert.equal(after, 0);
+    // Receipts are per user: another member still sees their own unread alerts.
+    await as("ops");
+    const ops = await getServerSessionContext();
+    const [{ unread: opsUnread }] = await withVerifiedTenant(ops.accessToken!, TENANT_ONE, (tx) => tx.execute<{ unread: number }>(unreadSql));
+    if (unread > 0) assert.ok(opsUnread > 0);
   });
 
   it("branding: non-admin denied, fake image rejected by magic bytes, real PNG stored privately", async () => {
