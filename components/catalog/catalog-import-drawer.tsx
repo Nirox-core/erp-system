@@ -76,8 +76,8 @@ export function CatalogImportDrawer({ open, onClose }: { open: boolean; onClose:
   function mapRowError(field: string, code: string, sku?: string) {
     const rowKey = `rowErrors.${code}` as Parameters<typeof tImport>[0];
     try {
-      if (sku) return tImport(rowKey, { sku });
-      return tImport(rowKey);
+      // Always pass `sku` (placeholder when absent) so `{sku}` messages never miss an argument.
+      return tImport(rowKey, { sku: sku || "—" });
     } catch {
       return `${field}: ${code}`;
     }

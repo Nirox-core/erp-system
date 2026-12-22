@@ -21,6 +21,25 @@ type LineMode = "component" | "set";
 
 type QtyRow = { good: string; damaged: string };
 
+/** Parse a typed quantity; null when it is not a non-negative decimal (never throws during render). */
+function parseQty(value: string): bigint | null {
+  try {
+    const scaled = toScaled(value.trim() === "" ? "0" : value);
+    return scaled < BigInt(0) ? null : scaled;
+  } catch {
+    return null;
+  }
+}
+
+/** good + damaged against remaining: "invalid" | "over" | null. */
+function checkQty(q: QtyRow, remaining: string): "invalid" | "over" | null {
+  const good = parseQty(q.good);
+  const damaged = parseQty(q.damaged);
+  const rem = parseQty(remaining);
+  if (good === null || damaged === null || rem === null) return "invalid";
+  return good + damaged > rem ? "over" : null;
+}
+
 export function RtoReceivingDesk({
   candidate,
   scannedAwb,
@@ -60,7 +79,8 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const idem = useRef(newIdempotencyKey());
+  const idem = useRef<string | null>(null);
+  if (idem.current === null) idem.current = newIdempotencyKey();
   const [lineQty, setLineQty] = useState<Record<string, QtyRow>>({});
   const [componentQty, setComponentQty] = useState<Record<string, QtyRow>>({});
   const [lineModes, setLineModes] = useState<Record<string, LineMode>>(() => defaultModes(candidate.items));
@@ -94,16 +114,12 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
       const mode = lineModes[line.orderItemId] ?? "set";
       if (mode === "component" && line.components.length > 0) {
         for (const c of line.components) {
-          const q = ensureComp(c.componentId);
-          const sum = toScaled(q.good || "0") + toScaled(q.damaged || "0");
-          const rem = toScaled(c.remaining);
-          if (sum > rem) return t("rtoComponentOver");
+          const bad = checkQty(ensureComp(c.componentId), c.remaining);
+          if (bad) return bad === "over" ? t("rtoComponentOver") : t("rtoQtyInvalid");
         }
       } else {
-        const q = ensureLine(line.orderItemId);
-        const sum = toScaled(q.good || "0") + toScaled(q.damaged || "0");
-        const rem = toScaled(line.remaining);
-        if (sum > rem) return t("rtoComponentOver");
+        const bad = checkQty(ensureLine(line.orderItemId), line.remaining);
+        if (bad) return bad === "over" ? t("rtoComponentOver") : t("rtoQtyInvalid");
       }
     }
     return null;
@@ -159,7 +175,7 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
         closeShort: fdGet(form, "closeShort") === "on",
         reason: fdGet(form, "reason") || null,
         creditNoteId: null,
-        idempotencyKey: idem.current,
+        idempotencyKey: idem.current ?? newIdempotencyKey(),
       });
       if (!res.ok) {
         setError(message(res));
@@ -179,7 +195,7 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
   return (
     <div className="space-y-3 rounded-md border p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-lg tabular-nums">{candidate.awb}</span>
+        <span className="break-all font-mono text-lg tabular-nums">{candidate.awb}</span>
         <ShipmentStatusBadge status={candidate.status} />
         <span className="text-sm text-muted-foreground tabular-nums">{[candidate.orderNumber, candidate.carrier].filter(Boolean).join(" · ")}</span>
       </div>
@@ -223,6 +239,11 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
               <Label htmlFor="rto-reason">{t("rtoCloseReason")}</Label>
               <Textarea id="rto-reason" name="reason" className="min-h-11" />
             </div>
+            {validationError ? (
+              <Alert variant="destructive" role="alert">
+                {validationError}
+              </Alert>
+            ) : null}
             <Button type="submit" className="min-h-11 w-full" disabled={Boolean(validationError)}>
               {t("rtoReceive")}
             </Button>
@@ -277,10 +298,11 @@ function RtoLine({
         {isCombo ? <ComboBadge /> : null}
       </div>
       {isCombo ? (
-        <div className="flex flex-wrap gap-2 text-xs">
+        <div role="group" aria-label={t("rtoGradeMode")} className="flex flex-wrap gap-2 text-xs">
           <Button
             type="button"
             size="sm"
+            aria-pressed={mode === "component"}
             variant={mode === "component" ? "default" : "outline"}
             className="min-h-11"
             onClick={() => onModeChange("component")}
@@ -290,6 +312,7 @@ function RtoLine({
           <Button
             type="button"
             size="sm"
+            aria-pressed={mode === "set"}
             variant={mode === "set" ? "default" : "outline"}
             className="min-h-11"
             onClick={() => onModeChange("set")}

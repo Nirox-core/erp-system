@@ -53,7 +53,9 @@ export function SkuCombobox({
   const searchSeq = useRef(0);
   const pickOnArrival = useRef(false);
 
-  const excluded = useMemo(() => new Set(excludeProductIds ?? []), [excludeProductIds]);
+  // Keyed by content: callers pass a fresh array every render, which must not retrigger the search.
+  const excludeKey = (excludeProductIds ?? []).join(",");
+  const excluded = useMemo(() => new Set(excludeKey ? excludeKey.split(",") : []), [excludeKey]);
 
   function filterHits(list: ProductSearchHit[]): ProductSearchHit[] {
     return list.filter((hit) => {

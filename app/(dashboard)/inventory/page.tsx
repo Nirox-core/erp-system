@@ -40,13 +40,8 @@ export default async function InventoryPage({ searchParams }: PageProps) {
     });
     const [stockList, comboList] = await Promise.all([
       listStockLevels(filters),
-      listProducts({ kind: "bundle", page: 1, pageSize: 25 }).catch(() => ({
-        rows: [],
-        total: 0,
-        page: 1,
-        pageSize: 25,
-        meta: { currency: null, weightUnit: "kg" as const, dimensionUnit: "cm" as const, costVisible: false },
-      })),
+      // No swallow: forbidden / DB errors reach the catch below (same handling as the stock list).
+      listProducts({ kind: "bundle", sort: "updatedAt", dir: "desc", page: 1, pageSize: 25 }),
     ]);
     list = stockList;
     virtualCombos = comboList.rows;
