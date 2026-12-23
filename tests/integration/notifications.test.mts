@@ -459,7 +459,7 @@ describe("phase 7 live alerts (real sessions, real DB)", () => {
       assert.equal((await call(null)).status, 401);
       assert.equal((await call("Bearer nope")).status, 401);
       delete process.env.SYNC_WORKER_SECRET;
-      assert.equal((await call(`Bearer ${original}`)).status, 503, "unset secret fails closed");
+      assert.equal((await call(`Bearer ${original}`)).status, 401, "unset secret fails closed with the same answer as a wrong one");
     } finally {
       if (original !== undefined) process.env.SYNC_WORKER_SECRET = original;
     }

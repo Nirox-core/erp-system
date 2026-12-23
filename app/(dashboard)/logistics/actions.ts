@@ -42,6 +42,7 @@ import {
   shipmentSyncSchema,
   shippingRuleDeleteSchema,
   shippingRuleSaveSchema,
+  trackingLinkRevokeSchema,
 } from "@/lib/logistics/schemas";
 import { uploadShippingDocument } from "@/lib/supabase/storage";
 import { runCourierWorker, type CourierRunSummary } from "@/lib/sync/courier-worker";
@@ -853,6 +854,35 @@ export async function syncShipmentAction(input: z.input<typeof shipmentSyncSchem
     return { ok: true, data: { jobId } };
   } catch (err) {
     return logisticsFailure(err, "shipment-sync");
+  }
+}
+
+/** Turns off the public tracking page of one shipment for good (link leaked, buyer asks for privacy). Managers only. */
+export async function revokeTrackingLinkAction(input: z.input<typeof trackingLinkRevokeSchema>): Promise<ActionResultWith<{ replayed: boolean }>> {
+  const guard = await guardTenantAction("logistics.cancel", "logistics.shipment.revoke_tracking");
+  if (!guard.ok) return guard.failure;
+  const parsed = trackingLinkRevokeSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  try {
+    const data = await withTenant(async (tx) => {
+      const r = await rpc<{ awb: string; replayed: boolean }>(tx, sql`app.rpc_shipment_tracking_revoke(${v.shipmentId}::uuid)`);
+      if (!r.replayed) {
+        await logAction(tx, {
+          action: AUDIT_ACTIONS.shipmentTrackingRevoked,
+          entityType: "shipment",
+          entityId: v.shipmentId,
+          summary: `Public tracking link of ${r.awb} revoked`,
+          before: { public_tracking: "active" },
+          after: { public_tracking: "revoked" },
+        });
+      }
+      return { replayed: r.replayed };
+    });
+    refresh();
+    return { ok: true, data };
+  } catch (err) {
+    return logisticsFailure(err, "shipment-revoke-tracking");
   }
 }
 

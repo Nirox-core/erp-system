@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
 
 import { resolveNotificationAdapter } from "../../adapters/notification/index.ts";
@@ -25,6 +25,7 @@ import {
   signBase64Hmac,
   verifyBase64Hmac,
   verifyFlipkartSignature,
+  toIngestPayload,
 } from "../../lib/notifications/marketplace-events.ts";
 import { parseProviderSettings, parseProviderTarget } from "../../lib/notifications/providers.ts";
 import { deliverAfter, quietHoursEnd, safeTimeZone } from "../../lib/notifications/quiet-hours.ts";
@@ -197,6 +198,12 @@ test("webhooks: Shopify base64 HMAC is constant-time verified and fails closed",
   assert.equal(ok.ok && ok.events[0].eventId, "b54557e4-bdd9-4b37-8a5f-bf7d70bcd043");
   assert.equal(ok.ok && ok.events[0].externalOrderId, "820982911946154508");
   assert.equal(parseShopifyWebhook({ secret: SECRET, headers, rawBody: body + " " }).ok, false);
+  // The id header is not signed: a replay under a new id still carries the hash of the signed body.
+  const replay = parseShopifyWebhook({ secret: SECRET, headers: { ...headers, "x-shopify-webhook-id": "00000000-0000-4000-8000-000000000001" }, rawBody: body });
+  assert.notEqual(replay.ok && replay.events[0].eventId, ok.ok && ok.events[0].eventId);
+  assert.equal(ok.ok && ok.events[0].bodyHash, createHash("sha256").update(body).digest("hex"));
+  assert.equal(replay.ok && replay.events[0].bodyHash, ok.ok && ok.events[0].bodyHash);
+  assert.equal(ok.ok && toIngestPayload(ok.events[0]).body_hash, ok.ok && ok.events[0].bodyHash);
   assert.equal(parseShopifyWebhook({ secret: "", headers, rawBody: body }).ok, false);
   assert.equal(parseShopifyWebhook({ secret: "short", headers, rawBody: body }).ok, false);
   assert.equal(parseShopifyWebhook({ secret: SECRET, headers: { ...headers, "x-shopify-hmac-sha256": undefined }, rawBody: body }).ok, false);
@@ -230,6 +237,8 @@ test("webhooks: Flipkart hex or base64 signature, batch parsing, bad order ids d
   assert.equal(r.ok && r.events[0].eventType, "order.created");
   assert.equal(r.ok && r.events[0].externalOrderId, "OD123456789");
   assert.equal(r.ok && r.events[1].externalOrderId, null);
+  const hash = createHash("sha256").update(body).digest("hex");
+  assert.deepEqual(r.ok && r.events.map((e) => e.bodyHash), [`${hash}:0`, `${hash}:1`]);
 });
 
 test("webhooks: Amazon ORDER_CHANGE (raw SQS body and EventBridge envelope)", () => {

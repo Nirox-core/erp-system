@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { PublicQuoteDto } from "@/lib/crm/dto";
-import { formatAddress } from "@/lib/orders/dto";
+import { formatAddress, formatSupportContact } from "@/lib/orders/dto";
 import { formatDate, formatMoney } from "@/lib/format";
 import { accentStyle } from "@/lib/color";
 
@@ -70,6 +70,8 @@ function QuoteDocument({
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<"accept" | "request_changes">("accept");
   const accent = accentStyle(quote.seller.accentColor);
+  const sellerAddress = formatAddress(quote.seller.address);
+  const sellerContact = formatSupportContact(quote.seller);
 
   function reasonText(reason: string): string {
     switch (reason) {
@@ -103,6 +105,8 @@ function QuoteDocument({
                 {t("sellerTax")} {quote.seller.taxId}
               </p>
             ) : null}
+            {sellerAddress ? <p className="max-w-xs text-sm text-zinc-600">{sellerAddress}</p> : null}
+            {sellerContact ? <p className="break-words text-sm tabular-nums text-zinc-600">{sellerContact}</p> : null}
           </div>
           <div className="text-right">
             <h1 className="font-mono text-2xl font-semibold tabular-nums">{quote.quoteNumber}</h1>

@@ -31,6 +31,14 @@ export async function loadTenantTimeZone(tx: DbTx): Promise<string> {
   return rows[0]?.timezone ?? "UTC";
 }
 
+/** GSTR-1 exists for workspaces registered in India only. */
+export async function loadTenantCountry(tx: DbTx): Promise<string | null> {
+  const rows = await tx.execute<{ country_code: string | null }>(sql`
+    select country_code from public.tenants where id = app.current_tenant_id()
+  `);
+  return rows[0]?.country_code ?? null;
+}
+
 export async function loadSellerHeader(tx: DbTx, warehouseId: string | null): Promise<SellerHeader> {
   const rows = await tx.execute<{ name: string; legal_name: string | null; wh_name: string | null; wh_address: unknown }>(sql`
     select t.name, t.legal_name, w.name as wh_name, w.address as wh_address
@@ -105,12 +113,14 @@ type DocRow = {
   reverse_charge: boolean;
   tax_regime: string | null;
   currency: string;
+  base_currency: string | null;
   exchange_rate: string | null;
   subtotal: string;
   tax_total: string;
   grand_total: string;
   base_grand_total: string | null;
   against_number: string | null;
+  against_total: string | null;
 };
 
 type LineRow = {
@@ -152,18 +162,18 @@ export async function loadExportDocuments(tx: DbTx, from: string, to: string): P
       select i.id, 'invoice' as doc_type, i.invoice_number as number, i.invoice_type,
         ${local(sql`coalesce(i.issued_at, i.created_at)`)}::date::text as doc_date, i.due_date::text as due_date, i.status, i.source,
         i.channel, i.buyer->>'name' as buyer_name, i.buyer->>'tax_id' as buyer_tax_id, i.place_of_supply, i.supply_type,
-        i.reverse_charge, i.tax_regime, i.currency::text as currency, i.exchange_rate::text as exchange_rate,
+        i.reverse_charge, i.tax_regime, i.currency::text as currency, i.base_currency::text as base_currency, i.exchange_rate::text as exchange_rate,
         i.subtotal::text as subtotal, i.tax_total::text as tax_total, i.grand_total::text as grand_total,
-        i.base_grand_total::text as base_grand_total, null::text as against_number
+        i.base_grand_total::text as base_grand_total, null::text as against_number, null::text as against_total
       from public.invoices i
       where i.deleted_at is null and i.status <> 'draft' and ${range(sql`coalesce(i.issued_at, i.created_at)`)}
       union all
       select c.id, 'credit_note', c.credit_number, 'credit_note', ${local(sql`coalesce(c.issued_at, c.created_at)`)}::date::text, null,
         c.status, c.source, i.channel, i.buyer->>'name', i.buyer->>'tax_id', i.place_of_supply, i.supply_type,
-        i.reverse_charge, i.tax_regime, c.currency::text, c.exchange_rate::text, c.subtotal::text, c.tax_total::text,
-        c.amount::text, c.base_amount::text, i.invoice_number
+        i.reverse_charge, i.tax_regime, c.currency::text, c.base_currency::text, c.exchange_rate::text, c.subtotal::text, c.tax_total::text,
+        c.amount::text, c.base_amount::text, i.invoice_number, i.grand_total::text
       from public.credit_notes c
-      join public.invoices i on i.id = c.invoice_id
+      join public.invoices i on i.id = c.invoice_id and i.deleted_at is null
       where ${range(sql`coalesce(c.issued_at, c.created_at)`)}
     ) d
     order by d.doc_date, d.number
@@ -235,12 +245,14 @@ export async function loadExportDocuments(tx: DbTx, from: string, to: string): P
     reverseCharge: d.reverse_charge,
     taxRegime: d.tax_regime,
     currency: d.currency.trim(),
+    baseCurrency: d.base_currency?.trim() ?? null,
     exchangeRate: d.exchange_rate,
     subtotal: d.subtotal,
     taxTotal: d.tax_total,
     grandTotal: d.grand_total,
     baseGrandTotal: d.base_grand_total,
     againstNumber: d.against_number,
+    againstTotal: d.against_total,
     lines: byDoc.get(d.id) ?? [],
   }));
 }

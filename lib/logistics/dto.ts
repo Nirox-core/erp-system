@@ -128,7 +128,9 @@ export type ShipmentDetail = ShipmentListItem & {
   ewayBillValidUntil: string | null;
   pickupReference: string | null;
   cancelReason: string | null;
+  /** Public tracking page; null without an AWB, after cancellation or once the link is revoked. */
   trackingPath: string | null;
+  trackingRevoked: boolean;
   boxes: {
     number: number;
     weightKg: string;

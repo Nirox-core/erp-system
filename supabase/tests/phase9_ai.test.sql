@@ -306,11 +306,11 @@ DO $$
 DECLARE
   v jsonb;
 BEGIN
-  PERFORM public.t9_fails('app_runtime', 1, $q$SELECT app.rpc_admin_ai_credit_grant('19000000-0000-4000-8000-00000000000a', 10, 'because I can')$q$, '42501', 'tenant admin grants credits');
+  PERFORM public.t9_fails('app_runtime', 1, $q$SELECT app.rpc_admin_ai_credit_grant('19000000-0000-4000-8000-00000000000a', 10, 'because I can', 'p9-grant-0001')$q$, '42501', 'tenant admin grants credits');
   DELETE FROM app.context_claims WHERE xid = pg_current_xact_id();
   PERFORM set_config('app.ctx_sig', '', true);
   PERFORM app.set_platform_context('29000000-0000-4000-8000-000000000009', 'd9000000-0000-4000-8000-000000000001');
-  v := app.rpc_admin_ai_credit_grant('19000000-0000-4000-8000-00000000000a', 10, 'goodwill for outage');
+  v := app.rpc_admin_ai_credit_grant('19000000-0000-4000-8000-00000000000a', 10, 'goodwill for outage', 'p9-grant-0002');
   PERFORM public.t9_is(concat_ws('|', v->>'bonus', v->>'used', v->>'remaining'), '10|5|10', 'grant');
   PERFORM public.t9_is((SELECT concat_ws('|', actor_user_id, metadata->>'reason') FROM public.audit_logs WHERE action = 'admin.ai_credits_granted' AND tenant_id = '19000000-0000-4000-8000-00000000000a'),
     '29000000-0000-4000-8000-000000000009|goodwill for outage', 'grant audit');

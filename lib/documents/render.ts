@@ -6,7 +6,7 @@
  * printed from NUMERIC strings with ISO currency codes (no hardcoded symbols).
  */
 import { currencyMinorUnits, formatUnits, parseUnits } from "../money/decimal.ts";
-import { formatAddress, type CreditNoteDto, type InvoiceDetail, type OrderDetail } from "../orders/dto.ts";
+import { formatAddress, formatSupportContact, type CreditNoteDto, type InvoiceDetail, type OrderDetail } from "../orders/dto.ts";
 import { zatcaQrPayload } from "../tax/engine.ts";
 
 import type { PdfImage } from "./pdf-image.ts";
@@ -108,6 +108,7 @@ function sellerLines(inv: InvoiceDetail): string[] {
     formatAddress(inv.seller.address),
     inv.seller.taxId ? `Tax ID: ${inv.seller.taxId}` : null,
     inv.seller.eori ? `EORI: ${inv.seller.eori}` : null,
+    formatSupportContact(inv.seller),
   ]);
 }
 
@@ -189,6 +190,7 @@ export function invoiceDocument(inv: InvoiceDetail, timeZone = "UTC"): DocumentM
   if (kind === "tax_invoice" || kind === "pos_receipt") {
     if (parseUnits(inv.amountPaid) !== BigInt(0)) totals.push({ label: "Paid", value: m(inv.amountPaid) });
     if (parseUnits(inv.amountCredited) !== BigInt(0)) totals.push({ label: "Credited", value: m(inv.amountCredited) });
+    if (parseUnits(inv.amountRefunded) !== BigInt(0)) totals.push({ label: "Refunded", value: m(inv.amountRefunded) });
     totals.push({ label: "Balance due", value: m(inv.balanceDue), strong: true });
   }
   if (inv.baseGrandTotal && inv.baseCurrency && inv.baseCurrency !== inv.currency) {

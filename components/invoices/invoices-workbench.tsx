@@ -29,10 +29,11 @@ import type { ActionFailure } from "@/lib/db/errors";
 import { formatDate, formatMoney } from "@/lib/format";
 import { channelKey } from "@/lib/i18n-keys";
 import type { ConnectionDTO } from "@/lib/marketplace/dto";
-import type { CreditNoteListItem, DocumentSeriesDto, ExchangeRateDto, InvoiceDetail, InvoiceListItem } from "@/lib/orders/dto";
-import { ACCOUNTING_EXPORT_KINDS, ACCOUNTING_FORMATS, DOCUMENT_SERIES } from "@/lib/orders/schemas";
+import type { CashRefundRegisterDto, CreditNoteListItem, DocumentSeriesDto, ExchangeRateDto, InvoiceDetail, InvoiceListItem } from "@/lib/orders/dto";
+import { exportKindsFor, type ExportKind } from "@/lib/exports/kinds";
+import { ACCOUNTING_FORMATS, DOCUMENT_SERIES } from "@/lib/orders/schemas";
 
-import { InvoiceDrawer } from "./invoice-drawer";
+import { InvoiceDrawer, invoiceStatusKey } from "./invoice-drawer";
 
 const INVOICE_STATUSES = ["draft", "issued", "partially_paid", "paid", "void"] as const;
 
@@ -43,6 +44,7 @@ export function InvoicesWorkbench({
   filters,
   today,
   invoice,
+  refundRegisters,
   canManage,
   canExport,
   canSeries,
@@ -51,6 +53,7 @@ export function InvoicesWorkbench({
   rates,
   connections,
   sandbox,
+  countryCode,
   historySlot,
 }: {
   rows: InvoiceListItem[];
@@ -59,6 +62,7 @@ export function InvoicesWorkbench({
   filters: { q?: string; status?: string; source?: string; from?: string; to?: string; overdue?: boolean; page: number; pageSize: number };
   today: string;
   invoice: InvoiceDetail | null;
+  refundRegisters: CashRefundRegisterDto[];
   canManage: boolean;
   canExport: boolean;
   canSeries: boolean;
@@ -67,6 +71,7 @@ export function InvoicesWorkbench({
   rates: ExchangeRateDto[];
   connections: ConnectionDTO[];
   sandbox: boolean;
+  countryCode: string | null;
   historySlot: React.ReactNode;
 }) {
   const t = useTranslations("invoices");
@@ -137,7 +142,7 @@ export function InvoicesWorkbench({
         cell: ({ row }) => (
           <span className="inline-flex gap-1">
             <StatusBadge tone={row.original.status === "paid" ? "success" : row.original.status === "void" ? "danger" : "info"}>
-              {t(`status.${row.original.status}` as "status.issued")}
+              {t(invoiceStatusKey(row.original))}
             </StatusBadge>
             {invoiceIsOverdue(row.original, today) ? <StatusBadge tone="warning">{t("overdue")}</StatusBadge> : null}
           </span>
@@ -259,7 +264,7 @@ export function InvoicesWorkbench({
         <Button type="submit" className="min-h-11">{t("apply")}</Button>
       </form>
 
-      {showExport && canExport ? <ExportPanel /> : null}
+      {showExport && canExport ? <ExportPanel kinds={exportKindsFor(countryCode)} /> : null}
 
       <div className="flex flex-wrap gap-2">
         <DropdownMenu>
@@ -399,13 +404,13 @@ export function InvoicesWorkbench({
       ) : null}
 
       {invoice ? (
-        <InvoiceDrawer key={invoice.id} invoice={invoice} canManage={canManage} historySlot={historySlot} onClose={() => push({ invoiceId: undefined })} />
+        <InvoiceDrawer key={invoice.id} invoice={invoice} refundRegisters={refundRegisters} canManage={canManage} historySlot={historySlot} onClose={() => push({ invoiceId: undefined })} />
       ) : null}
     </div>
   );
 }
 
-function ExportPanel() {
+function ExportPanel({ kinds }: { kinds: readonly ExportKind[] }) {
   const t = useTranslations("invoices");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -420,7 +425,12 @@ function ExportPanel() {
     try {
       const response = await fetch(`${form.getAttribute("action")}?${query.toString()}`);
       if (!response.ok) {
-        setError(t(response.status === 413 ? "exportTooLarge" : response.status === 400 ? "exportBadRange" : "exportFailed"));
+        const known = { 400: "exportBadRange", 413: "exportTooLarge", 422: "exportNoInrRate" } as const;
+        setError(
+          t(known[response.status as keyof typeof known] ?? "exportFailed", {
+            number: decodeURIComponent(response.headers.get("x-document-number") ?? ""),
+          })
+        );
         return;
       }
       const link = document.createElement("a");
@@ -442,7 +452,7 @@ function ExportPanel() {
       <form className="space-y-2" action="/invoices/export" method="get" onSubmit={download}>
         <p className="text-sm font-medium">{t("csvExport")}</p>
         <NativeSelect name="kind" aria-label={t("kindLabel")} className="min-h-11" defaultValue="register">
-          {ACCOUNTING_EXPORT_KINDS.map((kind) => <option key={kind} value={kind}>{t(`kind.${kind}`)}</option>)}
+          {kinds.map((kind) => <option key={kind} value={kind}>{t(`kind.${kind}`)}</option>)}
         </NativeSelect>
         <NativeSelect name="format" aria-label={t("formatLabel")} className="min-h-11" defaultValue="generic">
           {ACCOUNTING_FORMATS.map((format) => <option key={format} value={format}>{t(`format.${format}`)}</option>)}
@@ -450,6 +460,7 @@ function ExportPanel() {
         <Input name="from" type="date" required aria-label={t("from")} className="min-h-11 tabular-nums" />
         <Input name="to" type="date" required aria-label={t("to")} className="min-h-11 tabular-nums" />
         <Button type="submit" className="min-h-11" disabled={busy}>{t("downloadCsv")}</Button>
+        {kinds.length > 1 ? <p className="text-xs text-muted-foreground">{t("gstrScope")}</p> : null}
       </form>
       <form className="space-y-2" action="/invoices/export/zip" method="get" onSubmit={download}>
         <p className="text-sm font-medium">{t("zipExport")}</p>

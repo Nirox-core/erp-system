@@ -210,6 +210,7 @@ export const invoices = pgTable("invoices", {
   baseGrandTotal: numeric("base_grand_total", { precision: 14, scale: 4 }),
   amountPaid: numeric("amount_paid", { precision: 14, scale: 4 }).notNull(),
   amountCredited: numeric("amount_credited", { precision: 14, scale: 4 }).notNull(),
+  amountRefunded: numeric("amount_refunded", { precision: 14, scale: 4 }).notNull(),
   taxBreakdown: jsonb("tax_breakdown").notNull(),
   irn: text("irn"),
   ewayBillNo: text("eway_bill_no"),

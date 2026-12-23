@@ -503,6 +503,25 @@ describe("phase 6 logistics (real sessions, real DB)", () => {
     clientIp = "203.0.113.60";
   });
 
+  it("only managers record a return as delivered or revoke a tracking link; a revoked link is gone for good", async () => {
+    await admin`update public.shipments set rto_received_at = now() where id = ${main.shipmentId}`;
+    assert.ok((await getPublicTracking(slug, main.awb)).ok, "the link works before it is revoked");
+    await as("warehouse");
+    denied(await logistics.recordShipmentEventAction({ shipmentId: main.shipmentId, status: "rto_delivered", location: null, reasonCode: null, idempotencyKey: key("wh-rto") }), "forbidden");
+    denied(await logistics.revokeTrackingLinkAction({ shipmentId: main.shipmentId }), "forbidden");
+    await as("admin");
+    assert.ok((await detail(main.shipmentId)).trackingPath);
+    assert.equal(ok(await logistics.revokeTrackingLinkAction({ shipmentId: main.shipmentId })).replayed, false);
+    assert.equal(ok(await logistics.revokeTrackingLinkAction({ shipmentId: main.shipmentId })).replayed, true);
+    denied(await logistics.revokeTrackingLinkAction({ shipmentId: randomUUID() }), "not_found");
+    assert.deepEqual(await getPublicTracking(slug, main.awb), { ok: false, reason: "unavailable" });
+    const after = await detail(main.shipmentId);
+    assert.deepEqual([after.trackingPath, after.trackingRevoked], [null, true]);
+    const [log] = await admin<{ n: number }[]>`
+      select count(*)::int as n from public.audit_logs where action = 'shipment.tracking_link_revoked' and entity_id = ${main.shipmentId}`;
+    assert.equal(log!.n, 1);
+  });
+
   it("denies sales_rep, viewer, cost-blind staff and another tenant", async () => {
     await as("warehouse");
     const connections = await lq.listCourierConnections();

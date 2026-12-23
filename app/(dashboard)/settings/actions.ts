@@ -200,18 +200,21 @@ export async function updateBusinessProfileAction(
   try {
     const result = await withTenant(async (tx) => {
       await requireRoleLocked(tx, ["tenant_admin"]);
+      // NO KEY UPDATE: a document being created holds a key-share lock on this row and must not wait for this edit
+      // while the currency trigger below waits for that document.
       const tenants = await tx.execute<BusinessRow>(sql`
         select updated_at, country_code, name, legal_name, support_email, support_phone, registered_address,
                timezone, weight_unit, dimension_unit, invoice_footer, base_currency
-        from public.tenants for update
+        from public.tenants for no key update
       `);
       const before = tenants[0];
       if (!before) throw new Error("Tenant row not visible in verified context");
       assertFresh(before.updated_at, v.expectedUpdatedAt);
 
+      // NO KEY UPDATE here too: a first document checks its foreign key to this row.
       const taxRows = await tx.execute<TaxRow>(sql`
         select id, tax_regime, country_code, config, updated_at from public.tax_profiles
-        where is_default order by created_at limit 1 for update
+        where is_default order by created_at limit 1 for no key update
       `);
       const tax = taxRows[0] ?? null;
       if (tax ? v.expectedTaxProfileUpdatedAt === null : v.expectedTaxProfileUpdatedAt !== null) {

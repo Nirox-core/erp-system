@@ -10,6 +10,7 @@ import { isMembershipRole, type MembershipRole } from "@/types";
 import {
   fromDbAddress,
   type B2bAccountDto,
+  type CashRefundRegisterDto,
   type CreditNoteDto,
   type CreditNoteListItem,
   type DocumentSeriesDto,
@@ -358,6 +359,7 @@ type InvoiceRow = {
   grand_total: string;
   amount_paid: string;
   amount_credited: string;
+  amount_refunded: string;
   balance_due: string;
   due_date: string | null;
   issued_at: DbTimestamp | null;
@@ -368,7 +370,7 @@ type InvoiceRow = {
 const INVOICE_LIST_COLUMNS = sql`
   i.id, i.invoice_number, i.invoice_type, i.status, i.source, i.channel, i.order_id,
   i.buyer->>'name' as buyer_name, i.currency::text as currency, i.grand_total::text as grand_total,
-  i.amount_paid::text as amount_paid, i.amount_credited::text as amount_credited,
+  i.amount_paid::text as amount_paid, i.amount_credited::text as amount_credited, i.amount_refunded::text as amount_refunded,
   i.balance_due::text as balance_due, i.due_date::text as due_date, i.issued_at,
   (i.pdf_storage_path is not null) as has_pdf, i.updated_at`;
 
@@ -386,6 +388,7 @@ function toInvoiceListItem(r: InvoiceRow): InvoiceListItem {
     grandTotal: r.grand_total,
     amountPaid: r.amount_paid,
     amountCredited: r.amount_credited,
+    amountRefunded: r.amount_refunded,
     balanceDue: r.balance_due,
     dueDate: r.due_date,
     issuedAt: iso(r.issued_at),
@@ -460,6 +463,8 @@ export async function listInvoices(
 }
 
 type InvoiceDetailRow = InvoiceRow & {
+  pos_register_id: string | null;
+  owed_to_buyer: string;
   b2b_account_id: string | null;
   buyer: unknown;
   seller: unknown;
@@ -497,7 +502,10 @@ function party(value: unknown): PartyDto {
     eori: s("eori"),
     homeRegion: s("home_region"),
     footer: s("footer"),
-    address: fromDbAddress(v.billing_address ?? v.ship_from_address ?? v.address),
+    supportEmail: s("support_email"),
+    supportPhone: s("support_phone"),
+    // Sellers: the registered address; invoices issued before it was captured fall back to the ship-from address.
+    address: fromDbAddress(v.billing_address ?? v.address ?? v.ship_from_address),
   };
 }
 
@@ -516,7 +524,9 @@ function breakdown(value: unknown): InvoiceDetail["taxBreakdown"] {
 /** Full invoice (lines, payments, credit notes). Used by detail views, PDFs and exports. */
 export async function loadInvoiceDetail(tx: DbTx, invoiceId: string): Promise<InvoiceDetail | null> {
   const rows = await tx.execute<InvoiceDetailRow>(sql`
-    select ${INVOICE_LIST_COLUMNS}, i.b2b_account_id, i.buyer, i.seller, i.place_of_supply, i.supply_type,
+    select ${INVOICE_LIST_COLUMNS}, i.b2b_account_id,
+      (select ps.register_id from public.pos_sessions ps where ps.tenant_id = i.tenant_id and ps.id = i.pos_session_id) as pos_register_id,
+      greatest(i.amount_paid - i.amount_refunded + i.amount_credited - i.grand_total, 0)::text as owed_to_buyer, i.buyer, i.seller, i.place_of_supply, i.supply_type,
       i.reverse_charge, i.tax_regime, i.prices_include_tax, i.subtotal::text as subtotal,
       i.tax_total::text as tax_total, i.discount_total::text as discount_total,
       i.rounding_adjustment::text as rounding_adjustment, i.base_currency::text as base_currency,
@@ -572,6 +582,8 @@ export async function loadInvoiceDetail(tx: DbTx, invoiceId: string): Promise<In
   return {
     ...toInvoiceListItem(r),
     b2bAccountId: r.b2b_account_id,
+    posRegisterId: r.pos_register_id,
+    owedToBuyer: r.owed_to_buyer,
     buyer: party(r.buyer),
     seller: party(r.seller),
     placeOfSupply: r.place_of_supply,
@@ -883,6 +895,17 @@ export async function listPosRegisters(): Promise<PosRegisterDto[]> {
       openSession: open.get(r.id) ?? null,
       updatedAt: toIso(r.updated_at),
     }));
+  });
+}
+
+/** Open registers a credit note can pay a cash refund from. */
+export async function listCashRefundRegisters(): Promise<CashRefundRegisterDto[]> {
+  return withOrdersRead("invoices.manage", async (tx) => {
+    const rows = await tx.execute<{ id: string; code: string; name: string; currency: string }>(sql`
+      select r.id, r.code, r.name, s.currency::text as currency
+      from public.pos_sessions s join public.pos_registers r on r.tenant_id = s.tenant_id and r.id = s.register_id
+      where s.status = 'open' order by r.code`);
+    return rows.map((r) => ({ id: r.id, code: r.code, name: r.name, currency: r.currency.trim() }));
   });
 }
 

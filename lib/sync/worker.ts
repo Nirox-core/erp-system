@@ -237,6 +237,8 @@ function orderPollInterval(): number {
 }
 
 const LEASE_SECONDS = 120;
+/** app.sync_claim_jobs never hands out more than this per lease. */
+const CLAIM_SIZE = 5;
 
 export function isLiveMarketplaceEnabled(): boolean {
   return process.env.MARKETPLACE_LIVE_ENABLED === "true";
@@ -450,14 +452,30 @@ export async function runSyncWorker(opts: { limit?: number; tenantId?: string | 
   const summary: WorkerRunSummary = { claimed: 0, succeeded: 0, failed: 0, retried: 0, leaseLost: 0 };
   // Cron runs (no tenant scope) also queue the order polling fallback before claiming.
   if (!opts.tenantId) summary.pollsQueued = await scheduleOrderPolls(50, orderPollInterval());
-  const jobs = await claimSyncJobs({
-    limit: Math.min(Math.max(opts.limit ?? 20, 1), 50),
-    leaseSeconds: LEASE_SECONDS,
-    tenantId: opts.tenantId ?? null,
-    sandboxOnly: opts.sandboxOnly ?? false,
-  });
-  summary.claimed = jobs.length;
+  const limit = Math.min(Math.max(opts.limit ?? 20, 1), 50);
+  // Small claims, one after another: every job in a batch runs under the lease that started with the claim.
+  while (summary.claimed < limit) {
+    const jobs = await claimSyncJobs({
+      limit: Math.min(CLAIM_SIZE, limit - summary.claimed),
+      leaseSeconds: LEASE_SECONDS,
+      tenantId: opts.tenantId ?? null,
+      sandboxOnly: opts.sandboxOnly ?? false,
+    });
+    if (jobs.length === 0) break;
+    summary.claimed += jobs.length;
+    await runClaimedJobs(jobs, summary);
+  }
+  const courier = await runCourierWorker({ limit: opts.limit, tenantId: opts.tenantId ?? null, sandboxOnly: opts.sandboxOnly ?? false });
+  summary.claimed += courier.claimed;
+  summary.succeeded += courier.succeeded;
+  summary.failed += courier.failed;
+  summary.retried += courier.retried;
+  summary.leaseLost += courier.leaseLost;
+  if (courier.pollsQueued !== undefined) summary.trackingPollsQueued = courier.pollsQueued;
+  return summary;
+}
 
+async function runClaimedJobs(jobs: ClaimedJob[], summary: WorkerRunSummary): Promise<void> {
   for (const job of jobs) {
     const started = Date.now();
     let outcome: Outcome;
@@ -481,15 +499,10 @@ export async function runSyncWorker(opts: { limit?: number; tenantId?: string | 
         summary.leaseLost += 1;
         continue;
       }
-      throw err;
+      // One result that cannot be stored must not take the rest of the batch down with it. The lease expires and the
+      // job is retried (or recorded as dead) by a later claim.
+      console.error(`[sync-worker] could not store the result of job ${job.job_id} (${job.job_type})`, err);
+      summary.failed += 1;
     }
   }
-  const courier = await runCourierWorker({ limit: opts.limit, tenantId: opts.tenantId ?? null, sandboxOnly: opts.sandboxOnly ?? false });
-  summary.claimed += courier.claimed;
-  summary.succeeded += courier.succeeded;
-  summary.failed += courier.failed;
-  summary.retried += courier.retried;
-  summary.leaseLost += courier.leaseLost;
-  if (courier.pollsQueued !== undefined) summary.trackingPollsQueued = courier.pollsQueued;
-  return summary;
 }

@@ -197,6 +197,19 @@ async function lockConnection(tx: DbTx, connectionId: string): Promise<Connectio
   return rows[0] ?? null;
 }
 
+/** A queued or running publish / update / deactivate sends what the listing holds: it must not change under the job. */
+async function hasListingJobInFlight(tx: DbTx, listingId: string): Promise<boolean> {
+  const rows = await tx.execute(sql`
+    select 1 from public.sync_jobs
+    where listing_id = ${listingId}::uuid and status in ('queued', 'running')
+      and job_type in ('listing_publish', 'listing_update', 'listing_deactivate') limit 1`);
+  return rows.length > 0;
+}
+
+function listingBusy(): Error {
+  return Object.assign(new Error("listing has a pending marketplace operation"), { code: "OM031", detail: "listing_busy" });
+}
+
 function notFound(): Error {
   return Object.assign(new Error("not found"), { code: "OM002" });
 }
@@ -503,6 +516,12 @@ export async function deleteSkuMappingAction(input: z.input<typeof skuMappingDel
   try {
     await withTenant(async (tx) => {
       await requireRoleLocked(tx, WRITERS);
+      // Listing first: a finishing sync job locks it before its job row, and this delete cascades to both.
+      const listings = await tx.execute<{ id: string }>(sql`
+        select id from public.channel_listings where sku_mapping_id = ${v.mappingId}::uuid for update`);
+      const running = listings[0] && (await tx.execute(sql`
+        select 1 from public.sync_jobs where listing_id = ${listings[0].id}::uuid and status = 'running' limit 1`)).length > 0;
+      if (running) throw listingBusy();
       const rows = await tx.execute<{ external_sku: string; channel_connection_id: string; product_id: string }>(sql`
         delete from public.sku_mappings where id = ${v.mappingId}::uuid
         returning external_sku, channel_connection_id, product_id`);
@@ -552,10 +571,7 @@ export async function saveListingDraftAction(
       const mapping = existing[0];
       let mappingId = mapping?.id;
       // A retried update runs while the status still says "error", so its job is checked too.
-      const inFlight = before && (await tx.execute(sql`
-        select 1 from public.sync_jobs
-        where listing_id = ${before.id}::uuid and status in ('queued', 'running')
-          and job_type in ('listing_publish', 'listing_update', 'listing_deactivate') limit 1`)).length > 0;
+      const inFlight = before && (await hasListingJobInFlight(tx, before.id));
       if (before && (inFlight || !["draft", "rejected", "error", "inactive"].includes(before.status))) {
         throw Object.assign(new Error("listing is already queued or live"), { code: "OM031", detail: "listing_active" });
       }
@@ -642,6 +658,9 @@ export async function updateListingAction(input: z.input<typeof listingUpdateSch
       const before = prev[0];
       if (!before) throw notFound();
       assertFresh(before.updated_at, v.expectedUpdatedAt);
+      if (await hasListingJobInFlight(tx, v.listingId)) {
+        throw listingBusy();
+      }
       await tx.execute(sql`
         update public.channel_listings
         set title = ${v.title}, selling_price = ${v.sellingPrice}::numeric, mrp = ${v.mrp}::numeric,

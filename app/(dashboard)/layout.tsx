@@ -46,6 +46,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
   return (
     <NextIntlClientProvider>
     <AppShell
+      // Keyed by workspace: no open form or drawer survives a change of workspace.
+      key={session.tenantId}
       accentVars={accentStyle(shell.tenant.accentColor)}
       navItems={NAV_ITEMS.filter((item) => can(session.role, item.permission))}
       initialCollapsed={cookieStore.get(SIDEBAR_COOKIE)?.value === "collapsed"}

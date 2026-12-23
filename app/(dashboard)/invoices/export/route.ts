@@ -1,9 +1,10 @@
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
 import { withSessionTenant } from "@/lib/db/pool";
-import { ExportTooLargeError, loadExportDocuments } from "@/lib/documents/queries";
+import { ExportTooLargeError, loadExportDocuments, loadTenantCountry } from "@/lib/documents/queries";
 import { guardRoute, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
-import { buildAccountingExport } from "@/lib/exports/accounting";
+import { buildAccountingExport, GstCurrencyError } from "@/lib/exports/accounting";
+import { exportKindsFor } from "@/lib/exports/kinds";
 import { accountingExportSchema } from "@/lib/orders/schemas";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +12,8 @@ export const dynamic = "force-dynamic";
 /**
  * Accounting CSV: GSTR-1 sections or the sales register (generic / Tally / Zoho / Xero /
  * QuickBooks). invoices.export = tenant_admin / operations_manager only. Range <= 366 days and
- * <= 5000 documents; the read and its export.csv action log share one transaction.
+ * <= 5000 documents; GSTR-1 only for workspaces in India (the country comes from the tenant row, never
+ * the request); the read and its export.csv action log share one transaction.
  */
 export async function GET(request: Request): Promise<Response> {
   const guard = await guardRoute("invoices.export", "invoices.export.csv");
@@ -23,6 +25,7 @@ export async function GET(request: Request): Promise<Response> {
 
   try {
     const csv = await withSessionTenant(session, async (tx) => {
+      if (!exportKindsFor(await loadTenantCountry(tx)).includes(v.kind)) return null;
       const docs = await loadExportDocuments(tx, v.from, v.to);
       const body = buildAccountingExport(v.kind, v.format, docs);
       await logAction(tx, {
@@ -34,6 +37,7 @@ export async function GET(request: Request): Promise<Response> {
       });
       return body;
     });
+    if (csv === null) return textResponse(403, "GSTR-1 exports are only available to workspaces in India");
     const filename = `${v.kind}${v.kind === "register" ? `-${v.format}` : ""}-${v.from}-${v.to}.csv`;
     return new Response(csv, {
       headers: {
@@ -46,6 +50,11 @@ export async function GET(request: Request): Promise<Response> {
   } catch (err) {
     if (err instanceof ExportTooLargeError) {
       return textResponse(413, `Too many documents in this range (limit ${err.limit}); narrow the dates`);
+    }
+    if (err instanceof GstCurrencyError) {
+      const response = textResponse(422, `${err.documentNumber} has no locked INR exchange rate, so GSTR-1 cannot be exported`);
+      response.headers.set("x-document-number", encodeURIComponent(err.documentNumber));
+      return response;
     }
     throw err;
   }

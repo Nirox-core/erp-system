@@ -7,6 +7,7 @@ import { useState, useTransition } from "react";
 import {
   adminChangePlanAction,
   adminSetQuotaOverrideAction,
+  adminSetSandboxModeAction,
   adminSuspendTenantAction,
   startImpersonationAction,
 } from "@/app/admin/actions";
@@ -44,6 +45,7 @@ export function TenantDrawer({
   const [notice, setNotice] = useState<string | null>(null);
   const [quotaMode, setQuotaMode] = useState<"set" | "unlimited" | "clear">("set");
   const id = tenant.tenant.tenantId;
+  const sandboxConnections = tenant.connections.filter((c) => c.sandbox).length;
 
   function fail(result: ActionFailure) {
     setError(message(result));
@@ -77,6 +79,26 @@ export function TenantDrawer({
       if (!result.ok) fail(result);
       else {
         toastSuccess(t(suspend ? "suspendDone" : "unsuspendDone"));
+        router.refresh();
+      }
+    });
+  }
+
+  function onSandboxMode(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const reason = String(new FormData(form).get("reason") ?? "");
+    const next = !tenant.tenant.sandboxMode;
+    setError(null);
+    startTransition(async () => {
+      const result = await adminSetSandboxModeAction(id, next, reason);
+      if (!result.ok) {
+        fail(result);
+        // Someone else may have switched it already: show the current mode.
+        router.refresh();
+      } else {
+        form.reset();
+        toastSuccess(t(result.data.sandboxMode ? "sandboxDone" : "liveDone"));
         router.refresh();
       }
     });
@@ -157,6 +179,20 @@ export function TenantDrawer({
             <Textarea name="reason" rows={2} required aria-label={t("reasonRequired")} placeholder={t("reasonRequired")} minLength={5} />
             <Button type="submit" className="min-h-11 w-full" disabled={pending}>
               {t("changePlan")}
+            </Button>
+          </form>
+          <form className="space-y-3 border-t pt-4" onSubmit={onSandboxMode}>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-medium">{t("workspaceMode")}</h3>
+              <StatusBadge tone={tenant.tenant.sandboxMode ? "warning" : "success"}>{t(tenant.tenant.sandboxMode ? "modeSandbox" : "modeLive")}</StatusBadge>
+            </div>
+            <p className="text-xs text-muted-foreground">{t(tenant.tenant.sandboxMode ? "switchToLiveHint" : "switchToSandboxHint")}</p>
+            {sandboxConnections > 0 ? (
+              <p className="text-xs tabular-nums text-muted-foreground">{t("sandboxConnections", { count: sandboxConnections })}</p>
+            ) : null}
+            <Textarea name="reason" rows={2} required minLength={5} maxLength={500} aria-label={t("modeReason")} placeholder={t("reasonRequired")} />
+            <Button type="submit" variant="outline" className="min-h-11 w-full" disabled={pending}>
+              {t(tenant.tenant.sandboxMode ? "switchToLive" : "switchToSandbox")}
             </Button>
           </form>
           <div className="flex gap-2 border-t pt-4">

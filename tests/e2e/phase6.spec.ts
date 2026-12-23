@@ -396,6 +396,22 @@ test.describe("delivery flow (tenant admin)", () => {
     await expect(drawer.getByRole("heading", { name: awb })).toBeVisible();
     await expect(drawer.getByText(/^Quoted/)).toHaveCount(0);
     await expect(drawer.getByRole("button", { name: "Cancel shipment" })).toHaveCount(0);
+    await expect(drawer.getByRole("button", { name: "Revoke tracking link" })).toHaveCount(0);
+    await expect(drawer.getByLabel("Status", { exact: true }).locator('option[value="delivered"]')).toHaveCount(1);
+    await expect(drawer.getByLabel("Status", { exact: true }).locator('option[value^="rto_"]')).toHaveCount(0);
+    await screenCheck(page);
+  });
+
+  test("a manager revokes the public tracking link after confirming", async ({ page }) => {
+    await signIn(page, "admin", `/logistics?shipmentId=${shipmentId}`);
+    const drawer = page.getByRole("dialog");
+    await expect(drawer.getByRole("button", { name: "Copy tracking link" })).toBeVisible();
+    await drawer.getByRole("button", { name: "Revoke tracking link" }).click();
+    await expect(drawer.getByText("This cannot be undone.")).toBeVisible();
+    await screenCheck(page);
+    await drawer.getByRole("button", { name: "Confirm revoke" }).click();
+    await expect(drawer.getByText("The public tracking link was revoked.")).toBeVisible({ timeout: 30_000 });
+    await expect(drawer.getByRole("button", { name: "Copy tracking link" })).toHaveCount(0);
     await screenCheck(page);
   });
 });

@@ -5,7 +5,7 @@
 import { formatMoney, formatQty, localDay, type DocumentColumn, type DocumentModel } from "../documents/render.ts";
 import type { PdfImage } from "../documents/pdf-image.ts";
 import { formatUnits, parseUnits } from "../money/decimal.ts";
-import { formatAddress } from "../orders/dto.ts";
+import { formatAddress, formatSupportContact } from "../orders/dto.ts";
 
 import type { BuyerQuoteDto } from "./dto.ts";
 
@@ -61,8 +61,9 @@ export function quotationDocument(
       name: q.seller.name,
       lines: present([
         q.seller.legalName !== q.seller.name && q.seller.legalName,
+        formatAddress(q.seller.address) || q.seller.countryCode,
         q.seller.taxId && `Tax ID: ${q.seller.taxId}`,
-        q.seller.countryCode,
+        formatSupportContact(q.seller),
       ]),
     },
     billTo: {

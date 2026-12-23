@@ -381,11 +381,13 @@ export async function getShipmentDetail(shipmentId: string): Promise<ShipmentDet
         eway_bill_valid_until: DbTimestamp | null;
         pickup_reference: string | null;
         cancel_reason: string | null;
+        tracking_revoked: boolean;
         slug: string;
       }
     >(sql`
       select ${SHIPMENT_COLUMNS}, s.label_format, s.dead_weight_kg::text as dead_weight_kg, s.volumetric_weight_kg::text as volumetric_weight_kg,
-        s.transporter_name, s.vehicle_number, s.lr_number, s.eway_bill_number, s.eway_bill_valid_until, s.pickup_reference, s.cancel_reason, t.slug
+        s.transporter_name, s.vehicle_number, s.lr_number, s.eway_bill_number, s.eway_bill_valid_until, s.pickup_reference, s.cancel_reason,
+        (s.public_tracking_revoked_at is not null) as tracking_revoked, t.slug
       from public.shipments s join public.tenants t on t.id = s.tenant_id
       left join public.orders o on o.tenant_id = s.tenant_id and o.id = s.order_id
       where s.id = ${shipmentId}::uuid`);
@@ -434,7 +436,8 @@ export async function getShipmentDetail(shipmentId: string): Promise<ShipmentDet
       ewayBillValidUntil: iso(r.eway_bill_valid_until),
       pickupReference: r.pickup_reference,
       cancelReason: r.cancel_reason,
-      trackingPath: r.awb && !["cancelled", "failed"].includes(r.status) ? `/track/${r.slug}/${r.awb}` : null,
+      trackingRevoked: r.tracking_revoked,
+      trackingPath: r.awb && !r.tracking_revoked && !["cancelled", "failed"].includes(r.status) ? `/track/${r.slug}/${r.awb}` : null,
       boxes: boxes.map((b) => ({
         number: b.box_number,
         weightKg: b.weight_kg,

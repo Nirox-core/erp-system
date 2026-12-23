@@ -3,7 +3,7 @@ import { z } from "zod";
 import { withSessionTenant } from "@/lib/db/pool";
 import { loadTenantTimeZone } from "@/lib/documents/queries";
 import { documentFileName, invoiceDocument, renderDocument } from "@/lib/documents/render";
-import { binaryResponse, guardRoute, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
+import { binaryResponse, guardRoute, logPdfDownload, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
 import { loadInvoiceDetail } from "@/lib/orders/queries";
 import { documentRenderSchema } from "@/lib/orders/schemas";
 import { signMarketplaceDocumentUrl } from "@/lib/supabase/storage";
@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 /**
  * Invoice / proforma / challan / POS receipt PDF. ERP documents are rendered from the locked
  * snapshot on the invoice row (buyer, seller, lines, tax, FX); marketplace documents redirect to
- * a 2-minute signed URL of the PDF fetched from the channel. RLS limits sales_rep to own invoices.
+ * a 2-minute signed URL of the PDF fetched from the channel. Every download is action-logged. RLS limits sales_rep to own invoices.
  */
 export async function GET(request: Request, ctx: { params: Promise<{ invoiceId: string }> }): Promise<Response> {
   const guard = await guardRoute("invoices.view", "invoices.pdf");
@@ -44,8 +44,11 @@ export async function GET(request: Request, ctx: { params: Promise<{ invoiceId: 
     if (!result.path) return textResponse(404, "The marketplace PDF has not been fetched yet");
     const url = await signMarketplaceDocumentUrl(session.tenantId, result.path, `${result.number}.pdf`);
     if (!url) return textResponse(502, "Document storage is unavailable");
+    await logPdfDownload(session, { invoiceId: id.data, number: result.number, kind: "invoice", source: "marketplace", format: "pdf" });
     return new Response(null, { status: 302, headers: { ...NO_STORE, location: url } });
   }
   const model = invoiceDocument(result.invoice, result.timeZone);
-  return binaryResponse(renderDocument(model, query.data.format), "application/pdf", documentFileName(model), "inline");
+  const pdf = renderDocument(model, query.data.format);
+  await logPdfDownload(session, { invoiceId: id.data, number: result.invoice.invoiceNumber, kind: "invoice", source: "erp", format: query.data.format });
+  return binaryResponse(pdf, "application/pdf", documentFileName(model), "inline");
 }

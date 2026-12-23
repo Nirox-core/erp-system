@@ -280,6 +280,10 @@ export type BuyerSeller = {
   legalName: string | null;
   countryCode: string | null;
   taxId: string | null;
+  /** Registered business address (empty until the business profile has one). */
+  address: AddressDto;
+  supportEmail: string | null;
+  supportPhone: string | null;
   footer: string | null;
   accentColor: string | null;
   logoUrl: string | null;
@@ -365,6 +369,9 @@ export function toPublicQuote(payload: unknown): { quote: PublicQuoteDto; server
     legalName: str(s.legal_name),
     countryCode: str(s.country_code),
     taxId: str(s.tax_id),
+    address: fromDbAddress(s.address),
+    supportEmail: str(s.support_email),
+    supportPhone: str(s.support_phone),
     footer: str(s.footer),
     accentColor: str(s.accent_color),
     logoUrl: null,

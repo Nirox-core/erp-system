@@ -525,6 +525,7 @@ export function ShipmentsWorkbench({
 
       {shipmentDetail && shipmentId ? (
         <ShipmentDetailDrawer
+          key={shipmentDetail.id}
           shipment={shipmentDetail}
           canCancel={canCancel}
           canDispatch={canDispatch}

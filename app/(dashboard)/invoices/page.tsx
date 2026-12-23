@@ -11,6 +11,7 @@ import { can } from "@/lib/auth/rbac";
 import { MarketplaceForbiddenError, listChannelConnections } from "@/lib/marketplace/queries";
 import {
   getInvoice,
+  listCashRefundRegisters,
   listCreditNoteRegister,
   listDocumentSeries,
   listExchangeRates,
@@ -65,7 +66,7 @@ export default async function InvoicesPage({
   if (invoiceId && !invoice) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
   const canManage = can(session.role, "invoices.manage");
-  const [series, rates, connections, shell] = await Promise.all([
+  const [series, rates, connections, shell, refundRegisters] = await Promise.all([
     canManage
       ? listDocumentSeries().catch((err: unknown) => {
           if (err instanceof OrdersForbiddenError) return [];
@@ -83,6 +84,7 @@ export default async function InvoicesPage({
         })
       : Promise.resolve([]),
     getShellData(),
+    canManage && invoice ? listCashRefundRegisters() : Promise.resolve([]),
   ]);
 
   return (
@@ -94,6 +96,7 @@ export default async function InvoicesPage({
         filters={filters}
         today={new Date().toISOString().slice(0, 10)}
         invoice={invoice}
+        refundRegisters={refundRegisters}
         canManage={canManage}
         canExport={can(session.role, "invoices.export")}
         canSeries={can(session.role, "invoices.series")}
@@ -102,6 +105,7 @@ export default async function InvoicesPage({
         rates={can(session.role, "fx.manage") ? rates : []}
         connections={connections}
         sandbox={shell.tenant.sandboxMode}
+        countryCode={shell.tenant.countryCode}
         historySlot={
           invoice ? (
             <Suspense fallback={<Skeleton className="h-16 w-full" />}>

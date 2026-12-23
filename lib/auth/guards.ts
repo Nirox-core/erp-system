@@ -1,10 +1,12 @@
 import "server-only";
 
+import { headers } from "next/headers";
 import { forbidden, redirect } from "next/navigation";
 
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { admitAnonymousAudit, clientFingerprint } from "@/lib/audit/anon-limiter";
 import { logAction, logNonSessionAction } from "@/lib/audit/log-action";
+import { EXPECTED_TENANT_HEADER } from "@/lib/auth/expected-tenant";
 import { can, type Permission } from "@/lib/auth/rbac";
 import {
   getServerSessionContext,
@@ -26,6 +28,7 @@ const IMPERSONATION_BLOCKED: ReadonlySet<Permission> = new Set<Permission>(["mem
 /**
  * Entry guard for every tenant server action / route handler:
  *  - no verified session  -> `auth.access_denied` via audit_writer (outside any tenant tx)
+ *  - page rendered for another workspace -> `workspace_changed`, nothing runs
  *  - missing permission   -> `auth.access_denied` (status denied) in the caller's tenant tx
  */
 export async function guardTenantAction(
@@ -37,6 +40,13 @@ export async function guardTenantAction(
     await logAnonymousDenial(target, session.userId ? "no_workspace" : "unauthenticated");
     const error = session.impersonationEnded ? "impersonation_expired" : session.workspaceSuspended ? "workspace_suspended" : "session_invalid";
     return { ok: false, failure: { ok: false, error } };
+  }
+  // Leaving a stale tab's workspace through the switcher must keep working.
+  if (target !== "workspace.switch") {
+    const expected = (await headers()).get(EXPECTED_TENANT_HEADER);
+    if (expected !== null && expected !== session.tenantId) {
+      return { ok: false, failure: { ok: false, error: "workspace_changed" } };
+    }
   }
   if (permission && session.impersonation && IMPERSONATION_BLOCKED.has(permission)) {
     await recordDenied(session, permission, target);

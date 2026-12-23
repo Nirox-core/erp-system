@@ -94,6 +94,7 @@ export function TenantsWorkbench({
               <TableHead>{t("tenant")}</TableHead>
               <TableHead>{t("plan")}</TableHead>
               <TableHead>{t("state")}</TableHead>
+              <TableHead>{t("workspaceMode")}</TableHead>
               <TableHead>{t("members")}</TableHead>
               <TableHead>{t("created")}</TableHead>
             </TableRow>
@@ -110,6 +111,9 @@ export function TenantsWorkbench({
                 <TableCell>{row.planName ?? "—"}</TableCell>
                 <TableCell>
                   <StatusBadge tone={row.state === "suspended" ? "danger" : "info"}>{t(`tenantState.${row.state}` as "tenantState.active")}</StatusBadge>
+                </TableCell>
+                <TableCell>
+                  <StatusBadge tone={row.sandboxMode ? "warning" : "success"}>{t(row.sandboxMode ? "modeSandbox" : "modeLive")}</StatusBadge>
                 </TableCell>
                 <TableCell className="tabular-nums">{row.members}</TableCell>
                 <TableCell className="tabular-nums text-muted-foreground">{formatDate(row.createdAt, locale)}</TableCell>

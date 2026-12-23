@@ -63,6 +63,7 @@ export type AppErrorCode =
   | "purchase_order_state"
   | "over_receive"
   | "workspace_suspended"
+  | "workspace_changed"
   | "impersonation_expired"
   | "impersonation_active"
   | "impersonation_restricted"

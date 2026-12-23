@@ -21,6 +21,7 @@ import {
   impersonationStartSchema,
   quotaOverrideSchema,
   requeueSchema,
+  sandboxModeSchema,
   tenantSuspendSchema,
 } from "@/lib/platform/schemas";
 
@@ -65,10 +66,10 @@ export async function adminSetQuotaOverrideAction(
     sql`app.rpc_admin_quota_override_set(${v.tenantId}::uuid, ${v.metric}, ${v.mode === "clear" ? "clear" : "set"}, ${v.limit ?? null}::bigint, ${v.reason})`);
 }
 
-/** Extra AI credits for the current month, on top of the plan. Use the ai_credits quota override for a lasting change. */
+/** Extra AI credits for the current month, on top of the plan. Safe to retry with the same requestKey. Use the ai_credits quota override for a lasting change. */
 export async function adminGrantAiCreditsAction(input: z.input<typeof aiCreditGrantSchema>): Promise<ActionResultWith<AiCreditGrantResult>> {
   return platformMutation("admin.ai_credits.grant", aiCreditGrantSchema, input, (v) =>
-    sql`app.rpc_admin_ai_credit_grant(${v.tenantId}::uuid, ${v.credits}::int, ${v.reason})`);
+    sql`app.rpc_admin_ai_credit_grant(${v.tenantId}::uuid, ${v.credits}::int, ${v.reason}, ${v.requestKey})`);
 }
 
 export async function adminSuspendTenantAction(
@@ -76,6 +77,16 @@ export async function adminSuspendTenantAction(
 ): Promise<ActionResultWith<{ tenantId: string; name: string; suspended: boolean }>> {
   return platformMutation("admin.tenant.suspend", tenantSuspendSchema, input, (v) =>
     sql`app.rpc_admin_tenant_suspend(${v.tenantId}::uuid, ${v.suspend}, ${v.reason})`);
+}
+
+/** Sandbox <-> Live for one workspace, Tenant #1 included. Existing connections keep the mode they were created in. */
+export async function adminSetSandboxModeAction(
+  tenantId: string,
+  sandboxMode: boolean,
+  reason: string
+): Promise<ActionResultWith<{ tenantId: string; name: string; sandboxMode: boolean }>> {
+  return platformMutation("admin.tenant.sandbox_mode", sandboxModeSchema, { tenantId, sandboxMode, reason }, (v) =>
+    sql`app.rpc_admin_sandbox_mode_set(${v.tenantId}::uuid, ${v.sandboxMode}, ${v.reason})`);
 }
 
 export async function adminSetFeatureFlagAction(

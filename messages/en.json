@@ -96,7 +96,18 @@
     "ai_sql_rejected": "That question couldn't be turned into a safe query ({detail}). Try rephrasing it.",
     "ai_live_not_enabled": "Live AI isn't set up on this server ({detail}).",
     "ai_provider_error": "The AI service couldn't answer ({detail}). No credits were used. Try again in a moment.",
-    "ai_view_forbidden": "Your role can't query that data."
+    "ai_view_forbidden": "Your role can't query that data.",
+    "workspace_changed": "Your active workspace changed after this page was opened, so nothing was saved. Reload the page and try again.",
+    "detail": {
+      "active_payments": "This purchase order has payments for goods that were never received. Void those payments first, then cancel the order.",
+      "base_currency_changed": "The workspace currency changed while this was being saved. Reload the page and try again.",
+      "insufficient_cash": "The register doesn't hold enough cash for this refund. Choose another register or refund another way.",
+      "listing_busy": "A marketplace update for this listing is still running. Try again when it finishes.",
+      "no_tracking_link": "This shipment has no tracking link yet.",
+      "nothing_to_refund": "There is nothing to pay back on this invoice. Issue the credit note without a cash refund.",
+      "session_closed": "This register has no open session. Open the register first.",
+      "session_currency": "This register counts a different currency than the invoice."
+    }
   },
   "roles": {
     "super_admin": "Super Admin",
@@ -697,7 +708,18 @@
     "grantReasonShort": "Give a reason of at least 5 characters.",
     "grantDone": "Added {granted} credits. {remaining} left this month.",
     "grantDoneUnlimited": "Added {granted} credits. This workspace has no monthly limit.",
-    "grantLost": "No reply from the server. The credits may already be added: check the action log before you try again."
+    "grantLost": "No reply from the server. Submit again: the same request never adds credits twice.",
+    "workspaceMode": "Workspace mode",
+    "modeSandbox": "Sandbox",
+    "modeLive": "Live",
+    "switchToLive": "Switch to Live",
+    "switchToSandbox": "Switch to Sandbox",
+    "switchToLiveHint": "AI features call live providers, and the simulators and sandbox plan switching are turned off. Channel and courier connections keep the mode they were created in: replace sandbox connections with live ones.",
+    "switchToSandboxHint": "AI answers are simulated, and the simulators and sandbox plan switching are available. Live channel and courier connections keep running until they are disconnected.",
+    "sandboxConnections": "{count, plural, one {# sandbox connection} other {# sandbox connections}} in this workspace.",
+    "modeReason": "Reason for the mode change (required, audited)",
+    "sandboxDone": "Workspace is now in Sandbox mode.",
+    "liveDone": "Workspace is now Live."
   },
   "procurement": {
     "subnav": "Procurement sections",
@@ -1875,7 +1897,8 @@
       "issued": "Issued",
       "partially_paid": "Partially paid",
       "paid": "Paid",
-      "void": "Void"
+      "void": "Void",
+      "credited": "Credited"
     },
     "source": {
       "erp": "Workspace",
@@ -1891,6 +1914,8 @@
       "gstr1_b2b": "GSTR-1 B2B",
       "gstr1_b2cl": "GSTR-1 B2CL",
       "gstr1_b2cs": "GSTR-1 B2CS",
+      "gstr1_cdnr": "GSTR-1 CDNR (credit notes, registered buyers)",
+      "gstr1_cdnur": "GSTR-1 CDNUR (credit notes, unregistered buyers)",
       "gstr1_hsn": "GSTR-1 HSN",
       "register": "Sales register"
     },
@@ -1904,7 +1929,18 @@
     "confirmVoid": "Confirm void",
     "exportTooLarge": "Too many documents in this range. Choose a shorter period.",
     "exportBadRange": "Check the date range (up to 366 days, start before end).",
-    "exportFailed": "The export could not be created. Try again."
+    "exportFailed": "The export could not be created. Try again.",
+    "exportNoInrRate": "{number} is in a foreign currency and has no locked INR exchange rate, so GSTR-1 cannot be exported for this period.",
+    "gstrScope": "GSTR-1 files leave out export invoices (find them in the sales register) and invoices fetched from marketplaces.",
+    "amountPaid": "Paid",
+    "amountCredited": "Credited",
+    "amountRefunded": "Refunded in cash",
+    "owedToBuyer": "Owed to buyer",
+    "creditedWithRefund": "Credit note issued. Pay the buyer {amount} in cash.",
+    "cashRefund": "Cash refund",
+    "noCashRefund": "No cash refund",
+    "refundFrom": "From register {register}",
+    "cashRefundHint": "Pays back what the buyer paid above the new total and takes it out of the register's expected cash."
   },
   "landing": {
     "title": "Omnichannel ERP",
@@ -2522,7 +2558,12 @@
     "serviceProfile": "Service profile",
     "reconnect": "Reconnect",
     "connectionExists": "This courier profile is already connected. Open it from its card instead.",
-    "shipmentsOpen": "Finish or cancel this courier's open shipments before disconnecting."
+    "shipmentsOpen": "Finish or cancel this courier's open shipments before disconnecting.",
+    "revokeTrackLink": "Revoke tracking link",
+    "confirmRevokeTrackLink": "Confirm revoke",
+    "keepTrackLink": "Keep link",
+    "revokeTrackLinkWarning": "Buyers will no longer be able to open the tracking page. This cannot be undone.",
+    "trackLinkRevoked": "The public tracking link was revoked."
   },
   "publicTracking": {
     "title": "Track your order",

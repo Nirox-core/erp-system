@@ -24,6 +24,8 @@ export const SHIPMENT_STATUSES = [
   "pending", "created", "pickup_scheduled", "picked_up", "in_transit", "out_for_delivery", "delivered", "ndr",
   "rto_in_transit", "rto_delivered", "rto_received", "lost", "cancelled", "failed",
 ] as const;
+/** Recorded by admins and operations managers only: a return delivered back closes the RTO and puts stock in play. */
+export const MANAGER_ONLY_STATUSES: ReadonlySet<string> = new Set(["rto_in_transit", "rto_delivered"]);
 export const SIMULATOR_STATUSES = ["picked_up", "in_transit", "out_for_delivery", "delivered", "ndr", "rto_in_transit", "rto_delivered"] as const;
 export const LABEL_FORMATS = ["thermal_4x6", "a4"] as const;
 
@@ -156,6 +158,7 @@ export const orderShippingModeSchema = z
 export const shipmentCancelSchema = z
   .object({ shipmentId: uuid, expectedUpdatedAt: isoTime, reason: printable(300), idempotencyKey: key })
   .strict();
+export const trackingLinkRevokeSchema = z.object({ shipmentId: uuid }).strict();
 const idList = (max: number) => z.array(uuid).min(1).max(max).refine((ids) => new Set(ids).size === ids.length, "duplicate");
 export const pickupScheduleSchema = z.object({ shipmentIds: idList(100), pickupAt: isoTime, idempotencyKey: key }).strict();
 export const manifestCreateSchema = z.object({ shipmentIds: idList(200), idempotencyKey: key }).strict();

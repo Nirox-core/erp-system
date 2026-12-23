@@ -7,6 +7,7 @@ import { useRef, useState, useTransition } from "react";
 import {
   cancelShipmentAction,
   recordShipmentEventAction,
+  revokeTrackingLinkAction,
   runSandboxCourierAction,
   syncShipmentAction,
 } from "@/app/(dashboard)/logistics/actions";
@@ -23,7 +24,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import type { ShipmentDetail } from "@/lib/logistics/dto";
-import { SIMULATOR_STATUSES } from "@/lib/logistics/schemas";
+import { MANAGER_ONLY_STATUSES, SIMULATOR_STATUSES } from "@/lib/logistics/schemas";
 
 export function ShipmentDetailDrawer({
   shipment,
@@ -54,6 +55,7 @@ export function ShipmentDetailDrawer({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [cancelStep, setCancelStep] = useState(false);
+  const [revokeStep, setRevokeStep] = useState(false);
   const [labelNotice, setLabelNotice] = useState(false);
   // Separate keys per operation, each replaced after it succeeds: a later retry must queue new work.
   const eventKey = useRef(newIdempotencyKey());
@@ -65,6 +67,20 @@ export function ShipmentDetailDrawer({
   function copyTrack() {
     if (!trackUrl) return;
     void navigator.clipboard.writeText(trackUrl).then(() => setNotice(t("trackLinkCopied")));
+  }
+
+  function revokeTrack() {
+    if (!revokeStep) {
+      setRevokeStep(true);
+      return;
+    }
+    setError(null);
+    startTransition(async () => {
+      const res = await revokeTrackingLinkAction({ shipmentId: shipment.id });
+      setRevokeStep(false);
+      if (!res.ok) setError(message(res));
+      else router.refresh();
+    });
   }
 
   return (
@@ -112,7 +128,19 @@ export function ShipmentDetailDrawer({
               {t("copyTrackLink")}
             </Button>
           ) : null}
+          {shipment.trackingPath && canCancel ? (
+            <Button type="button" variant={revokeStep ? "destructive" : "outline"} className="min-h-11" disabled={pending} onClick={revokeTrack}>
+              {revokeStep ? t("confirmRevokeTrackLink") : t("revokeTrackLink")}
+            </Button>
+          ) : null}
+          {revokeStep ? (
+            <Button type="button" variant="outline" className="min-h-11" disabled={pending} onClick={() => setRevokeStep(false)}>
+              {t("keepTrackLink")}
+            </Button>
+          ) : null}
         </div>
+        {revokeStep ? <p className="mt-2 text-sm text-destructive" role="status">{t("revokeTrackLinkWarning")}</p> : null}
+        {shipment.trackingRevoked ? <p className="mt-2 text-sm text-muted-foreground">{t("trackLinkRevoked")}</p> : null}
 
         {canDispatch ? (
           <div className="mt-3 flex flex-wrap gap-2">
@@ -236,7 +264,7 @@ export function ShipmentDetailDrawer({
             <p className="text-sm font-medium">{shipment.sandbox ? t("sandboxSimulator") : t("updateStatus")}</p>
             <fieldset disabled={pending} className="space-y-2">
               <NativeSelect aria-label={t("filterStatus")} name="simStatus" className="min-h-11" defaultValue="picked_up">
-                {SIMULATOR_STATUSES.map((s) => (
+                {SIMULATOR_STATUSES.filter((s) => canCancel || !MANAGER_ONLY_STATUSES.has(s)).map((s) => (
                   <option key={s} value={s}>{t(`status.${s}`)}</option>
                 ))}
               </NativeSelect>

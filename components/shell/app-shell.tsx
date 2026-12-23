@@ -48,6 +48,7 @@ import type { NavItem, NavKey } from "./nav-config";
 import { NotificationCenter } from "./notification-center";
 import { SyncStatusPill } from "./sync-status-pill";
 import { UserMenu } from "./user-menu";
+import { WorkspaceRequestGuard } from "./workspace-request-guard";
 import { WorkspaceSwitcher, type WorkspaceOption } from "./workspace-switcher";
 import { ImpersonationBanner } from "./impersonation-banner";
 import { SupportSessionSync } from "./support-session-sync";
@@ -197,6 +198,7 @@ export function AppShell(props: ShellProps) {
       initialLatestSeq={props.latestSeq}
       chimeEnabled={props.alertChimeEnabled}
     >
+    <WorkspaceRequestGuard tenantId={props.workspace.tenantId} />
     <div className="tenant-theme flex min-h-screen bg-background" style={props.accentVars as React.CSSProperties}>
       <a
         href="#main"

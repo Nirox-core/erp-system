@@ -18,16 +18,26 @@ import { useActionErrorToast } from "@/components/ui/toaster";
 import type { ActionFailure } from "@/lib/db/errors";
 import { formatDate, formatMoney } from "@/lib/format";
 import { channelKey } from "@/lib/i18n-keys";
-import type { InvoiceDetail } from "@/lib/orders/dto";
+import type { CashRefundRegisterDto, InvoiceDetail, InvoiceListItem } from "@/lib/orders/dto";
 import { PAYMENT_METHODS } from "@/lib/orders/schemas";
+
+const isZero = (value: string) => /^-?0+(\.0+)?$/.test(value);
+
+/** An unpaid invoice that a credit note settled in full was credited, not paid. */
+export function invoiceStatusKey(invoice: Pick<InvoiceListItem, "status" | "amountPaid" | "amountCredited">): "status.issued" {
+  const credited = invoice.status === "paid" && isZero(invoice.amountPaid) && !isZero(invoice.amountCredited);
+  return `status.${credited ? "credited" : invoice.status}` as "status.issued";
+}
 
 export function InvoiceDrawer({
   invoice,
+  refundRegisters,
   canManage,
   historySlot,
   onClose,
 }: {
   invoice: InvoiceDetail;
+  refundRegisters: CashRefundRegisterDto[];
   canManage: boolean;
   historySlot: React.ReactNode;
   onClose: () => void;
@@ -44,6 +54,12 @@ export function InvoiceDrawer({
   const [qty, setQty] = useState<Record<string, string>>({});
   // One key per operation and invoice: a lost response must never replay as a different operation.
   const keys = useRef(new Map<string, string>());
+  // Only what was paid can be paid back, and only from a register counting the same currency.
+  const refundable = !isZero(invoice.amountPaid) && invoice.amountPaid !== invoice.amountRefunded;
+  const refundOptions = refundable ? refundRegisters.filter((r) => r.currency === invoice.currency) : [];
+  // Preselected for all-cash bills only: with a split tender the cashier decides how much goes back in cash.
+  const defaultRefundRegister =
+    invoice.payments.length > 0 && invoice.payments.every((p) => p.method === "cash") && refundOptions.some((r) => r.id === invoice.posRegisterId) ? (invoice.posRegisterId ?? "") : "";
   const [confirmVoid, setConfirmVoid] = useState(false);
   function keyFor(operation: "void" | "credit" | "pay"): string {
     const id = `${operation}:${invoice.id}`;
@@ -104,6 +120,7 @@ export function InvoiceDrawer({
         lines,
         reason: String(fd.get("reason") ?? ""),
         restockCondition: (String(fd.get("restockCondition") ?? "") || null) as "resellable" | "damaged" | null,
+        refundRegisterId: String(fd.get("refundRegisterId") ?? "") || null,
         idempotencyKey: keyFor("credit"),
       });
       if (!result.ok) {
@@ -114,7 +131,13 @@ export function InvoiceDrawer({
       // Clear the entry so a second click cannot credit the same quantities again.
       setQty({});
       form.reset();
-      setNotice(result.data.replayed ? t("replayed") : t("credited"));
+      setNotice(
+        result.data.replayed
+          ? t("replayed")
+          : isZero(result.data.refundAmount)
+            ? t("credited")
+            : t("creditedWithRefund", { amount: formatMoney(result.data.refundAmount, invoice.currency, locale) })
+      );
       router.refresh();
     });
   }
@@ -157,7 +180,7 @@ export function InvoiceDrawer({
           </SheetDescription>
         </SheetHeader>
         <div className="mt-3 flex flex-wrap gap-2">
-          <StatusBadge tone={invoice.status === "void" ? "danger" : invoice.status === "paid" ? "success" : "info"}>{t(`status.${invoice.status}` as "status.issued")}</StatusBadge>
+          <StatusBadge tone={invoice.status === "void" ? "danger" : invoice.status === "paid" ? "success" : "info"}>{t(invoiceStatusKey(invoice))}</StatusBadge>
           <StatusBadge tone="neutral">{t(`type.${invoice.invoiceType}` as "type.tax_invoice")}</StatusBadge>
         </div>
         {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
@@ -201,7 +224,19 @@ export function InvoiceDrawer({
               <span>{formatMoney(row.amount, invoice.currency, locale)}</span>
             </p>
           ))}
+          {isZero(invoice.amountPaid) ? null : (
+            <p className="flex justify-between tabular-nums text-muted-foreground"><span>{t("amountPaid")}</span><span>{formatMoney(invoice.amountPaid, invoice.currency, locale)}</span></p>
+          )}
+          {isZero(invoice.amountCredited) ? null : (
+            <p className="flex justify-between tabular-nums text-muted-foreground"><span>{t("amountCredited")}</span><span>{formatMoney(invoice.amountCredited, invoice.currency, locale)}</span></p>
+          )}
+          {isZero(invoice.amountRefunded) ? null : (
+            <p className="flex justify-between tabular-nums text-muted-foreground"><span>{t("amountRefunded")}</span><span>{formatMoney(invoice.amountRefunded, invoice.currency, locale)}</span></p>
+          )}
           <p className="flex justify-between tabular-nums"><span>{t("balance")}</span><span>{formatMoney(invoice.balanceDue, invoice.currency, locale)}</span></p>
+          {isZero(invoice.owedToBuyer) ? null : (
+            <p className="flex justify-between font-medium tabular-nums"><span>{t("owedToBuyer")}</span><span>{formatMoney(invoice.owedToBuyer, invoice.currency, locale)}</span></p>
+          )}
           <p className="tabular-nums text-muted-foreground">{t("due")} {formatDate(invoice.dueDate, locale, "UTC")}</p>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -260,6 +295,18 @@ export function InvoiceDrawer({
                 <option value="resellable">{t("resellable")}</option>
                 <option value="damaged">{t("damaged")}</option>
               </NativeSelect>
+              {refundOptions.length > 0 ? (
+                <div className="space-y-1">
+                  <Label htmlFor="cn-refund">{t("cashRefund")}</Label>
+                  <NativeSelect id="cn-refund" name="refundRegisterId" className="min-h-11" defaultValue={defaultRefundRegister} aria-describedby="cn-refund-hint">
+                    <option value="">{t("noCashRefund")}</option>
+                    {refundOptions.map((r) => (
+                      <option key={r.id} value={r.id}>{t("refundFrom", { register: `${r.code} · ${r.name}` })}</option>
+                    ))}
+                  </NativeSelect>
+                  <p id="cn-refund-hint" className="text-xs text-muted-foreground">{t("cashRefundHint")}</p>
+                </div>
+              ) : null}
               <Button type="submit" variant="outline" className="min-h-11 w-full">{t("issueCredit")}</Button>
             </fieldset>
           </form>

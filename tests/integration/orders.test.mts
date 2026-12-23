@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, describe, it, mock } from "node:test";
 
 import { sql } from "drizzle-orm";
+import postgres from "postgres";
 
 import { RedirectSignal, requestState, signInJar } from "./helpers.mts";
 
@@ -48,6 +49,7 @@ const marketplace = await import("@/lib/marketplace/queries");
 const orderQueries = await import("@/lib/orders/queries");
 const csvRoute = await import("@/app/(dashboard)/invoices/export/route");
 const zipRoute = await import("@/app/(dashboard)/invoices/export/zip/route");
+const creditPdfRoute = await import("@/app/(dashboard)/invoices/credit-notes/[creditNoteId]/pdf/route");
 const pdfRoute = await import("@/app/(dashboard)/invoices/[invoiceId]/pdf/route");
 // @ts-expect-error -- plain ESM dev script without type declarations
 const devUsers = (await import("../../scripts/dev-users.mjs")) as {
@@ -275,6 +277,59 @@ describe("phase 5A orders, POS, billing and exports (real sessions, real DB)", (
     assert.equal(await lastPushed(), now.available);
   });
 
+  it("a retried POS sale is answered after the till closed; a cash refund lands in the open session and the PDFs are logged", async () => {
+    await as("admin");
+    const till = ok(await pos.createPosRegisterAction({ warehouseId: wh, code: `RF-${RUN}`, name: "Refund till" })).registerId;
+    const open = (label: string) => pos.openPosSessionAction({ registerId: till, openingFloat: "500", idempotencyKey: key(label) });
+    const close = async (countedCash: string) => {
+      const session = (await orderQueries.listPosRegisters()).find((r) => r.id === till)!.openSession!;
+      ok(await pos.closePosSessionAction({ sessionId: session.id, countedCash, notes: null, idempotencyKey: key("close") }));
+      const rows = await inTenant((tx) => tx.execute<{ expected: string }>(sql`select expected_cash::text as expected from public.pos_sessions where id = ${session.id}::uuid`));
+      return Number(rows[0]!.expected);
+    };
+    ok(await open("rf-open"));
+    const input = { ...sale([{ method: "cash", amount: "798" }], "2"), registerId: till };
+    const bill = ok(await pos.posCheckoutAction(input));
+    assert.equal(await close("1298"), 1298);
+
+    const retry = ok(await pos.posCheckoutAction(input));
+    assert.equal(retry.replayed, true);
+    assert.deepEqual([retry.invoiceId, retry.invoiceNumber, Number(retry.grandTotal)], [bill.invoiceId, bill.invoiceNumber, 798]);
+    denied(await pos.posCheckoutAction({ ...input, notes: "changed" }), "idempotency_conflict");
+    denied(await pos.posCheckoutAction({ ...input, idempotencyKey: key("late") }), "pos_session");
+
+    const invoice = (await orderQueries.getInvoice(bill.invoiceId))!;
+    assert.equal(invoice.posRegisterId, till);
+    const credit = (quantity: string, refundRegisterId: string | null) =>
+      invoices.issueCreditNoteAction({
+        invoiceId: bill.invoiceId, lines: [{ invoiceItemId: invoice.items[0]!.id, quantity }], reason: "returned at the counter",
+        restockCondition: "resellable", refundRegisterId, idempotencyKey: key("rf-cn"),
+      });
+    denied(await credit("1", till), "pos_session");
+    ok(await open("rf-open2"));
+    assert.ok((await orderQueries.listCashRefundRegisters()).some((r) => r.id === till && r.currency === "INR"));
+    const note = ok(await credit("1", till));
+    assert.equal(Number(note.refundAmount), 399);
+    const settled = (await orderQueries.getInvoice(bill.invoiceId))!;
+    assert.deepEqual(
+      [settled.status, Number(settled.amountCredited), Number(settled.amountRefunded), Number(settled.balanceDue)],
+      ["paid", 399, 399, 0]
+    );
+    assert.equal(Number(settled.owedToBuyer), 0);
+    assert.equal(await close("101"), 101, "the refund left the drawer: 500 - 399");
+
+    const logged = () =>
+      inTenant((tx) => tx.execute<{ document: string }>(sql`
+        select metadata->>'document' as document from public.audit_logs
+        where action = 'invoice.pdf_downloaded' and entity_id = ${bill.invoiceId} order by created_at`)).then((r) => r.map((x) => x.document));
+    const pdf = await pdfRoute.GET(new Request("http://local/pdf"), { params: Promise.resolve({ invoiceId: bill.invoiceId }) });
+    assert.equal(pdf.status, 200);
+    const notePdf = await creditPdfRoute.GET(new Request("http://local/pdf"), { params: Promise.resolve({ creditNoteId: note.creditNoteId }) });
+    assert.equal(notePdf.status, 200);
+    assert.equal((await pdfRoute.GET(new Request("http://local/pdf"), { params: Promise.resolve({ invoiceId: randomUUID() }) })).status, 404);
+    assert.deepEqual(await logged(), ["invoice", "credit_note"]);
+  });
+
   it("concurrent POS checkouts get unique consecutive numbers and never oversell", async () => {
     await as("admin");
     const scarce = await createProduct("SCARCE");
@@ -345,6 +400,9 @@ describe("phase 5A orders, POS, billing and exports (real sessions, real DB)", (
     assert.equal(Number(note.amount), 399);
     invoice = await orderQueries.getInvoice(taxInvoice.invoiceId);
     assert.equal(Number(invoice?.balanceDue), 99);
+    ok(await invoices.issueCreditNoteAction({ invoiceId: taxInvoice.invoiceId, lines: creditLines, reason: "second piece", restockCondition: null, idempotencyKey: key("cn2") }));
+    invoice = await orderQueries.getInvoice(taxInvoice.invoiceId);
+    assert.deepEqual([Number(invoice?.balanceDue), Number(invoice?.owedToBuyer)], [0, 300], "an overpaid buyer is visible, not hidden behind a zero balance");
 
     denied(await invoices.setDocumentSeriesAction({ seriesKey: "proforma", prefix: "INV-", padding: 5 }), "duplicate");
   });
@@ -402,6 +460,107 @@ describe("phase 5A orders, POS, billing and exports (real sessions, real DB)", (
     const afterCount = await count();
     assert.equal(afterCount.csv, before.csv + 1);
     assert.equal(afterCount.zip, before.zip + 1);
+  });
+
+  it("GSTR-1: credit notes, INR conversion at the locked rate, exports, and India-only access", async () => {
+    await as("admin");
+    const rows = async (kind: string) => {
+      const res = await csvRoute.GET(new Request(`http://local/invoices/export?kind=${kind}&${range}`));
+      assert.equal(res.status, 200, `${kind}: ${res.status}`);
+      return (await res.text()).trim().split("\r\n").slice(1).map((r) => r.split(","));
+    };
+    const paise = (v: string | number | null | undefined) => Math.round(Number(v) * 100);
+    const hsn = `99${String(Date.now()).slice(-6)}`;
+    const other = [{ productId: null, quantity: "2", unitPrice: "100", description: "GST export item", hsnSac: "9988", taxCode: null }];
+    const sell = async (overrides: Record<string, unknown>) => {
+      const order = ok(
+        await orders.createOrderAction(
+          manualOrder({ lines: [{ productId: null, quantity: "2", unitPrice: "100", description: "GST export item", hsnSac: hsn, taxCode: null }], ...overrides })
+        )
+      );
+      const { invoiceId } = ok(
+        await invoices.issueInvoiceAction({ orderId: order.orderId, documentType: "tax_invoice", dueDate: null, overrideCredit: false, notes: null, idempotencyKey: key("gst") })
+      );
+      const invoice = await orderQueries.getInvoice(invoiceId);
+      assert.ok(invoice);
+      return invoice;
+    };
+    const credit = async (invoice: Awaited<ReturnType<typeof sell>>) => {
+      ok(
+        await invoices.issueCreditNoteAction({
+          invoiceId: invoice.id,
+          lines: [{ invoiceItemId: invoice.items[0]!.id, quantity: "1" }],
+          reason: "gst export test",
+          restockCondition: null,
+          idempotencyKey: key("gst-cn"),
+        })
+      );
+      const note = await inTenant((tx) =>
+        tx.execute<{ credit_number: string; taxable: string; amount: string }>(sql`
+          select credit_number, round(subtotal * coalesce(exchange_rate, 1), 2)::text as taxable,
+            round(amount * coalesce(exchange_rate, 1), 2)::text as amount
+          from public.credit_notes where invoice_id = ${invoice.id}::uuid`)
+      );
+      return note[0]!;
+    };
+    ok(await invoices.createExchangeRateAction({ baseCurrency: "USD", quoteCurrency: "INR", rate: "83.1234567891" }));
+
+    const b2csBefore = JSON.stringify((await rows("gstr1_b2cs")).filter((r) => r[1]?.startsWith("CA") || r[1] === ""));
+    const registered = await sell({ customer: { name: "GST Buyer", phone: null, email: null, taxId: "27AAPFU0939F1ZV" } });
+    const registeredNote = await credit(registered);
+    const abroad = await sell({ currency: "USD", placeOfSupply: null, billingAddress: { countryCode: "US" } });
+    // A later rate must not restate documents already issued.
+    ok(await invoices.createExchangeRateAction({ baseCurrency: "USD", quoteCurrency: "INR", rate: "90" }));
+    const abroadNote = await credit(abroad);
+    assert.equal(abroad.currency, "USD");
+    assert.equal(abroadNote.taxable, "8312.35", "one unit at 100 USD and the locked rate");
+
+    const cdnr = (await rows("gstr1_cdnr")).filter((r) => r[2] === registeredNote.credit_number);
+    assert.deepEqual([cdnr.length, cdnr[0]?.[0], cdnr[0]?.[4], cdnr[0]?.[8], cdnr[0]?.[11]], [1, "27AAPFU0939F1ZV", "C", registeredNote.amount, registeredNote.taxable]);
+    const cdnur = (await rows("gstr1_cdnur")).filter((r) => r[1] === abroadNote.credit_number);
+    assert.deepEqual([cdnur.length, cdnur[0]?.[0], cdnur[0]?.[4], cdnur[0]?.[8]], [1, "EXPWOP", "", "8312.35"]);
+    const b2csAfter = (await rows("gstr1_b2cs")).filter((r) => r[1]?.startsWith("CA") || r[1] === "");
+    assert.equal(JSON.stringify(b2csAfter), b2csBefore, "the export never reaches B2CS");
+
+    // Shipping country decides, as in the tax engine: shipped abroad is an export, a gift shipped home is taxed here.
+    const homeRow = async () => Number((await rows("gstr1_b2cs")).find((r) => r[1] === "27-Maharashtra" && r[2] === "18")?.[4] ?? 0);
+    const homeBefore = await homeRow();
+    const shipped = await sell({ currency: "USD", placeOfSupply: null, shippingAddress: { countryCode: "US" }, lines: other });
+    const shippedNote = await credit(shipped);
+    assert.equal(Number(shipped.taxTotal), 0);
+    assert.equal((await rows("gstr1_cdnur")).find((r) => r[1] === shippedNote.credit_number)?.[0], "EXPWOP");
+    assert.equal(await homeRow(), homeBefore, "shipped abroad stays out of B2CS");
+    const gift = await sell({ billingAddress: { countryCode: "US" }, shippingAddress: { countryCode: "IN" }, lines: other });
+    assert.ok(Number(gift.taxTotal) > 0);
+    assert.equal(paise(await homeRow()) - paise(homeBefore), paise(gift.subtotal), "taxed at home stays in B2CS");
+    const giftNote = await credit(gift);
+    assert.equal(paise(await homeRow()) - paise(homeBefore), paise(gift.subtotal) - paise(giftNote.taxable));
+    assert.equal((await rows("gstr1_cdnur")).some((r) => r[1] === giftNote.credit_number), false);
+
+    // Two units sold and one credited on each invoice, under an HSN only this test uses.
+    const net = (await rows("gstr1_hsn")).filter((r) => r[0] === hsn);
+    assert.equal(net.reduce((sum, r) => sum + Number(r[3]), 0), 2);
+    assert.equal(net.find((r) => r[5] === "0")?.[6], "8312.35");
+    assert.equal(paise(net.find((r) => r[5] !== "0")?.[6]), paise(registered.subtotal) - paise(registeredNote.taxable));
+
+    // The country is read from the tenant row: moving the workspace abroad closes GSTR-1, not the register.
+    const owner = postgres(process.env.MIGRATION_DATABASE_URL!, { max: 1, prepare: false, onnotice: () => {} });
+    const setCountry = (country: string) => owner`update public.tenants set country_code = ${country} where id = ${TENANT_ONE}`;
+    const exportsLogged = () =>
+      inTenant(async (tx) => (await tx.execute<{ n: number }>(sql`select count(*)::int as n from public.audit_logs where action = 'export.csv'`))[0]!.n);
+    try {
+      await setCountry("AE");
+      const logged = await exportsLogged();
+      for (const kind of ["gstr1_b2b", "gstr1_b2cl", "gstr1_b2cs", "gstr1_cdnr", "gstr1_cdnur", "gstr1_hsn"]) {
+        const res = await csvRoute.GET(new Request(`http://local/invoices/export?kind=${kind}&countryCode=IN&${range}`));
+        assert.equal(res.status, 403, kind);
+      }
+      assert.equal(await exportsLogged(), logged, "a refused export is not logged as done");
+      assert.equal((await csvRoute.GET(new Request(`http://local/invoices/export?kind=register&${range}`))).status, 200);
+    } finally {
+      await setCountry("IN");
+      await owner.end();
+    }
   });
 
   it("sales_rep sells on an open till at catalog price only, without cost, billing or export rights", async () => {

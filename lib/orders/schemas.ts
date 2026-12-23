@@ -7,6 +7,7 @@
 import { z } from "zod";
 
 import { idempotencyKeySchema, moneySchema, quantitySchema } from "@/lib/catalog/schemas";
+import { ACCOUNTING_EXPORT_KINDS } from "@/lib/exports/kinds";
 
 export const ORDER_STATUSES = [
   "pending",
@@ -266,6 +267,8 @@ export const creditNoteSchema = z
     lines: z.array(z.object({ invoiceItemId: uuid, quantity: quantitySchema })).min(1).max(200),
     reason: z.string().trim().min(3).max(300),
     restockCondition: nullable(z.enum(["resellable", "damaged"])),
+    /** Pay the buyer back in cash from this register's open session (posted to its expected cash). */
+    refundRegisterId: nullable(uuid),
     idempotencyKey: idempotencyKeySchema,
   })
   .superRefine((v, ctx) => {
@@ -351,7 +354,6 @@ export const channelFetchSchema = z.object({
 // ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
-export const ACCOUNTING_EXPORT_KINDS = ["gstr1_b2b", "gstr1_b2cl", "gstr1_b2cs", "gstr1_hsn", "register"] as const;
 export const ACCOUNTING_FORMATS = ["generic", "tally", "zoho_books", "xero", "quickbooks"] as const;
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "invalid_date");
 

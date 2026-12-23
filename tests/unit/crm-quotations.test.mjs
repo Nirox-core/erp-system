@@ -11,6 +11,7 @@ import { quotationDocument } from "../../lib/crm/quote-document.ts";
 import { createRateLimiter } from "../../lib/crm/rate-limit.ts";
 import { generateQuoteToken, hashQuoteToken, isQuoteLinkShape, quoteLinkPath } from "../../lib/crm/token.ts";
 import { toPdfImage } from "../../lib/documents/pdf-image.ts";
+import { fromRegisteredAddress } from "../../lib/orders/dto.ts";
 import { computeDocumentTax } from "../../lib/tax/engine.ts";
 import { renderA4 } from "../../lib/documents/render.ts";
 
@@ -143,7 +144,8 @@ describe("staff and sales rep DTOs", () => {
 const payload = {
   state: "open", quote_number: "QT-000007", revision: 2, sent_at: "2026-01-01T00:00:00Z", expires_at: "2026-02-01T00:00:00Z",
   accepted_at: null, accepted_by_name: null, buyer_message: null,
-  seller: { name: "Acme", legal_name: "Acme Pvt Ltd", country_code: "IN", tax_id: "27AAAAA0000A1Z5", footer: "Thanks", margin_pct: "SECRET" },
+  seller: { name: "Acme", legal_name: "Acme Pvt Ltd", country_code: "IN", tax_id: "27AAAAA0000A1Z5", footer: "Thanks", margin_pct: "SECRET",
+    address: { line1: "7 Mill Road", city: "Pune", postal_code: "411001", country_code: "IN" }, support_email: "help@acme.test", support_phone: "+91 20 1234" },
   buyer: { name: "Buyer Co", cost_price: "SECRET" },
   billing_address: { line1: "1 Road", city: "Pune" }, shipping_address: {},
   currency: "INR", tax_regime: "IN_GST", prices_include_tax: false, reverse_charge: false, place_of_supply: "27",
@@ -255,6 +257,10 @@ describe("quotation PDF", () => {
     assert.ok(Math.abs(model.columns.reduce((s, c) => s + c.width, 0) - 1) < 1e-9);
     assert.ok(!FORBIDDEN.test(JSON.stringify(model)));
     assert.equal(model.footer, "Thanks");
+    assert.deepEqual(model.seller.lines, ["Acme Pvt Ltd", "7 Mill Road, Pune, 411001, IN", "Tax ID: 27AAAAA0000A1Z5", "help@acme.test | +91 20 1234"]);
+    // A workspace without a registered address keeps showing its country.
+    const bare = { ...quote, seller: { ...quote.seller, address: fromRegisteredAddress({ countryCode: "IN" }), supportEmail: null, supportPhone: null } };
+    assert.deepEqual(quotationDocument(bare).seller.lines, ["Acme Pvt Ltd", "IN", "Tax ID: 27AAAAA0000A1Z5"]);
     const hidden = quotationDocument({ ...quote, showMrp: false });
     assert.ok(!hidden.columns.some((c) => c.key === "mrp"));
   });

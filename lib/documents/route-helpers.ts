@@ -1,8 +1,11 @@
 import "server-only";
 
+import { AUDIT_ACTIONS } from "@/lib/audit/actions";
+import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction } from "@/lib/auth/guards";
 import type { TenantSession } from "@/lib/auth/server";
 import type { Permission } from "@/lib/auth/rbac";
+import { withSessionTenant } from "@/lib/db/pool";
 
 export const NO_STORE = { "x-content-type-options": "nosniff", "cache-control": "no-store" } as const;
 
@@ -15,6 +18,25 @@ export async function guardRoute(
   if (guard.ok) return guard;
   const status = guard.failure.error === "session_invalid" ? 401 : 403;
   return { ok: false, response: new Response(status === 401 ? "Unauthorized" : "Forbidden", { status, headers: NO_STORE }) };
+}
+
+/**
+ * Action-log row for one invoice / credit note PDF. Written after the document is ready and before it is
+ * handed over: a download that cannot be logged is not served.
+ */
+export async function logPdfDownload(
+  session: TenantSession,
+  document: { invoiceId: string; number: string; kind: "invoice" | "credit_note"; source: "erp" | "marketplace"; format: string }
+): Promise<void> {
+  await withSessionTenant(session, (tx) =>
+    logAction(tx, {
+      action: AUDIT_ACTIONS.invoicePdfDownloaded,
+      entityType: "invoice",
+      entityId: document.invoiceId,
+      summary: `PDF of ${document.number} opened`,
+      metadata: { document: document.kind, number: document.number, source: document.source, format: document.format },
+    })
+  );
 }
 
 export function textResponse(status: number, body: string): Response {

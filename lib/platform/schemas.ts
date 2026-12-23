@@ -14,7 +14,16 @@ export const quotaOverrideSchema = z
   .object({ tenantId: uuid, metric: z.enum(QUOTA_METRICS), mode: z.enum(["set", "unlimited", "clear"]), limit: z.number().int().min(0).max(1_000_000_000).nullish(), reason: reasonSchema })
   .strict()
   .refine((v) => (v.mode === "set") === (typeof v.limit === "number"), { path: ["limit"], message: "required" });
-export const aiCreditGrantSchema = z.object({ tenantId: uuid, credits: z.number().int().min(1).max(1_000_000), reason: reasonSchema }).strict();
+export const aiCreditGrantSchema = z
+  .object({
+    tenantId: uuid,
+    credits: z.number().int().min(1).max(1_000_000),
+    reason: reasonSchema,
+    /** One key per intended grant: a retry with the same key never adds credits twice. */
+    requestKey: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{7,99}$/),
+  })
+  .strict();
+export const sandboxModeSchema = z.object({ tenantId: uuid, sandboxMode: z.boolean(), reason: reasonSchema }).strict();
 export const tenantSuspendSchema = z.object({ tenantId: uuid, suspend: z.boolean(), reason: reasonSchema }).strict();
 export const featureFlagSchema = z
   .object({

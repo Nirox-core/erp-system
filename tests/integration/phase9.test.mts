@@ -314,12 +314,19 @@ describe("credits", () => {
       for (const r of results) if (!r.ok) denied(r, "ai_credits_exhausted", "ai_credits");
       assert.equal((await q.getAiStatus()).credits!.remaining, 0);
 
+      const grantKey = `it9-grant-${randomUUID()}`;
       await as("ops");
-      denied(await admin.adminGrantAiCreditsAction({ tenantId: TENANT_ONE, credits: 5, reason: "integration test" }), "forbidden");
+      denied(await admin.adminGrantAiCreditsAction({ tenantId: TENANT_ONE, credits: 5, reason: "integration test", requestKey: grantKey }), "forbidden");
       await as("admin");
-      denied(await admin.adminGrantAiCreditsAction({ tenantId: TENANT_ONE, credits: 0, reason: "integration test" }), "invalid_input");
-      const grant = ok(await admin.adminGrantAiCreditsAction({ tenantId: TENANT_ONE, credits: 2, reason: "integration test" }));
+      denied(await admin.adminGrantAiCreditsAction({ tenantId: TENANT_ONE, credits: 0, reason: "integration test", requestKey: grantKey }), "invalid_input");
+      denied(await admin.adminGrantAiCreditsAction({ tenantId: TENANT_ONE, credits: 2, reason: "integration test", requestKey: "short" }), "invalid_input");
+      const grant = ok(await admin.adminGrantAiCreditsAction({ tenantId: TENANT_ONE, credits: 2, reason: "integration test", requestKey: grantKey }));
       assert.equal(grant.remaining, 2);
+      assert.equal(grant.replayed, false);
+      const retry = ok(await admin.adminGrantAiCreditsAction({ tenantId: TENANT_ONE, credits: 2, reason: "integration test", requestKey: grantKey }));
+      assert.equal(retry.replayed, true);
+      assert.equal(retry.remaining, 2, "a retried grant adds nothing");
+      denied(await admin.adminGrantAiCreditsAction({ tenantId: TENANT_ONE, credits: 3, reason: "integration test", requestKey: grantKey }), "idempotency_conflict");
       const row = (await platform.getPlatformUsage({ pageSize: 100 })).rows.find((r) => r.id === TENANT_ONE)!;
       assert.equal(row.aiCredits, used + 3);
       assert.equal(row.aiBonus, bonus + 2);

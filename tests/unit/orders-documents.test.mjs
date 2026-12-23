@@ -3,8 +3,9 @@ import { test } from "node:test";
 
 import { SandboxMarketplaceAdapter } from "../../adapters/marketplace/sandbox.ts";
 import { looksLikePdf, PdfDocument, pdfSafeText, wrapText } from "../../lib/documents/pdf.ts";
-import { localDay, packingSlipDocument, picklistDocument, renderA4, renderThermal } from "../../lib/documents/render.ts";
-import { buildAccountingExport, gstDate, gstPlaceOfSupply } from "../../lib/exports/accounting.ts";
+import { creditNoteDocument, invoiceDocument, localDay, packingSlipDocument, picklistDocument, renderA4, renderThermal } from "../../lib/documents/render.ts";
+import { buildAccountingExport, GstCurrencyError, gstDate, gstPlaceOfSupply } from "../../lib/exports/accounting.ts";
+import { ACCOUNTING_EXPORT_KINDS, exportKindsFor } from "../../lib/exports/kinds.ts";
 import { buildZip, crc32, safeZipName } from "../../lib/exports/zip.ts";
 import { parseUnits, sumUnits } from "../../lib/money/decimal.ts";
 import {
@@ -25,6 +26,25 @@ const P1 = { id: "p1", sku: "SKU-1", name: "Widget", hsnSac: "8471", uom: "ea", 
 const PRODUCTS = new Map([[P1.id, P1]]);
 
 const latin1 = (bytes) => Buffer.from(bytes).toString("latin1");
+
+test("invoice and credit note PDFs carry the registered address, support contact and the settled amounts", () => {
+  const address = { line1: "7 Mill Road", line2: null, city: "Pune", region: "MH", postalCode: "411001", countryCode: "IN" };
+  const none = { line1: null, line2: null, city: null, region: null, postalCode: null, countryCode: null };
+  const inv = {
+    invoiceNumber: "INV-1", invoiceType: "tax_invoice", status: "paid", channel: null, currency: "INR", taxRegime: "IN_GST", issuedAt: "2026-01-01T00:00:00Z",
+    seller: { name: "Acme", legalName: "Acme Pvt Ltd", taxId: "27AAAAA0000A1Z5", supportEmail: "help@acme.test", supportPhone: "+91 20 1234", address },
+    buyer: { name: "Buyer", taxId: null, address: none },
+    subtotal: "200", discountTotal: "0", roundingAdjustment: "0", grandTotal: "236", amountPaid: "236", amountCredited: "118", amountRefunded: "118", balanceDue: "0",
+    taxBreakdown: [], items: [], payments: [],
+  };
+  const seller = ["Acme Pvt Ltd", "7 Mill Road, Pune, MH, 411001, IN", "Tax ID: 27AAAAA0000A1Z5", "help@acme.test | +91 20 1234"];
+  const doc = invoiceDocument(inv);
+  assert.deepEqual(doc.seller.lines, seller);
+  assert.deepEqual(doc.totals.slice(-4).map((t) => [t.label, t.value]), [["Paid", "236.00"], ["Credited", "118.00"], ["Refunded", "118.00"], ["Balance due", "0.00"]]);
+  const note = { creditNumber: "CN-1", status: "issued", currency: "INR", subtotal: "100", taxTotal: "18", amount: "118", reason: null, restocked: false, issuedAt: null };
+  assert.deepEqual(creditNoteDocument(inv, note, []).seller.lines, seller);
+  assert.ok(renderA4(doc).length > 500);
+});
 
 // ---------------------------------------------------------------------------
 // Pricing (server-side price authority)
@@ -118,12 +138,14 @@ function exportDoc(overrides = {}) {
     reverseCharge: false,
     taxRegime: "IN_GST",
     currency: "INR",
+    baseCurrency: "INR",
     exchangeRate: null,
     subtotal: "200",
     taxTotal: "36",
     grandTotal: "236",
     baseGrandTotal: null,
     againstNumber: null,
+    againstTotal: null,
     lines: [
       {
         description: "Widget",
@@ -186,6 +208,98 @@ test("GSTR-1 HSN summary aggregates quantity, value and CGST/SGST; rates sort nu
   assert.equal(rows.length, 2);
   assert.match(rows[0], /^8471,Widget,NOS-NUMBERS,2,210\.00,5,200\.00/);
   assert.match(rows[1], /^8471,Widget,NOS-NUMBERS,4,472\.00,18,400\.00,0\.00,36\.00,36\.00,0\.00$/);
+});
+
+/** Rows of a CSV without its header, split on commas (the fixtures contain none). */
+const gstRows = (kind, docs) =>
+  buildAccountingExport(kind, "generic", docs).trim().split("\r\n").slice(1).map((r) => r.split(","));
+const GSTIN = "27AAPFU0939F1ZV";
+const creditNote = (overrides = {}) =>
+  exportDoc({ docType: "credit_note", invoiceType: "credit_note", number: "CN-1", againstNumber: "INV-1", againstTotal: "236", ...overrides });
+const taxFree = (line) => ({ ...line, taxRate: "0", taxAmount: "0", lineTotal: line.taxableValue, components: [] });
+
+test("GSTR-1 CDNR: credit notes to registered buyers, one row per rate; void notes never", () => {
+  const five = { ...exportDoc().lines[0], taxRate: "5", taxableValue: "100", taxAmount: "5", lineTotal: "105", components: [] };
+  const docs = [
+    exportDoc({ number: "INV-1", buyerTaxId: GSTIN }),
+    creditNote({ buyerTaxId: GSTIN.toLowerCase(), grandTotal: "341", lines: [exportDoc().lines[0], five] }),
+    creditNote({ number: "CN-VOID", buyerTaxId: GSTIN, status: "void" }),
+    creditNote({ number: "CN-B2C" }),
+    creditNote({ number: "CN-UK", buyerTaxId: GSTIN, taxRegime: "UK_VAT" }),
+  ];
+  const head = [GSTIN, "Acme", "CN-1", "05-Apr-2026", "C", "27-Maharashtra", "N", "Regular B2B", "341.00", ""];
+  assert.deepEqual(gstRows("gstr1_cdnr", docs), [
+    [...head, "18", "200.00", "0.00"],
+    [...head, "5", "100.00", "0.00"],
+  ]);
+  assert.ok(!buildAccountingExport("gstr1_b2b", "generic", docs).includes("CN-1"), "a note is not an invoice");
+});
+
+test("GSTR-1 CDNUR: B2CL follows the credited invoice's value, not the note's; small B2C notes net off B2CS", () => {
+  const far = { supplyType: "inter_state", placeOfSupply: "29" };
+  const docs = [
+    exportDoc({ number: "INV-SMALL", ...far }),
+    exportDoc({ number: "INV-SMALL-2", ...far }),
+    creditNote({ number: "CN-LARGE", ...far, againstTotal: "150000" }),
+    creditNote({ number: "CN-EDGE", ...far, againstTotal: "100000" }),
+    creditNote({ number: "CN-REGISTERED", ...far, buyerTaxId: GSTIN, againstTotal: "150000" }),
+  ];
+  assert.deepEqual(gstRows("gstr1_cdnur", docs), [
+    ["B2CL", "CN-LARGE", "05-Apr-2026", "C", "29-Karnataka", "236.00", "", "18", "200.00", "0.00"],
+  ]);
+  assert.deepEqual(gstRows("gstr1_b2cs", docs), [["OE", "29-Karnataka", "18", "", "200.00", "0.00", ""]]);
+});
+
+test("GSTR-1 HSN summary is net of credit notes, also when the sale was in an earlier period", () => {
+  const half = { ...exportDoc().lines[0], quantity: "1", taxableValue: "100", taxAmount: "18", lineTotal: "118",
+    components: [{ code: "CGST", rate: "9", amount: "9" }, { code: "SGST", rate: "9", amount: "9" }] };
+  const note = creditNote({ grandTotal: "118", lines: [half] });
+  assert.deepEqual(gstRows("gstr1_hsn", [exportDoc(), note])[0].slice(3), ["1", "118.00", "18", "100.00", "0.00", "9.00", "9.00", "0.00"]);
+  assert.deepEqual(gstRows("gstr1_hsn", [note])[0].slice(3), ["-1", "-118.00", "18", "-100.00", "0.00", "-9.00", "-9.00", "0.00"]);
+  assert.deepEqual(gstRows("gstr1_hsn", [exportDoc(), creditNote()])[0].slice(3), ["0", "0.00", "18", "0.00", "0.00", "0.00", "0.00", "0.00"]);
+});
+
+test("GSTR-1 converts foreign documents with their locked rate: exact, rounded once per cell", () => {
+  const usd = { currency: "USD", supplyType: "inter_state", placeOfSupply: "29", exchangeRate: "83.1234567891" };
+  const line = { ...exportDoc().lines[0], taxableValue: "0.01", taxAmount: "0", lineTotal: "0.01", components: [] };
+  // 7 x 0.01 x 83.1234567891 = 5.8186..; rounding each document first would give 7 x 0.83 = 5.81.
+  assert.equal(gstRows("gstr1_b2cs", Array.from({ length: 7 }, () => exportDoc({ ...usd, lines: [line] })))[0][4], "5.82");
+  // Beyond the 15-16 digits a float can hold.
+  const big = { ...line, taxableValue: "9999999999.99", lineTotal: "9999999999.99" };
+  const doc = exportDoc({ ...usd, buyerTaxId: GSTIN, grandTotal: "9999999999.99", exchangeRate: "83.1234567891", lines: [big] });
+  const row = gstRows("gstr1_b2b", [doc])[0];
+  assert.deepEqual([row[4], row[11]], ["831234567890.17", "831234567890.17"]);
+  // The B2CL threshold is an INR value: 1,500 USD is above it, 1,000 USD is not.
+  const sized = (number, grandTotal) => exportDoc({ ...usd, number, grandTotal });
+  assert.deepEqual(gstRows("gstr1_b2cl", [sized("L", "1500"), sized("S", "1000")]).map((r) => [r[0], r[2]]), [["L", "124685.19"]]);
+  // A note uses the rate locked on it, so a full credit nets to exactly zero.
+  assert.equal(gstRows("gstr1_hsn", [exportDoc(usd), creditNote(usd)])[0][4], "0.00");
+});
+
+test("GSTR-1 refuses to guess a missing INR rate; the sales register keeps document currency", () => {
+  const usd = { number: "INV-USD", currency: "USD" };
+  for (const bad of [{ exchangeRate: null }, { exchangeRate: "0" }, { exchangeRate: "1.1", baseCurrency: "AED" }]) {
+    assert.throws(() => buildAccountingExport("gstr1_hsn", "generic", [exportDoc({ ...usd, ...bad })]), (e) => e instanceof GstCurrencyError && e.documentNumber === "INV-USD");
+  }
+  assert.ok(buildAccountingExport("register", "generic", [exportDoc({ ...usd, exchangeRate: "83" })]).includes(",USD,83,"));
+  // Documents outside GSTR-1 cannot block it.
+  assert.deepEqual(gstRows("gstr1_hsn", [exportDoc({ ...usd, taxRegime: "UK_VAT" }), exportDoc({ ...usd, status: "void" })]), []);
+});
+
+test("GSTR-1 keeps exports out of B2CS and B2CL; their credit notes go to CDNUR", () => {
+  const abroad = { supplyType: "export", placeOfSupply: "CA", currency: "USD", exchangeRate: "83", grandTotal: "200", lines: exportDoc().lines.map(taxFree) };
+  const large = { ...abroad, grandTotal: "5000" };
+  const docs = [exportDoc({ number: "INV-HOME" }), exportDoc({ ...abroad, number: "EXP-1" }), exportDoc({ ...large, number: "EXP-2" }), creditNote({ ...abroad, againstTotal: "200" })];
+  assert.deepEqual(gstRows("gstr1_b2cs", docs), [["OE", "27-Maharashtra", "18", "", "200.00", "0.00", ""]]);
+  assert.deepEqual(gstRows("gstr1_b2cl", docs), []);
+  assert.deepEqual(gstRows("gstr1_cdnur", docs), [["EXPWOP", "CN-1", "05-Apr-2026", "C", "", "16600.00", "", "0", "16600.00", "0.00"]]);
+  const withTax = creditNote({ ...abroad, lines: exportDoc().lines });
+  assert.equal(gstRows("gstr1_cdnur", [withTax])[0][0], "EXPWP");
+});
+
+test("GSTR-1 export kinds are offered to workspaces in India only", () => {
+  assert.deepEqual([...exportKindsFor("IN")], [...ACCOUNTING_EXPORT_KINDS]);
+  for (const country of ["US", "AE", "", null]) assert.deepEqual([...exportKindsFor(country)], ["register"]);
 });
 
 test("sales register: proformas, challans and void documents are never exported as sales", () => {

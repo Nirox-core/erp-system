@@ -12,7 +12,10 @@
  *                  authenticated by the worker secret, not by a per-message signature).
  *
  * Every comparison is constant-time and every verifier fails closed on a missing / short secret.
- * Events never trigger writes by themselves: ingestion dedupes by event id, raises the alert and
+ * The event id and topic travel in headers the signature does not cover, so signed deliveries also
+ * carry the hash of the signed body as a second dedupe key.
+ *
+ * Events never trigger writes by themselves: ingestion dedupes by event id and body, raises the alert and
  * queues an order poll (the polled order stays the source of truth).
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
@@ -30,6 +33,8 @@ export type NormalizedMarketplaceEvent = {
   eventType: MarketplaceEventType | null;
   externalOrderId: string | null;
   occurredAt: string | null;
+  /** Signed channels only: SHA-256 of the raw body, plus the position for a batch. */
+  bodyHash?: string;
   kind?: "buyer_cancel_request";
 };
 
@@ -73,7 +78,12 @@ export function signBase64Hmac(secret: string, rawBody: string): string {
 }
 
 function bodyHash(rawBody: string): string {
-  return `sha:${createHash("sha256").update(rawBody).digest("hex").slice(0, 48)}`;
+  return createHash("sha256").update(rawBody, "utf8").digest("hex");
+}
+
+/** Event id for deliveries without a usable one. */
+function bodyEventId(rawBody: string): string {
+  return `sha:${bodyHash(rawBody).slice(0, 48)}`;
 }
 
 function parseJson(rawBody: string): unknown {
@@ -86,7 +96,7 @@ function parseJson(rawBody: string): unknown {
 }
 
 function eventIdOr(candidate: string | undefined, rawBody: string): string {
-  return candidate && EVENT_ID.test(candidate) ? candidate : bodyHash(rawBody);
+  return candidate && EVENT_ID.test(candidate) ? candidate : bodyEventId(rawBody);
 }
 
 function orderIdOf(value: unknown): string | null {
@@ -129,6 +139,7 @@ export function parseShopifyWebhook(input: { secret: string; headers: Record<str
       eventType,
       externalOrderId: orderId,
       occurredAt: isoOrNull(body.data.cancelled_at ?? body.data.created_at),
+      bodyHash: bodyHash(input.rawBody),
     }],
   };
 }
@@ -164,6 +175,7 @@ export function parseWooWebhook(input: { secret: string; headers: Record<string,
       eventType,
       externalOrderId: orderId,
       occurredAt: isoOrNull(body.data.date_modified_gmt ? `${body.data.date_modified_gmt}Z` : undefined),
+      bodyHash: bodyHash(input.rawBody),
     }],
   };
 }
@@ -209,11 +221,12 @@ export function parseFlipkartWebhook(input: { secret: string; headers: Record<st
     const orderId = orderIdOf(e.attributes?.orderId ?? e.orderId ?? e.attributes?.orderItems?.[0]?.orderId);
     const id = e.eventId ?? e.notificationId;
     events.push({
-      eventId: id && EVENT_ID.test(id) ? id : `${bodyHash(input.rawBody)}:${i}`,
+      eventId: id && EVENT_ID.test(id) ? id : `${bodyEventId(input.rawBody)}:${i}`,
       topic: key.slice(0, 80),
       eventType: FLIPKART_EVENTS[key] ?? null,
       externalOrderId: orderId,
       occurredAt: isoOrNull(e.timestamp),
+      bodyHash: `${bodyHash(input.rawBody)}:${i}`,
     });
   }
   return { ok: true, events };
@@ -286,5 +299,6 @@ export function toIngestPayload(e: NormalizedMarketplaceEvent): Record<string, s
     event_type: e.eventType,
     external_order_id: e.externalOrderId,
     occurred_at: e.occurredAt,
+    body_hash: e.bodyHash ?? null,
   };
 }

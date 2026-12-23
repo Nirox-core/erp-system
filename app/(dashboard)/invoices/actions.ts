@@ -129,7 +129,7 @@ export async function voidInvoiceAction(
   }
 }
 
-export type CreditNoteResult = { creditNoteId: string; creditNumber: string; amount: string; replayed: boolean };
+export type CreditNoteResult = { creditNoteId: string; creditNumber: string; amount: string; refundAmount: string; replayed: boolean };
 
 export async function issueCreditNoteAction(
   input: z.input<typeof creditNoteSchema>
@@ -142,9 +142,10 @@ export async function issueCreditNoteAction(
   try {
     const data = await withTenant(async (tx) => {
       const lines = v.lines.map((l) => ({ invoice_item_id: l.invoiceItemId, quantity: l.quantity }));
-      const rows = await tx.execute<{ credit_note_id: string; credit_number: string; amount: string; replayed: boolean }>(sql`
+      const rows = await tx.execute<{ credit_note_id: string; credit_number: string; amount: string; refund_amount: string; replayed: boolean }>(sql`
         select * from app.rpc_credit_note_issue(
-          ${v.invoiceId}::uuid, ${JSON.stringify(lines)}::jsonb, ${v.reason}, ${v.restockCondition}, ${v.idempotencyKey}
+          ${v.invoiceId}::uuid, ${JSON.stringify(lines)}::jsonb, ${v.reason}, ${v.restockCondition}, ${v.idempotencyKey},
+          ${v.refundRegisterId}::uuid
         )
       `);
       const row = rows[0];
@@ -159,6 +160,8 @@ export async function issueCreditNoteAction(
             credit_note_id: row.credit_note_id,
             credit_number: row.credit_number,
             amount: String(row.amount),
+            cash_refund: String(row.refund_amount),
+            refund_register_id: v.refundRegisterId,
             lines: lines.length,
             restock_condition: v.restockCondition,
             reason: v.reason,
@@ -169,6 +172,7 @@ export async function issueCreditNoteAction(
         creditNoteId: row.credit_note_id,
         creditNumber: row.credit_number,
         amount: String(row.amount),
+        refundAmount: String(row.refund_amount),
         replayed: row.replayed,
       };
     });

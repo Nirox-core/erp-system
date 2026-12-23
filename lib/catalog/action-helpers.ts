@@ -93,6 +93,7 @@ export function catalogFailure(err: unknown, context: string): ActionFailure {
     // Our 22023 RAISEs name the offending field in DETAIL (e.g. "reason", "quantity").
     return { ok: false, error: "invalid_input", fieldErrors: { [failure.detail]: ["invalid"] } };
   }
+  if (failure.error === "conflict" && failure.detail === "base_currency_changed") return failure;
   if (!OUR_DETAIL_CODES.has(failure.error)) return { ok: false, error: failure.error };
   return failure;
 }

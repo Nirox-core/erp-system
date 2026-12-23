@@ -55,6 +55,7 @@ test.describe("operations flow (tenant admin)", () => {
 
   let sku = "";
   let tag = "";
+  let posInvoiceId = "";
 
   test.beforeAll(async ({}, info) => {
     tag = `${info.project.name.startsWith("mobile") ? "M" : "D"}${RUN}`;
@@ -152,7 +153,7 @@ test.describe("operations flow (tenant admin)", () => {
     await expect(page.getByText("Register created.")).toBeVisible({ timeout: 30_000 });
     await page.getByLabel("Register", { exact: true }).selectOption({ label: `${code} — E2E till` });
     await page.getByRole("button", { name: "Open session" }).click();
-    await expect(page.getByText(/^Session open/)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/^Session open ·/)).toBeVisible({ timeout: 30_000 });
     await screenCheck(page);
 
     const scan = page.getByLabel("SKU or barcode");
@@ -166,10 +167,10 @@ test.describe("operations flow (tenant admin)", () => {
     // A scanner's Enter in a cart field must not complete the sale.
     await page.getByLabel("Quantity", { exact: true }).press("Enter");
 
-    await page.getByLabel("Amount").first().fill("50");
-    await page.getByLabel("Tendered").fill("60");
+    await page.getByLabel("Amount").first().fill("150");
+    await page.getByLabel("Tendered").fill("160");
     await page.getByRole("button", { name: "Add tender" }).click();
-    await page.getByLabel("Amount").nth(1).fill("150");
+    await page.getByLabel("Amount").nth(1).fill("50");
     await page.getByRole("button", { name: "Checkout" }).click();
 
     const receipt = page.getByTestId("pos-receipt");
@@ -181,7 +182,24 @@ test.describe("operations flow (tenant admin)", () => {
       const pdf = await page.request.get(href!);
       expect(pdf.status()).toBe(200);
       expect(pdf.headers()["content-type"]).toBe("application/pdf");
+      posInvoiceId = href!.match(/invoices\/([0-9a-f-]{36})/)![1]!;
     }
+    await screenCheck(page);
+  });
+
+  test("credit note pays cash back from the till that took it", async ({ page }) => {
+    await signIn(page, "admin", `/invoices?invoiceId=${posInvoiceId}`);
+    const drawer = page.getByRole("dialog");
+    // Part of the bill was paid by UPI, so cash back is a choice, not the default.
+    await expect(drawer.getByLabel("Cash refund")).toHaveValue("");
+    const till = await drawer.getByLabel("Cash refund").locator("option", { hasText: `E5-${tag}` }).getAttribute("value");
+    await drawer.getByLabel("Cash refund").selectOption(till!);
+    await drawer.getByLabel("Credit quantity").first().fill("1");
+    await drawer.getByLabel("Credit note reason").fill("returned at the counter");
+    await screenCheck(page);
+    await drawer.getByRole("button", { name: "Issue credit note" }).click();
+    await expect(drawer.getByText(/Credit note issued\. Pay the buyer .*100\.00 in cash\./)).toBeVisible({ timeout: 30_000 });
+    await expect(drawer.getByText("Refunded in cash")).toBeVisible({ timeout: 30_000 });
     await screenCheck(page);
   });
 
@@ -261,6 +279,9 @@ test.describe("operations flow (tenant admin)", () => {
 
     await page.goto("/invoices");
     await page.getByRole("button", { name: "Export", exact: true }).click();
+    const kinds = page.getByLabel("Section", { exact: true }).locator("option");
+    await expect(kinds.filter({ hasText: "CDNR" })).toHaveCount(1);
+    await expect(kinds.filter({ hasText: "CDNUR" })).toHaveCount(1);
     for (const [action, button, extension] of [
       ["/invoices/export", "Download CSV", ".csv"],
       ["/invoices/export/zip", "Download ZIP", ".zip"],

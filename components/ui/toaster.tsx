@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 
+import { useActionMessage } from "@/components/settings/use-action-message";
 import type { ActionFailure } from "@/lib/db/errors";
 
 const EVENT = "oms:toast";
@@ -22,13 +23,12 @@ export function toastError(message: string): void {
 
 /** Reports a failed server action to the shell's toaster (no silent failures). */
 export function useActionErrorToast() {
-  const t = useTranslations("errors");
+  const toMessage = useActionMessage();
   return useCallback(
     (failure: ActionFailure) => {
-      const message = t(failure.error, { detail: "" });
-      window.dispatchEvent(new CustomEvent<string>(EVENT, { detail: message }));
+      window.dispatchEvent(new CustomEvent<string>(EVENT, { detail: toMessage(failure) }));
     },
-    [t]
+    [toMessage]
   );
 }
 

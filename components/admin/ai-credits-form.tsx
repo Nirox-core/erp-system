@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState } from "react";
 
 import { adminGrantAiCreditsAction } from "@/app/admin/actions";
+import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -16,13 +17,14 @@ import type { AiCreditGrantResult, PlatformTenantDetail } from "@/lib/platform/d
 
 const MAX_GRANT = 1_000_000;
 
-/** One-off credits for the current month. A grant has no request key, so a lost reply asks for a check, not a retry. */
+/** One-off credits for the current month. The request key is kept until a reply arrives, so sending the same grant again cannot add it twice. */
 export function AiCreditsForm({ tenantId, usage }: { tenantId: string; usage: PlatformTenantDetail["usage"][number] | undefined }) {
   const t = useTranslations("admin");
   const locale = useLocale();
   const message = useActionMessage();
   const router = useRouter();
   const busy = useRef(false);
+  const attempt = useRef<{ key: string; signature: string } | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [granted, setGranted] = useState<AiCreditGrantResult | null>(null);
@@ -39,11 +41,14 @@ export function AiCreditsForm({ tenantId, usage }: { tenantId: string; usage: Pl
     if (!Number.isInteger(credits) || credits < 1 || credits > MAX_GRANT) return setError(t("grantInvalid", { max: n(MAX_GRANT) }));
     if (reason.length < 5) return setError(t("grantReasonShort"));
     setError(null);
+    const signature = `${tenantId}:${credits}:${reason}`;
+    if (attempt.current?.signature !== signature) attempt.current = { key: newIdempotencyKey(), signature };
     busy.current = true;
     setPending(true);
     try {
-      const result = await adminGrantAiCreditsAction({ tenantId, credits, reason });
+      const result = await adminGrantAiCreditsAction({ tenantId, credits, reason, requestKey: attempt.current.key });
       if (!result.ok) return setError(message(result));
+      attempt.current = null;
       setGranted(result.data);
       form.reset();
       router.refresh();

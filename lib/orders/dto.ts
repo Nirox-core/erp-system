@@ -158,6 +158,8 @@ export type InvoiceListItem = {
   grandTotal: string;
   amountPaid: string;
   amountCredited: string;
+  /** Paid back in cash against credit notes. */
+  amountRefunded: string;
   balanceDue: string;
   dueDate: string | null;
   issuedAt: string | null;
@@ -183,6 +185,9 @@ export type InvoiceItemDto = {
   lineTotal: string;
   taxComponents: TaxComponentDto[];
 };
+
+/** A register with an open session, offered as the source of a cash refund. */
+export type CashRefundRegisterDto = { id: string; code: string; name: string; currency: string };
 
 export type PaymentDto = {
   id: string;
@@ -224,11 +229,29 @@ export type PartyDto = {
   eori?: string | null;
   homeRegion?: string | null;
   footer?: string | null;
+  supportEmail?: string | null;
+  supportPhone?: string | null;
   address: AddressDto;
 };
 
+/** Seller contact line printed on invoices, credit notes and quotations. */
+export function formatSupportContact(s: { supportEmail?: string | null; supportPhone?: string | null }): string {
+  return [s.supportEmail, s.supportPhone].filter(Boolean).join(" | ");
+}
+
+/** Registered address from the business profile (`tenants.registered_address`, camelCase keys); empty when only the country is set. */
+export function fromRegisteredAddress(value: unknown): AddressDto {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const a = fromDbAddress({ ...v, postal_code: v.postalCode ?? v.postal_code, country_code: v.countryCode ?? v.country_code });
+  return a.line1 || a.line2 || a.city || a.region || a.postalCode ? a : fromDbAddress(null);
+}
+
 export type InvoiceDetail = InvoiceListItem & {
   b2bAccountId: string | null;
+  /** POS bills: the register they were rung up on. */
+  posRegisterId: string | null;
+  /** Paid above what is still charged after credit notes, and not yet given back. */
+  owedToBuyer: string;
   buyer: PartyDto;
   seller: PartyDto;
   placeOfSupply: string | null;

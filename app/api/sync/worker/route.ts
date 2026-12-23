@@ -30,7 +30,8 @@ function secretMatches(header: string | null): boolean {
 export async function POST(request: Request): Promise<Response> {
   if (!process.env.SYNC_WORKER_SECRET || process.env.SYNC_WORKER_SECRET.length < 32) {
     console.error("[sync-worker] SYNC_WORKER_SECRET missing or shorter than 32 characters");
-    return NextResponse.json({ error: "not_configured" }, { status: 503, headers: NO_STORE });
+    // Same answer as a wrong secret: an anonymous caller must not learn how the server is configured.
+    return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: NO_STORE });
   }
   if (!secretMatches(request.headers.get("authorization"))) {
     await logAnonymousDenial("api.sync.worker", "unauthenticated");

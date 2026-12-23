@@ -1,5 +1,7 @@
 "use server";
 
+import { createHash } from "node:crypto";
+
 import { sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import type { z } from "zod";
@@ -43,6 +45,7 @@ export type PosCheckoutResult = {
  * One POS bill: price on the server (catalog price; overrides only with pos.override_price),
  * pre-check split payments, then app.rpc_pos_checkout atomically creates the delivered order,
  * the `sale` stock legs, the POS-series tax invoice and one receipt per tender.
+ * A retry of a finished sale is answered first: the register may have been closed since, or prices changed.
  */
 export async function posCheckoutAction(
   input: z.input<typeof posCheckoutSchema>
@@ -53,8 +56,22 @@ export async function posCheckoutAction(
   if (!parsed.success) return invalidInput(parsed.error);
   const v = parsed.data;
   const allowPriceOverride = can(guard.session.role, "pos.override_price");
+  const clientHash = createHash("sha256").update(JSON.stringify(v)).digest("hex");
   try {
     const data = await withTenant(async (tx) => {
+      const done = await tx.execute<{ order_id: string; invoice_id: string; invoice_number: string; grand_total: string; change_due: string }>(
+        sql`select * from app.rpc_pos_checkout_replay(${v.idempotencyKey}, ${clientHash})`
+      );
+      if (done[0]) {
+        return {
+          orderId: done[0].order_id,
+          invoiceId: done[0].invoice_id,
+          invoiceNumber: done[0].invoice_number,
+          grandTotal: String(done[0].grand_total),
+          changeDue: String(done[0].change_due),
+          replayed: true,
+        };
+      }
       const currency = await openSessionCurrency(tx, v.registerId);
       if (!currency) {
         throw Object.assign(new Error("no open POS session"), { code: "OM048", detail: "session_closed" });
@@ -76,6 +93,7 @@ export async function posCheckoutAction(
       validateSplitPayments(priced.totals.grand_total, v.payments, currency);
       const payload = {
         register_id: v.registerId,
+        client_hash: clientHash,
         tax_profile_id: priced.taxProfileId,
         place_of_supply: placeOfSupply,
         customer: {

@@ -5,7 +5,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { can } from "@/lib/auth/rbac";
 import type { DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
-import { fromDbAddress } from "@/lib/orders/dto";
+import { fromDbAddress, fromRegisteredAddress } from "@/lib/orders/dto";
 import { withOrdersRead } from "@/lib/orders/queries";
 import type { MembershipRole } from "@/types";
 
@@ -645,9 +645,12 @@ export async function loadQuoteDocumentContext(
     accent_color: string | null;
     logo_path: string | null;
     timezone: string | null;
+    registered_address: unknown;
+    support_email: string | null;
+    support_phone: string | null;
     tax_id: string | null;
   }>(sql`
-    select t.name, t.legal_name, t.country_code::text as country_code, t.quote_footer, t.accent_color, t.logo_path, t.timezone,
+    select t.registered_address, t.support_email, t.support_phone, t.name, t.legal_name, t.country_code::text as country_code, t.quote_footer, t.accent_color, t.logo_path, t.timezone,
       (select tp.config->>'tax_id' from public.tax_profiles tp where tp.id = ${quote.taxProfileId}::uuid) as tax_id
     from public.tenants t where t.id = app.current_tenant_id()
   `);
@@ -666,6 +669,9 @@ export async function loadQuoteDocumentContext(
       legalName: t?.legal_name ?? null,
       countryCode: t?.country_code ?? null,
       taxId: t?.tax_id ?? null,
+      address: fromRegisteredAddress(t?.registered_address),
+      supportEmail: t?.support_email ?? null,
+      supportPhone: t?.support_phone ?? null,
       footer: t?.quote_footer ?? null,
       accentColor: t?.accent_color ?? null,
       logoUrl: null,
