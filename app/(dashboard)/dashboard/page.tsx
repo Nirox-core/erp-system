@@ -1,12 +1,17 @@
 import { ArrowDownRight, ArrowUpRight, Download } from "lucide-react";
 import { getLocale, getTranslations } from "next-intl/server";
+import { Suspense } from "react";
 
+import { DigestPanel } from "@/components/ai/digest-panel";
 import { ChannelMixChart, RevenueTrendChart } from "@/components/dashboard/charts";
 import { orderStatusTone, StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { getLatestAiDigest } from "@/lib/ai/queries";
+import { AI_CREDIT_COST } from "@/lib/ai/runtime";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import { getDashboardData } from "@/lib/dashboard/queries";
@@ -15,6 +20,7 @@ import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
 import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function Delta({ pct, label, none }: { pct: string | null; label: (delta: string) => string; none: string }) {
   if (pct === null) return <p className="text-xs text-muted-foreground">{none}</p>;
@@ -43,6 +49,12 @@ function Kpi({ label, value, children }: { label: string; value: string; childre
       {children ? <CardContent className="p-4 pt-0">{children}</CardContent> : null}
     </Card>
   );
+}
+
+/** Rendered only for roles with ai.insights; getLatestAiDigest checks the role again in Postgres. */
+async function DigestWidget({ timeZone }: { timeZone: string }) {
+  const digest = await getLatestAiDigest("daily");
+  return <DigestPanel kind="daily" digest={digest} cost={AI_CREDIT_COST.digest} timeZone={timeZone} variant="widget" />;
 }
 
 export default async function DashboardPage() {
@@ -96,6 +108,12 @@ export default async function DashboardPage() {
         </Kpi>
         <Kpi label={t("rtoRate")} value={`${formatNumber(kpis.rtoRatePct, locale)}%`} />
       </section>
+
+      {can(session.role, "ai.insights") ? (
+        <Suspense fallback={<Skeleton className="h-56 w-full" />}>
+          <DigestWidget timeZone={data.timezone} />
+        </Suspense>
+      ) : null}
 
       {showFinancials && kpis.otherCurrencyOrders > 0 ? (
         <p className="text-xs text-muted-foreground">{t("otherCurrency", { count: kpis.otherCurrencyOrders })}</p>

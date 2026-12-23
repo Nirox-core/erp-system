@@ -25,7 +25,9 @@ import {
   CircleHelp,
   ClipboardList,
   Scale,
+  Sparkles,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -72,7 +74,11 @@ const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   alerts: BellRing,
   procurement: ClipboardList,
   reconciliation: Scale,
+  ai: Sparkles,
 };
+
+/** Loaded on first use: most page views never open the Copilot. */
+const CopilotDrawer = dynamic(() => import("@/components/ai/copilot-drawer").then((m) => m.CopilotDrawer), { ssr: false });
 
 export const SIDEBAR_COOKIE = "oms_sidebar";
 
@@ -98,6 +104,8 @@ export type ShellProps = {
   impersonationEnded: boolean;
   workspaceSuspended: boolean;
   isPlatformAdmin: boolean;
+  copilotEnabled: boolean;
+  timeZone: string | null;
 };
 
 function isActive(pathname: string, href: string): boolean {
@@ -167,6 +175,13 @@ export function AppShell(props: ShellProps) {
   const tCommon = useTranslations("common");
   const [collapsed, setCollapsed] = useState(props.initialCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  const [copilotUsed, setCopilotUsed] = useState(false);
+
+  function openCopilot() {
+    setCopilotUsed(true);
+    setCopilotOpen(true);
+  }
 
   function toggleCollapsed() {
     const next = !collapsed;
@@ -260,7 +275,7 @@ export function AppShell(props: ShellProps) {
             {tShell("workspaceSuspendedInline")}
           </div>
         ) : null}
-        <header className="flex h-14 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-4">
+        <header className="flex h-14 items-center gap-1 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:gap-2 sm:px-4">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -270,12 +285,25 @@ export function AppShell(props: ShellProps) {
             <Menu className="size-4" aria-hidden="true" />
           </button>
           <div className="min-w-0 flex-1">
-            <CommandPalette navItems={props.navItems} workspaces={props.workspaces} currentTenantId={props.workspace.tenantId} />
+            <CommandPalette navItems={props.navItems} workspaces={props.workspaces} currentTenantId={props.workspace.tenantId} onAskCopilot={props.copilotEnabled ? openCopilot : null} />
           </div>
           {props.sandbox ? (
             <span className="hidden rounded-md border border-sky-500/40 px-2 py-0.5 text-xs font-medium text-sky-700 dark:text-sky-300 sm:inline">
               {tShell("sandboxBadge")}
             </span>
+          ) : null}
+          {props.copilotEnabled ? (
+            <button
+              type="button"
+              onClick={openCopilot}
+              aria-haspopup="dialog"
+              aria-expanded={copilotOpen}
+              aria-label={tShell("copilot")}
+              className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md border px-0 text-sm font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:px-3"
+            >
+              <Sparkles className="size-4" aria-hidden="true" />
+              <span className="hidden md:inline">{tShell("copilot")}</span>
+            </button>
           ) : null}
           <SyncStatusPill initial={props.channels} initialHealth={props.syncHealth} nowMs={props.nowMs} />
           <Link
@@ -298,6 +326,15 @@ export function AppShell(props: ShellProps) {
           {props.children}
         </main>
         <Toaster />
+        {props.copilotEnabled && copilotUsed ? (
+          <CopilotDrawer
+            key={`${props.workspace.tenantId}:${props.workspace.role}`}
+            open={copilotOpen}
+            onOpenChange={setCopilotOpen}
+            canManageBilling={props.navItems.some((item) => item.key === "billing")}
+            timeZone={props.timeZone}
+          />
+        ) : null}
         {props.isPlatformAdmin ? <SupportSessionSync /> : null}
         <AlertToastHost nowMs={props.nowMs} toastEnabled={props.alertToastEnabled} />
       </div>

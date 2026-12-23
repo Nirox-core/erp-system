@@ -11,6 +11,8 @@ import {
   transitionPurchaseOrderAction,
   voidSupplierPaymentAction,
 } from "@/app/(dashboard)/procurement/actions";
+import { BillScanPanel, type ScannedPurchase } from "@/components/ai/bill-scan-panel";
+import { useAiRequest } from "@/components/ai/use-ai-request";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { useActionMessage } from "@/components/settings/use-action-message";
@@ -31,13 +33,13 @@ import { PAYMENT_METHODS } from "@/lib/procurement/schemas";
 
 import { ReceivingDrawer } from "./receiving-drawer";
 
-type LineDraft = { key: string; productId: string; sku: string; name: string; quantity: string; unitPrice: string; taxRate: string };
+type LineDraft = { key: string; productId: string; sku: string; name: string; quantity: string; unitPrice: string; taxRate: string; supplierSku: string | null };
 
 /** YYYY-MM-DD in the browser's own time zone. */
 const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 
 function linesFrom(po: PurchaseOrderDetail | null): LineDraft[] {
-  if (!po) return [{ key: "new-1", productId: "", sku: "", name: "", quantity: "1", unitPrice: "", taxRate: "0" }];
+  if (!po) return [{ key: "new-1", productId: "", sku: "", name: "", quantity: "1", unitPrice: "", taxRate: "0", supplierSku: null }];
   return po.lines.map((l) => ({
     key: l.id,
     productId: l.productId,
@@ -46,6 +48,7 @@ function linesFrom(po: PurchaseOrderDetail | null): LineDraft[] {
     quantity: l.quantityOrdered,
     unitPrice: l.unitPrice,
     taxRate: l.taxRate,
+    supplierSku: l.supplierSku,
   }));
 }
 
@@ -56,6 +59,7 @@ export function PoDrawer({
   suppliers,
   warehouses,
   baseCurrency,
+  billScanCost,
   canManage,
   canReceive,
   canPay,
@@ -70,6 +74,7 @@ export function PoDrawer({
   suppliers: SupplierListItem[];
   warehouses: WarehouseDTO[];
   baseCurrency: string | null;
+  billScanCost: number;
   canManage: boolean;
   canReceive: boolean;
   canPay: boolean;
@@ -90,6 +95,11 @@ export function PoDrawer({
   const [showReceive, setShowReceive] = useState(false);
   const [currency, setCurrency] = useState(po?.currency ?? baseCurrency ?? "");
   const [rate, setRate] = useState(po?.exchangeRate ?? "");
+  const [supplierId, setSupplierId] = useState(po?.supplierId ?? "");
+  const [notes, setNotes] = useState(po?.notes ?? "");
+  /** The bill's supplier, which may be beyond the first page of the list below. */
+  const [scannedSupplier, setScannedSupplier] = useState<ScannedPurchase["supplier"]>(null);
+  const billScan = useAiRequest();
   const saveKey = useRef(newIdempotencyKey());
   const payKey = useRef(newIdempotencyKey());
   const lineSeq = useRef(1);
@@ -101,6 +111,8 @@ export function PoDrawer({
     if (po) {
       setCurrency(po.currency);
       setRate(po.exchangeRate ?? "");
+      setSupplierId(po.supplierId);
+      setNotes(po.notes ?? "");
     }
   }, [po]);
 
@@ -111,11 +123,29 @@ export function PoDrawer({
     reportError(result);
   }
 
+  /** Fills the unsaved form from a scanned bill; the buyer still reviews and saves it. */
+  function applyBill(bill: ScannedPurchase) {
+    if (bill.supplier) {
+      setScannedSupplier(bill.supplier);
+      setSupplierId(bill.supplier.id);
+    }
+    if (bill.currency !== currency.toUpperCase()) {
+      setCurrency(bill.currency);
+      setRate("");
+    }
+    if (bill.notes && !notes.trim()) setNotes(bill.notes);
+    setLines(bill.lines.map((l) => {
+      lineSeq.current += 1;
+      return { ...l, key: `new-${lineSeq.current}` };
+    }));
+    setError(null);
+  }
+
   function pickProduct(lineKey: string, hit: ProductSearchHit | null) {
     setLines((current) =>
       current.map((line) =>
         line.key === lineKey
-          ? { ...line, productId: hit?.id ?? "", sku: hit?.sku ?? "", name: hit?.name ?? "", unitPrice: line.unitPrice }
+          ? { ...line, productId: hit?.id ?? "", sku: hit?.sku ?? "", name: hit?.name ?? "", unitPrice: line.unitPrice, supplierSku: hit?.id === line.productId ? line.supplierSku : null }
           : line
       )
     );
@@ -132,7 +162,7 @@ export function PoDrawer({
         quantity: l.quantity,
         unitPrice: l.unitPrice,
         taxRate: l.taxRate || "0",
-        supplierSku: null,
+        supplierSku: l.supplierSku,
       }));
     if (parsedLines.length === 0) {
       setError(t("poNeedLines"));
@@ -144,13 +174,13 @@ export function PoDrawer({
         purchaseOrderId: po?.id,
         expectedUpdatedAt: po?.updatedAt,
         idempotencyKey: po ? undefined : saveKey.current,
-        supplierId: String(fd.get("supplierId") ?? ""),
+        supplierId,
         warehouseId: String(fd.get("warehouseId") ?? ""),
         currency: currency.toUpperCase(),
         exchangeRate: foreign && rate.trim() ? rate.trim() : undefined,
         shippingTotal: String(fd.get("shippingTotal") ?? "0") || "0",
         expectedAt: String(fd.get("expectedAt") ?? "") || null,
-        notes: String(fd.get("notes") ?? "") || null,
+        notes: notes || null,
         lines: parsedLines,
       });
       if (!result.ok) {
@@ -247,12 +277,20 @@ export function PoDrawer({
                 <PoStat label={t("balanceDue")} value={formatMoney(po.balanceDue, po.currency, locale)} />
               </div>
             ) : null}
+            {mode === "create" && !po && canManage ? <BillScanPanel cost={billScanCost} supplierId={supplierId} request={billScan} onApply={applyBill} /> : null}
             <form className="space-y-4" onSubmit={onSave}>
               <div className="space-y-1">
                 <Label htmlFor="po-supplier">{t("supplier")}</Label>
-                <NativeSelect id="po-supplier" name="supplierId" required className="min-h-11" defaultValue={po?.supplierId ?? ""} disabled={!canManage || !isDraft}>
+                <NativeSelect id="po-supplier" name="supplierId" required className="min-h-11" value={supplierId} onChange={(e) => {
+                  setSupplierId(e.target.value);
+                  // Item codes belong to the supplier they were read from.
+                  setLines((ls) => ls.map((l) => ({ ...l, supplierSku: null })));
+                }} disabled={!canManage || !isDraft}>
                   <option value="">{t("pickSupplier")}</option>
                   {po && !suppliers.some((s) => s.id === po.supplierId) ? <option value={po.supplierId}>{po.supplierName}</option> : null}
+                  {scannedSupplier && scannedSupplier.id !== po?.supplierId && !suppliers.some((s) => s.id === scannedSupplier.id) ? (
+                    <option value={scannedSupplier.id}>{scannedSupplier.name}</option>
+                  ) : null}
                   {suppliers.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -263,7 +301,7 @@ export function PoDrawer({
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label htmlFor="po-wh">{t("warehouse")}</Label>
-                  <NativeSelect id="po-wh" name="warehouseId" required className="min-h-11" defaultValue={po?.warehouseId ?? ""} disabled={!canManage || !isDraft}>
+                  <NativeSelect key={po?.id ?? "new"} id="po-wh" name="warehouseId" required className="min-h-11" defaultValue={po?.warehouseId ?? ""} disabled={!canManage || !isDraft}>
                     {warehouses.map((w) => (
                       <option key={w.id} value={w.id}>
                         {w.code}
@@ -289,11 +327,11 @@ export function PoDrawer({
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label htmlFor="po-ship">{t("shippingTotal")}</Label>
-                  <Input id="po-ship" name="shippingTotal" className="min-h-11 tabular-nums" defaultValue={po?.shippingTotal ?? "0"} disabled={!canManage || !isDraft} />
+                  <Input key={po?.id ?? "new"} id="po-ship" name="shippingTotal" className="min-h-11 tabular-nums" defaultValue={po?.shippingTotal ?? "0"} disabled={!canManage || !isDraft} />
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="po-expected">{t("expectedAt")}</Label>
-                  <Input id="po-expected" name="expectedAt" type="date" className="min-h-11" defaultValue={po?.expectedAt ?? ""} disabled={!canManage || !isDraft} />
+                  <Input key={po?.id ?? "new"} id="po-expected" name="expectedAt" type="date" className="min-h-11" defaultValue={po?.expectedAt ?? ""} disabled={!canManage || !isDraft} />
                 </div>
               </div>
               {isDraft && canManage ? (
@@ -331,7 +369,7 @@ export function PoDrawer({
                   <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => {
                     lineSeq.current += 1;
                     const key = `new-${lineSeq.current}`;
-                    setLines((ls) => [...ls, { key, productId: "", sku: "", name: "", quantity: "1", unitPrice: "", taxRate: "0" }]);
+                    setLines((ls) => [...ls, { key, productId: "", sku: "", name: "", quantity: "1", unitPrice: "", taxRate: "0", supplierSku: null }]);
                   }}>
                     {t("addLine")}
                   </Button>
@@ -350,10 +388,10 @@ export function PoDrawer({
               ) : null}
               <div className="space-y-1">
                 <Label htmlFor="po-notes">{t("notes")}</Label>
-                <Textarea id="po-notes" name="notes" rows={2} defaultValue={po?.notes ?? ""} disabled={!canManage || !isDraft} />
+                <Textarea id="po-notes" name="notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} disabled={!canManage || !isDraft} />
               </div>
               {canManage && isDraft ? (
-                <Button type="submit" className="min-h-11 w-full" disabled={pending}>
+                <Button type="submit" className="min-h-11 w-full" disabled={pending || billScan.pending}>
                   {pending ? tCommon("saving") : tCommon("save")}
                 </Button>
               ) : null}

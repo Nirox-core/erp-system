@@ -7,6 +7,7 @@ import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
 import { PurchaseOrdersWorkbench } from "@/components/procurement/purchase-orders-workbench";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AI_CREDIT_COST } from "@/lib/ai/runtime";
 import { can } from "@/lib/auth/rbac";
 import { getServerSessionContext, hasTenantSession } from "@/lib/auth/server";
 import { listWarehouses } from "@/lib/catalog/queries";
@@ -21,6 +22,7 @@ import { OrdersForbiddenError } from "@/lib/orders/queries";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) || undefined;
 
@@ -98,6 +100,7 @@ export default async function ProcurementPage({
       suppliers={suppliers.rows}
       warehouses={warehouses}
       baseCurrency={costBlind ? null : shell.tenant.baseCurrency}
+      billScanCost={AI_CREDIT_COST.bill_ocr}
       historySlot={historySlot}
     />
   );

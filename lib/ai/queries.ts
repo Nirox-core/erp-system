@@ -9,7 +9,7 @@ import { withOrdersRead } from "@/lib/orders/queries";
 
 import { MESSAGE_COLUMNS, toMessageDto } from "./copilot";
 import { DIGEST_COLUMNS, toDigestDto } from "./digests";
-import type { AiCreditStatus, AiStatus, AiUsageOverview, ConversationDetail, ConversationListItem, DigestDto, ForecastRunDto, ForecastRunListItem } from "./dto";
+import type { AiCreditStatus, AiStatus, AiTextIssue, AiUsageOverview, ConversationDetail, ConversationListItem, DigestDto, ForecastRunDto, ForecastRunListItem } from "./dto";
 import { loadForecastRun, RUN_COLUMNS, toRunListItem } from "./forecast";
 import { describeAiRouting } from "./provider";
 import { AI_CREDIT_COST, loadTenantAi } from "./runtime";
@@ -65,6 +65,16 @@ export async function getLatestAiDigest(kind: DigestKind = "daily"): Promise<Dig
   });
 }
 
+/** Stored digests of a kind, newest first. Read-only like getLatestAiDigest. */
+export async function listAiDigests(kind: DigestKind = "daily", limit = 14): Promise<DigestDto[]> {
+  return withOrdersRead("ai.insights", async (tx) => {
+    const rows = await tx.execute<Parameters<typeof toDigestDto>[0]>(sql`
+      select ${DIGEST_COLUMNS} from public.ai_insights_digests d where d.kind = ${kind}
+      order by d.digest_date desc, d.id limit ${Math.min(Math.max(Math.trunc(limit) || 14, 1), 60)}`);
+    return rows.map(toDigestDto);
+  });
+}
+
 export async function listForecastRuns(limit = 20): Promise<ForecastRunListItem[]> {
   return withOrdersRead("ai.forecast", async (tx) => {
     const rows = await tx.execute<Parameters<typeof toRunListItem>[0]>(sql`
@@ -83,4 +93,15 @@ export async function getAiUsageOverview(days = 30): Promise<AiUsageOverview> {
     const rows = await tx.execute<{ r: unknown }>(sql`select app.rpc_ai_usage_overview(${usageDaysSchema.parse(days)}::int) as r`);
     return rpcDto<AiUsageOverview>(rows[0]?.r, "rpc_ai_usage_overview");
   });
+}
+
+/** getAiUsageOverview for screens that must stay usable when the plan has lapsed: the lapse becomes a note. */
+export async function getAiUsageView(days = 30): Promise<{ overview: AiUsageOverview | null; issue: AiTextIssue }> {
+  try {
+    return { overview: await getAiUsageOverview(days), issue: null };
+  } catch (err) {
+    const error = mapDbError(err);
+    if (error !== "trial_ended" && error !== "no_subscription") throw err;
+    return { overview: null, issue: { error, detail: dbErrorDetail(err) } };
+  }
 }

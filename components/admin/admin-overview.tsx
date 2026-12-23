@@ -2,6 +2,7 @@
 
 import { useLocale, useTranslations } from "next-intl";
 
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatMoney, formatNumber } from "@/lib/format";
 import type { PlatformKpis, PlatformUsage } from "@/lib/platform/dto";
 
@@ -42,7 +43,58 @@ export function AdminOverview({ kpis, usage }: { kpis: PlatformKpis; usage: Plat
           <UsageStat label={t("aiCredits")} value={formatNumber(usage.totals.aiCredits, locale)} />
         </dl>
       </section>
+      <AiUsageSection usage={usage} />
     </div>
+  );
+}
+
+function AiUsageSection({ usage }: { usage: PlatformUsage }) {
+  const t = useTranslations("admin");
+  const locale = useLocale();
+  const n = (v: number) => formatNumber(v, locale);
+  return (
+    <section aria-labelledby="adm-ai" className="space-y-3 rounded-lg border p-4">
+      <div>
+        <h3 id="adm-ai" className="text-sm font-medium">{t("aiUsageTitle")}</h3>
+        <p className="mt-1 text-xs text-muted-foreground">{t("aiUsageHint")}</p>
+      </div>
+      <dl className="grid grid-cols-2 gap-2 text-sm tabular-nums sm:grid-cols-3 lg:grid-cols-5">
+        <UsageStat label={t("aiRequests")} value={n(usage.totals.aiRequests)} />
+        <UsageStat label={t("aiRefunded")} value={n(usage.totals.aiRefunded)} />
+        <UsageStat label={t("aiSimulated")} value={n(usage.totals.aiSimulated)} />
+        <UsageStat label={t("aiTokens")} value={n(usage.totals.aiTokens)} />
+        <UsageStat label={t("aiBonus")} value={n(usage.totals.aiBonus)} />
+      </dl>
+      <div className="rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("tenant")}</TableHead>
+              {(["aiUsed", "aiLimit", "aiBonus", "aiRequests", "aiRefunded", "aiSimulated", "aiTokens"] as const).map((key) => (
+                <TableHead key={key} className="whitespace-nowrap text-right">{t(key)}</TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {usage.rows.map((row) => (
+              <TableRow key={row.id}>
+                <TableCell className="max-w-56 truncate">{row.name}</TableCell>
+                <TableCell className="text-right tabular-nums">{n(row.aiCredits)}</TableCell>
+                <TableCell className="text-right tabular-nums">{row.aiLimit === null ? t("aiNoLimit") : n(row.aiLimit)}</TableCell>
+                <TableCell className="text-right tabular-nums">{n(row.aiBonus)}</TableCell>
+                <TableCell className="text-right tabular-nums">{n(row.aiRequests)}</TableCell>
+                <TableCell className="text-right tabular-nums">{n(row.aiRefunded)}</TableCell>
+                <TableCell className="text-right tabular-nums">{n(row.aiSimulated)}</TableCell>
+                <TableCell className="text-right tabular-nums">{n(row.aiTokens)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      {usage.totalRows > usage.rows.length ? (
+        <p className="text-xs tabular-nums text-muted-foreground">{t("aiRowsShown", { shown: usage.rows.length, total: usage.totalRows })}</p>
+      ) : null}
+    </section>
   );
 }
 

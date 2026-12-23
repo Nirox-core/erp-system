@@ -20,7 +20,8 @@ type GuideId =
   | "crmQuotes"
   | "logistics"
   | "realtimeAlerts"
-  | "procurementReconciliation";
+  | "procurementReconciliation"
+  | "aiCopilot";
 
 type GuideCard = {
   id: GuideId;
@@ -59,6 +60,7 @@ const GUIDES: GuideCard[] = [
     ctaPermission: "procurement.receive",
     steps: 5,
   },
+  { id: "aiCopilot", permission: "ai.copilot", ctaHref: "/ai", ctaPermission: "ai.forecast", steps: 5 },
 ];
 
 export function HelpCenter({ role }: { role: MembershipRole }) {

@@ -7,6 +7,7 @@ import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
 import { ListingsWorkbench } from "@/components/integrations/listings-workbench";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AI_CREDIT_COST } from "@/lib/ai/runtime";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import { getProductDetail, listProducts } from "@/lib/catalog/queries";
@@ -21,6 +22,7 @@ import { listingFiltersSchema } from "@/lib/marketplace/schemas";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 type PageProps = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
@@ -111,6 +113,7 @@ export default async function IntegrationsListingsPage({ searchParams }: PagePro
       initialWizard={openWizard}
       initialProductId={presetProductId ?? null}
       canManage={canManage}
+      aiListingCost={AI_CREDIT_COST.listing_optimizer}
       detail={detail}
       catalogByConnector={catalogByConnector}
       historySlot={historySlot}

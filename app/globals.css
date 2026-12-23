@@ -26,6 +26,15 @@
     --sidebar: 240 4.8% 97.5%;
     --radius: 0.375rem;
     --tenant-accent: 222 47% 11%;
+    /* Series colors in fixed order (checked for color-vision separation in both modes). Never cycle them. */
+    --chart-1: 211.8 75.1% 51.2%;
+    --chart-2: 20.2 89.9% 57.3%;
+    --chart-3: 168.3 100% 36.1%;
+    --chart-4: 41.2 100% 47.5%;
+    --chart-5: 335.7 76.6% 71.6%;
+    --chart-6: 130 100% 27.1%;
+    --chart-7: 252 72.1% 59.2%;
+    --chart-8: 359.6 81.4% 60%;
   }
 
   .dark {
@@ -50,6 +59,14 @@
     --card-foreground: 0 0% 98%;
     --sidebar: 240 10% 5.5%;
     --tenant-accent: 213 94% 68%;
+    --chart-1: 211.3 83.8% 56.5%;
+    --chart-2: 20.3 80.2% 52.4%;
+    --chart-3: 168.6 100% 32.9%;
+    --chart-4: 40.1 95.3% 42.2%;
+    --chart-5: 335 72% 59.4%;
+    --chart-6: 129.3 89% 35.7%;
+    --chart-7: 249.8 76.5% 73.3%;
+    --chart-8: 359.6 77.4% 65.3%;
   }
 
   /* Per-tenant accent: inline vars are set by the dashboard shell from a validated hex. */

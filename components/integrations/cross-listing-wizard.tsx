@@ -7,6 +7,8 @@ import { useMemo, useRef, useState, useTransition } from "react";
 
 import type { ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
 import { publishListingAction, saveListingDraftAction } from "@/app/(dashboard)/integrations/actions";
+import { ListingOptimizer } from "@/components/ai/listing-optimizer";
+import { useAiRequest } from "@/components/ai/use-ai-request";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { ChannelLabel } from "@/components/integrations/channel-label";
@@ -16,6 +18,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CONNECTORS } from "@/adapters/marketplace/registry";
+import type { ListingDraftDto } from "@/lib/ai/dto";
+import { LISTING_MARKETPLACES } from "@/lib/ai/schemas";
 import type { ConnectionDTO, ConnectorCatalogEntry } from "@/lib/marketplace/dto";
 
 type ProductPick = { id: string; sku: string; name: string; sellingPrice: string | null; currency: string | null };
@@ -54,6 +58,7 @@ export function CrossListingWizard({
   products,
   initialProductId,
   defaultCurrency,
+  aiListingCost,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -62,6 +67,7 @@ export function CrossListingWizard({
   products: ProductPick[];
   initialProductId?: string | null;
   defaultCurrency: string | null;
+  aiListingCost: number;
 }) {
   const t = useTranslations("integrations");
   const tCommon = useTranslations("common");
@@ -76,6 +82,10 @@ export function CrossListingWizard({
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<{ connectionId: string; ok: boolean; listingId?: string; error?: string }[]>([]);
 
+  /** Kept here, not in the step, so a paid draft survives Back and Continue. */
+  const [aiDrafts, setAiDrafts] = useState<Record<string, ListingDraftDto>>({});
+  const aiRequest = useAiRequest();
+
   const syncable = useMemo(
     () => connections.filter((c) => c.syncable && (c.status === "connected" || c.status === "sandbox")),
     [connections]
@@ -89,6 +99,7 @@ export function CrossListingWizard({
     setProductId(initialProductId ?? "");
     setSelectedConnections([]);
     setOverrides({});
+    setAiDrafts({});
     setError(null);
     setResults([]);
   }
@@ -258,11 +269,31 @@ export function CrossListingWizard({
               const connection = syncable.find((c) => c.id === cid);
               if (!connection) return null;
               const draft = overrides[cid] ?? emptyOverride(product);
+              const marketplace = LISTING_MARKETPLACES.find((m) => m === connection.channel);
+              const aiDraft = aiDrafts[cid];
               return (
                 <fieldset key={cid} className="space-y-2 rounded-md border p-3">
                   <legend className="px-1 text-sm font-medium">
                     <ChannelLabel channel={connection.channel} region={connection.region} connectorId={connection.connectorId} />
                   </legend>
+                  {marketplace && connection.connectorId ? (
+                    <ListingOptimizer
+                      key={`${product.id}:${cid}`}
+                      productId={product.id}
+                      marketplace={marketplace}
+                      cost={aiListingCost}
+                      allowedKeys={CONNECTORS[connection.connectorId].attributes.filter((a) => a.kind !== "boolean").map((a) => a.key)}
+                      request={aiRequest}
+                      draft={aiDraft?.productId === product.id ? aiDraft : null}
+                      onDraft={(d) => setAiDrafts((all) => ({ ...all, [cid]: d }))}
+                      onApply={({ title, attributes }) =>
+                        setOverrides((o) => {
+                          const current = o[cid] ?? emptyOverride(product);
+                          return { ...o, [cid]: { ...current, title: title ?? current.title, attributes: { ...current.attributes, ...attributes } } };
+                        })
+                      }
+                    />
+                  ) : null}
                   <div className="space-y-1.5">
                     <Label>{t("fieldTitle")}</Label>
                     <Input

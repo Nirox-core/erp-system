@@ -1,11 +1,13 @@
 import { getLocale, getTranslations } from "next-intl/server";
 
 import { billingAdapterFor } from "@/adapters/billing";
+import { AiCreditsCard } from "@/components/ai/ai-credits-card";
 import { PlanSwitcher } from "@/components/settings/plan-switcher";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { getAiUsageView } from "@/lib/ai/queries";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { formatDate, formatMinorUnits, formatNumber } from "@/lib/format";
 import { getBillingOverview, type PlanSummary, type UsageMetric } from "@/lib/tenant/queries";
@@ -17,7 +19,7 @@ const STATUSES = ["trialing", "active", "past_due", "canceled"] as const;
 
 export default async function BillingPage() {
   await requirePagePermission("billing.manage", "/settings/billing");
-  const [billing, locale, t] = await Promise.all([getBillingOverview(), getLocale(), getTranslations("billing")]);
+  const [billing, ai, locale, t] = await Promise.all([getBillingOverview(), getAiUsageView(), getLocale(), getTranslations("billing")]);
   const sub = billing.subscription;
   const provider = PROVIDERS.find((p) => p === sub?.provider) ?? "none";
   const status = STATUSES.find((s) => s === sub?.status);
@@ -102,6 +104,8 @@ export default async function BillingPage() {
           </ul>
         </CardContent>
       </Card>
+
+      <AiCreditsCard overview={ai.overview} issue={ai.issue} />
 
       {!sub?.isInternal ? (
         <section aria-labelledby="plans-title" className="space-y-3">

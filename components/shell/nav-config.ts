@@ -20,7 +20,8 @@ export type NavKey =
   | "auditLog"
   | "alerts"
   | "procurement"
-  | "reconciliation";
+  | "reconciliation"
+  | "ai";
 
 export type NavItem = {
   key: NavKey;
@@ -46,6 +47,7 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "logistics", href: "/logistics", permission: "logistics.view", group: "main" },
   { key: "procurement", href: "/procurement", permission: "procurement.receive", group: "main" },
   { key: "reconciliation", href: "/reconciliation", permission: "reconciliation.view", group: "main" },
+  { key: "ai", href: "/ai", permission: "ai.forecast", group: "main" },
   { key: "workspace", href: "/settings", permission: "settings.view", group: "settings" },
   { key: "team", href: "/settings/team", permission: "members.view", group: "settings" },
   { key: "billing", href: "/settings/billing", permission: "billing.manage", group: "settings" },

@@ -44,6 +44,7 @@ export function PurchaseOrdersWorkbench({
   suppliers,
   warehouses,
   baseCurrency,
+  billScanCost,
   historySlot,
 }: {
   costBlind: boolean;
@@ -59,6 +60,7 @@ export function PurchaseOrdersWorkbench({
   suppliers: SupplierListItem[];
   warehouses: WarehouseDTO[];
   baseCurrency: string | null;
+  billScanCost: number;
   historySlot: React.ReactNode;
 }) {
   const t = useTranslations("procurement");
@@ -259,6 +261,7 @@ export function PurchaseOrdersWorkbench({
           suppliers={suppliers}
           warehouses={warehouses}
           baseCurrency={baseCurrency}
+          billScanCost={billScanCost}
           canManage={canManage}
           canReceive={canReceive}
           canPay={canPay}

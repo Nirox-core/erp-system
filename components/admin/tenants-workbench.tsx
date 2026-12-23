@@ -119,7 +119,7 @@ export function TenantsWorkbench({
         </Table>
       </div>
       <TablePager page={filters.page} pageCount={pageCount} onPrev={() => push({ page: String(filters.page - 1) })} onNext={() => push({ page: String(filters.page + 1) })} t={t} />
-      {tenantId && tenant ? <TenantDrawer tenant={tenant} plans={plans} onClose={() => push({ tenantId: undefined })} /> : null}
+      {tenantId && tenant ? <TenantDrawer key={tenant.tenant.tenantId} tenant={tenant} plans={plans} onClose={() => push({ tenantId: undefined })} /> : null}
     </div>
   );
 }

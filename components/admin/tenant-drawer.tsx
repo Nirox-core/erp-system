@@ -24,6 +24,8 @@ import type { ActionFailure } from "@/lib/db/errors";
 import type { PlanOption, PlatformTenantDetail } from "@/lib/platform/dto";
 import { QUOTA_METRICS } from "@/lib/platform/schemas";
 
+import { AiCreditsForm } from "./ai-credits-form";
+
 export function TenantDrawer({
   tenant,
   plans,
@@ -185,6 +187,7 @@ export function TenantDrawer({
               {t("saveQuota")}
             </Button>
           </form>
+          <AiCreditsForm tenantId={id} usage={tenant.usage.find((u) => u.metric === "ai_credits")} />
           <ul className="space-y-1 text-sm">
             {tenant.usage.map((u) => (
               <li key={u.metric} className="flex justify-between gap-2 tabular-nums">

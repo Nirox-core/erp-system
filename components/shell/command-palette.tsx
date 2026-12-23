@@ -26,6 +26,7 @@ import {
   Users,
   ClipboardList,
   Scale,
+  Sparkles,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -62,6 +63,7 @@ const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   alerts: BellRing,
   procurement: ClipboardList,
   reconciliation: Scale,
+  ai: Sparkles,
 };
 
 const itemClass =
@@ -81,10 +83,13 @@ export function CommandPalette({
   navItems,
   workspaces,
   currentTenantId,
+  onAskCopilot,
 }: {
   navItems: NavItem[];
   workspaces: WorkspaceOption[];
   currentTenantId: string;
+  /** Null when the role has no Copilot access. */
+  onAskCopilot: (() => void) | null;
 }) {
   const t = useTranslations("shell");
   const tNav = useTranslations("nav");
@@ -143,6 +148,14 @@ export function CommandPalette({
             </div>
             <Command.List className="max-h-80 overflow-y-auto p-2">
               <Command.Empty className="py-6 text-center text-sm text-muted-foreground">{t("commandEmpty")}</Command.Empty>
+              {onAskCopilot ? (
+                <Command.Group heading={t("groupAssistant")} className="text-xs text-muted-foreground [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5">
+                  <Command.Item value={t("askCopilot")} className={itemClass} onSelect={() => run(onAskCopilot)}>
+                    <Sparkles aria-hidden="true" />
+                    <span className="text-foreground">{t("askCopilot")}</span>
+                  </Command.Item>
+                </Command.Group>
+              ) : null}
               <Command.Group heading={t("groupNavigate")} className="text-xs text-muted-foreground [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5">
                 {navItems.map((item) => {
                   const Icon = ICONS[item.key];

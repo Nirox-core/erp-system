@@ -56,6 +56,7 @@ export function ListingsWorkbench({
   catalog,
   products,
   defaultCurrency,
+  aiListingCost,
   initialWizard = false,
   initialProductId = null,
   canManage,
@@ -69,6 +70,7 @@ export function ListingsWorkbench({
   catalog: ConnectorCatalogEntry[];
   products: ProductPick[];
   defaultCurrency: string | null;
+  aiListingCost: number;
   initialWizard?: boolean;
   initialProductId?: string | null;
   canManage: boolean;
@@ -386,6 +388,7 @@ export function ListingsWorkbench({
         products={products}
         initialProductId={initialProductId}
         defaultCurrency={defaultCurrency}
+        aiListingCost={aiListingCost}
       />
 
       <ListingDetailDrawer

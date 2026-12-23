@@ -15,6 +15,8 @@ import { shellItemsToDto } from "@/lib/notifications/shell-map";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
+/** The Copilot drawer sends its Server Actions from whichever dashboard page is open. */
+export const maxDuration = 60;
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const session = await getServerSessionContext();
@@ -64,6 +66,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
       impersonationEnded={session.impersonationEnded}
       workspaceSuspended={session.workspaceSuspended}
       isPlatformAdmin={session.isPlatformAdmin}
+      copilotEnabled={can(session.role, "ai.copilot")}
+      timeZone={shell.tenant.timezone}
     >
       {children}
     </AppShell>
