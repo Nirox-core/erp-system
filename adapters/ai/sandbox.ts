@@ -30,7 +30,7 @@ type Template = { view: AiAllowlistedView; words: RegExp; title: string; sql: st
 /** First match wins, so specific questions come before general ones. */
 const TEMPLATES: readonly Template[] = [
   {
-    view: "v_sku_profitability", words: /negative|losing|loss|leak|worst|unprofitable/i, title: "SKUs losing money in the last 30 days",
+    view: "v_sku_profitability", words: /negative|\blos(e|es|ing|s|ses|t)\b|leak|worst|unprofitable/i, title: "SKUs losing money in the last 30 days",
     sql: "SELECT sku, name, revenue_30d, freight_30d, net_profit_30d, net_margin_pct_30d FROM v_sku_profitability WHERE net_profit_30d < 0 ORDER BY net_profit_30d ASC, sku LIMIT 20",
     chart: { type: "bar", x: "sku", series: ["net_profit_30d"] },
   },

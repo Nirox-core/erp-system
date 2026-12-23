@@ -695,7 +695,7 @@ AS $$
     WHEN 'risk.overdue_receivable' THEN '/b2b'
     WHEN 'risk.weight_discrepancy' THEN '/reconciliation/freight'
     WHEN 'risk.sync_failures' THEN '/integrations/sync'
-    WHEN 'ai.digest_ready' THEN '/dashboard'
+    WHEN 'ai.digest_ready' THEN '/ai/digests'
   END;
 $$;
 
@@ -875,7 +875,7 @@ BEGIN
   IF coalesce(p_notify, false) AND v_n > 0 THEN
     v_note := app.notify_emit(p_tenant, 'ai.digest_ready', NULL, NULL, NULL, NULL, 'ai.digest:' || p_kind || ':' || v_date::text,
       CASE p_kind WHEN 'weekly' THEN 'Weekly' ELSE 'Daily' END || ' business digest: ' || v_n || CASE WHEN v_n = 1 THEN ' issue' ELSE ' issues' END || ' to review',
-      NULL, '/dashboard', jsonb_build_object('kind', p_kind, 'digest_id', v_row.id, 'findings', v_n), '{}'::uuid[]);
+      NULL, CASE p_kind WHEN 'weekly' THEN '/ai/digests?kind=weekly' ELSE '/ai/digests' END, jsonb_build_object('kind', p_kind, 'digest_id', v_row.id, 'findings', v_n), '{}'::uuid[]);
     IF v_note IS NOT NULL THEN
       UPDATE public.ai_insights_digests d SET notification_id = v_note WHERE d.tenant_id = p_tenant AND d.id = v_row.id;
     END IF;

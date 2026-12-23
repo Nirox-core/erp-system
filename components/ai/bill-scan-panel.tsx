@@ -85,13 +85,13 @@ export function BillScanPanel({ cost, supplierId, request, onApply }: { cost: nu
   return (
     <section className="space-y-3 rounded-lg border p-3" aria-busy={pending}>
       <div className="space-y-0.5">
-        <h3 className="text-sm font-medium">{t("bill.title", { credits: cost })}</h3>
+        <h3 className="text-sm font-medium tabular-nums">{t("bill.title", { credits: cost })}</h3>
         <p className="text-xs text-muted-foreground">{t("bill.hint")}</p>
       </div>
       <fieldset disabled={pending} className="min-w-0 space-y-2">
         <Label htmlFor="bill-file">{t("bill.file")}</Label>
         <Input id="bill-file" ref={input} type="file" accept={BILL_TYPES.join(",")} className="h-auto min-h-11 cursor-pointer py-2" onChange={(e) => pick(e.target.files?.[0] ?? null)} />
-        <Button type="button" variant="outline" className="min-h-11 w-full" disabled={!file || pending} onClick={() => void scan()}>
+        <Button type="button" variant="outline" className="min-h-11 w-full tabular-nums" disabled={!file || pending} onClick={() => void scan()}>
           {pending ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <FileScan aria-hidden="true" />}
           {pending ? t("bill.scanning") : t("bill.scan", { credits: cost })}
         </Button>
@@ -125,12 +125,12 @@ export function BillScanPanel({ cost, supplierId, request, onApply }: { cost: nu
             ))}
           </ul>
           {bill.receivingDraft ? (
-            <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs">
+            <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs tabular-nums">
               {t("bill.alreadyOrdered", { number: bill.receivingDraft.poNumber })}{" "}
-              <Link href={`/procurement?poId=${bill.receivingDraft.purchaseOrderId}`} className="font-medium underline underline-offset-2">{t("bill.openOrder")}</Link>
+              <Link href={`/procurement?poId=${bill.receivingDraft.purchaseOrderId}`} className="inline-flex min-h-11 items-center font-medium underline underline-offset-2">{t("bill.openOrder")}</Link>
             </p>
           ) : null}
-          <Button type="button" className="min-h-11 w-full" disabled={pending || purchase.lines.length === 0} onClick={() => {
+          <Button type="button" className="min-h-11 w-full tabular-nums" disabled={pending || purchase.lines.length === 0} onClick={() => {
             onApply(purchase);
             setApplied(true);
           }}>

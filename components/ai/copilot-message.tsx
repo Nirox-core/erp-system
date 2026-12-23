@@ -38,7 +38,7 @@ export function CopilotAnswerCard({ message }: { message: CopilotMessageDto }) {
         <h3 className="min-w-0 text-sm font-semibold">{title}</h3>
         <AiSourceBadges sandbox={message.sandbox} computed={computed} />
       </header>
-      <p className="max-w-prose whitespace-pre-wrap break-words text-sm leading-relaxed">{message.content}</p>
+      <p className="max-w-prose whitespace-pre-wrap break-words text-sm leading-relaxed tabular-nums">{message.content}</p>
       {computed && rows > 0 ? (
         <AiNote>
           <p>{t("copilot.computedNote")}</p>

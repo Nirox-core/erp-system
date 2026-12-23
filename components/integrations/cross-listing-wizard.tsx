@@ -44,7 +44,7 @@ function emptyOverride(p: ProductPick): OverrideDraft {
     sellingPrice: p.sellingPrice ?? "",
     mrp: "",
     shippingFee: "",
-    bufferStock: "0",
+    bufferStock: "", // blank keeps the mapping's own buffer, or the channel default
     maxListingQty: "",
     attributes: {},
   };
@@ -71,6 +71,7 @@ export function CrossListingWizard({
 }) {
   const t = useTranslations("integrations");
   const tCommon = useTranslations("common");
+  const tErrors = useTranslations("errors");
   const message = useActionMessage();
   const router = useRouter();
   const [step, setStep] = useState(0);
@@ -80,11 +81,13 @@ export function CrossListingWizard({
   const [overrides, setOverrides] = useState<Record<string, OverrideDraft>>({});
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [results, setResults] = useState<{ connectionId: string; ok: boolean; listingId?: string; error?: string }[]>([]);
+  const [results, setResults] = useState<{ connectionId: string; ok: boolean; published?: boolean; skipped?: boolean; replaced?: boolean; error?: string }[]>([]);
 
   /** Kept here, not in the step, so a paid draft survives Back and Continue. */
   const [aiDrafts, setAiDrafts] = useState<Record<string, ListingDraftDto>>({});
   const aiRequest = useAiRequest();
+  /** Published in this run of the wizard; a saved draft is never skipped, it may have been edited since. */
+  const completed = useRef(new Set<string>());
 
   const syncable = useMemo(
     () => connections.filter((c) => c.syncable && (c.status === "connected" || c.status === "sandbox")),
@@ -102,6 +105,12 @@ export function CrossListingWizard({
     setAiDrafts({});
     setError(null);
     setResults([]);
+    completed.current.clear();
+  }
+
+  function close() {
+    reset();
+    onOpenChange(false);
   }
 
   function toggleConnection(id: string) {
@@ -139,8 +148,6 @@ export function CrossListingWizard({
     return attrs;
   }
 
-  const completed = useRef(new Map<string, { listingId: string; published: boolean }>());
-
   function runPublish(saveOnly: boolean) {
     if (!product) return;
     setError(null);
@@ -151,41 +158,45 @@ export function CrossListingWizard({
         const connection = syncable.find((c) => c.id === connectionId);
         if (!connection) continue;
         // A retry after a partial failure never re-publishes channels that already succeeded.
-        const done = completed.current.get(`${product.id}:${connectionId}`);
-        if (done && (saveOnly || done.published)) {
-          out.push({ connectionId, ok: true, listingId: done.listingId });
+        // Saving a draft over one of those is refused by the server, and shown as such.
+        if (!saveOnly && completed.current.has(`${product.id}:${connectionId}`)) {
+          out.push({ connectionId, ok: true, published: true, skipped: true });
           continue;
         }
         const draft = overrides[connectionId] ?? emptyOverride(product);
-        const res = await saveListingDraftAction({
-          connectionId,
-          productId: product.id,
-          externalSku: product.sku,
-          title: draft.title || null,
-          sellingPrice: draft.sellingPrice || null,
-          mrp: draft.mrp || null,
-          currency: defaultCurrency,
-          bufferStock: draft.bufferStock ? Number(draft.bufferStock) : null,
-          maxListingQty: draft.maxListingQty ? Number(draft.maxListingQty) : null,
-          attributes: buildAttributes(connection, draft),
-        });
-        if (!res.ok) {
-          out.push({ connectionId, ok: false, error: message(res) });
-          continue;
+        try {
+          const res = await saveListingDraftAction({
+            connectionId,
+            productId: product.id,
+            externalSku: product.sku,
+            title: draft.title || null,
+            sellingPrice: draft.sellingPrice || null,
+            mrp: draft.mrp || null,
+            currency: defaultCurrency,
+            bufferStock: draft.bufferStock ? Number(draft.bufferStock) : null,
+            maxListingQty: draft.maxListingQty ? Number(draft.maxListingQty) : null,
+            attributes: buildAttributes(connection, draft),
+          });
+          if (!res.ok) {
+            out.push({ connectionId, ok: false, error: res.error === "listing_conflict" ? t("wizardAlreadyListed") : message(res) });
+            continue;
+          }
+          if (saveOnly) {
+            out.push({ connectionId, ok: true, replaced: res.data.replaced });
+            continue;
+          }
+          const pub = await publishListingAction({ listingId: res.data.listingId, idempotencyKey: idempotencyKey() });
+          if (pub.ok) completed.current.add(`${product.id}:${connectionId}`);
+          out.push({
+            connectionId,
+            ok: pub.ok,
+            published: pub.ok,
+            error: pub.ok ? undefined : message(pub),
+          });
+        } catch (err) {
+          console.error("[listings] no reply while saving or publishing a listing", err);
+          out.push({ connectionId, ok: false, error: tErrors("noReply") });
         }
-        if (saveOnly) {
-          completed.current.set(`${product.id}:${connectionId}`, { listingId: res.data.listingId, published: false });
-          out.push({ connectionId, ok: true, listingId: res.data.listingId });
-          continue;
-        }
-        const pub = await publishListingAction({ listingId: res.data.listingId, idempotencyKey: idempotencyKey() });
-        if (pub.ok) completed.current.set(`${product.id}:${connectionId}`, { listingId: res.data.listingId, published: true });
-        out.push({
-          connectionId,
-          ok: pub.ok,
-          listingId: res.data.listingId,
-          error: pub.ok ? undefined : message(pub),
-        });
       }
       setResults(out);
       router.refresh();
@@ -201,8 +212,9 @@ export function CrossListingWizard({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) reset();
-        onOpenChange(next);
+        if (next) onOpenChange(true);
+        // A run in progress would finish into a wizard that was reset.
+        else if (!pending || step === 4) close();
       }}
     >
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
@@ -333,14 +345,17 @@ export function CrossListingWizard({
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <Label>{t("fieldBufferStock")}</Label>
+                      <Label htmlFor={`wiz-buffer-${cid}`}>{t("fieldBufferStock")}</Label>
                       <Input
+                        id={`wiz-buffer-${cid}`}
+                        aria-describedby={`wiz-buffer-hint-${cid}`}
                         className="min-h-11 tabular-nums"
                         type="number"
                         min={0}
                         value={draft.bufferStock}
                         onChange={(e) => setOverrides((o) => ({ ...o, [cid]: { ...draft, bufferStock: e.target.value } }))}
                       />
+                      <p id={`wiz-buffer-hint-${cid}`} className="text-xs text-muted-foreground">{t("wizardBufferHint")}</p>
                     </div>
                     <div className="space-y-1.5">
                       <Label>{t("fieldMaxListingQty")}</Label>
@@ -401,8 +416,10 @@ export function CrossListingWizard({
                 </fieldset>
               );
             })}
-            <WizardStepFooter step={step} setStep={setStep} canNext />
             <div className="flex flex-col gap-2 pt-2">
+              <Button type="button" variant="outline" className="min-h-11" disabled={pending} onClick={() => setStep(2)}>
+                {tCommon("back")}
+              </Button>
               <Button type="button" variant="outline" className="min-h-11" disabled={pending} onClick={() => runPublish(true)}>
                 {pending ? <Loader2 className="size-4 animate-spin" /> : null}
                 {t("saveDraft")}
@@ -417,14 +434,14 @@ export function CrossListingWizard({
 
         {step === 4 ? (
           <div className="space-y-3">
-            <p className="text-sm">{t("wizardDone")}</p>
+            {results.some((r) => r.ok) ? <p className="text-sm">{t(results.some((r) => r.published) ? "wizardDone" : "wizardDraftsDone")}</p> : null}
             <ul className="text-sm">
               {results.map((r) => {
                 const c = syncable.find((x) => x.id === r.connectionId);
                 return (
                   <li key={r.connectionId} className="flex justify-between gap-2 border-b py-2">
                     {c ? <ChannelLabel channel={c.channel} region={c.region} connectorId={c.connectorId} /> : r.connectionId}
-                    <span className={r.ok ? "text-emerald-600" : "text-amber-600"}>{r.ok ? t("wizardSuccess") : r.error ?? t("wizardFailed")}</span>
+                    <span className={r.ok ? "text-emerald-600" : "text-amber-600"}>{r.ok ? t(r.skipped ? "wizardSkipped" : r.published ? "wizardSuccess" : r.replaced ? "wizardDraftUpdated" : "wizardDraftSaved") : r.error ?? t("wizardFailed")}</span>
                   </li>
                 );
               })}
@@ -434,7 +451,7 @@ export function CrossListingWizard({
                 {tCommon("back")}
               </Button>
             ) : null}
-            <Button type="button" className="min-h-11 w-full" onClick={() => onOpenChange(false)}>
+            <Button type="button" className="min-h-11 w-full" onClick={close}>
               {tCommon("close")}
             </Button>
           </div>

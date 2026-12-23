@@ -25,6 +25,8 @@ export type ConversationDetail = ConversationListItem & { messages: CopilotMessa
 
 export type DigestDto = AiSource & {
   id: string; kind: DigestKind; digestDate: string; updatedAt: string; summary: DigestSummary; findingsCount: number;
+  /** The scheduled check itself failed: say so, never "nothing found". */
+  failed: boolean;
   /** AI wording when source = "ai", otherwise computed from the findings. */
   narrative: string; source: "deterministic" | "ai";
 };

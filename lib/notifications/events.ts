@@ -148,7 +148,7 @@ export function listLink(event: NotificationEventType, channel?: string | null):
     case "risk.sync_failures":
       return "/integrations/sync";
     case "ai.digest_ready":
-      return "/dashboard";
+      return "/ai/digests";
   }
 }
 

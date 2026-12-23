@@ -136,6 +136,11 @@ export type ConnectorCatalogEntry = {
 };
 
 export type ConnectionMutationResult = { connectionId: string; status: ConnectionStatus; testJobId: string | null };
-export type ListingMutationResult = { listingId: string; skuMappingId: string };
+export type ListingMutationResult = {
+  listingId: string;
+  skuMappingId: string;
+  /** An unpublished listing already existed and was changed. */
+  replaced: boolean;
+};
 export type EnqueueResult = { jobId: string; replayed: boolean };
 export type SandboxRunResult = { claimed: number; succeeded: number; failed: number; retried: number; leaseLost: number };

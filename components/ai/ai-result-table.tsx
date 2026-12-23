@@ -19,7 +19,7 @@ export function AiResultTable({ result, caption }: { result: AiResult; caption: 
   return (
     <div className="space-y-1.5">
       {/* Focusable so keyboard users can scroll a wide or long result. */}
-      <div className="max-h-72 overflow-auto rounded-md border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" tabIndex={0} role="region" aria-label={caption}>
+      <div className="max-h-72 overflow-auto [&>div]:overflow-visible rounded-md border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" tabIndex={0} role="region" aria-label={caption}>
         <Table className="text-xs">
           <TableHeader>
             <TableRow>

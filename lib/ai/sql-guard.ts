@@ -546,7 +546,8 @@ class Parser {
 // ---------------------------------------------------------------------------
 // Name resolution
 // ---------------------------------------------------------------------------
-type Scope = { rels: Map<string, ReadonlySet<string>>; aliases: ReadonlySet<string>; parent: Scope | null };
+// Must agree with Postgres: a name accepted here that is no column there falls back to a table alias, which is the whole row.
+type Scope = { rels: Map<string, ReadonlySet<string>>; parent: Scope | null };
 
 class Resolver {
   readonly views = new Set<AiAllowlistedView>();
@@ -567,8 +568,8 @@ class Resolver {
       last = r.scope;
     });
     // After UNION only output names are visible; otherwise input columns are too.
-    const scope: Scope = { rels: q.cores.length === 1 ? (last as unknown as Scope).rels : new Map(), aliases: new Set(names), parent };
-    for (const o of q.order) this.expr(o.e, scope, ctes);
+    const scope: Scope = { rels: q.cores.length === 1 ? (last as unknown as Scope).rels : new Map(), parent };
+    for (const o of q.order) this.sortKey(o.e, new Set(names), scope, ctes);
     return names;
   }
 
@@ -588,20 +589,26 @@ class Resolver {
       }
     };
     add(core.from);
-    const scope: Scope = { rels, aliases: new Set(), parent };
+    const scope: Scope = { rels, parent };
     for (const j of core.joins) {
       add(j.ref);
       if (j.on) this.expr(j.on, scope, ctes);
     }
     const names = core.items.map((it) => {
       this.expr(it.e, scope, ctes);
-      return it.alias ?? (it.e.k === "col" ? it.e.name : it.e.k === "fn" ? it.e.name : "column");
+      return it.alias ?? (it.e.k === "col" ? it.e.name : it.e.k === "fn" ? it.e.name : "?column?");
     });
     if (core.where) this.expr(core.where, scope, ctes);
-    const grouped: Scope = { ...scope, aliases: new Set(core.items.map((i) => i.alias).filter((a): a is string => a !== null)) };
-    for (const g of core.group) this.expr(g, grouped, ctes);
+    const aliases = new Set(core.items.map((i) => i.alias).filter((a): a is string => a !== null));
+    for (const g of core.group) this.sortKey(g, aliases, scope, ctes);
     if (core.having) this.expr(core.having, scope, ctes);
     return { names, scope };
+  }
+
+  /** ORDER BY / GROUP BY item: an output name counts only when it is the whole item, never inside an expression. */
+  private sortKey(e: Expr, outputs: ReadonlySet<string>, scope: Scope, ctes: ReadonlyMap<string, ReadonlySet<string>>): void {
+    if (e.k === "col" && e.rel === null && outputs.has(e.name)) return;
+    this.expr(e, scope, ctes);
   }
 
   private column(e: { rel: string | null; name: string }, scope: Scope): void {
@@ -612,7 +619,7 @@ class Resolver {
           if (cols.has(e.name)) return;
           break;
         }
-      } else if (s.aliases.has(e.name) || [...s.rels.values()].some((c) => c.has(e.name))) return;
+      } else if ([...s.rels.values()].some((c) => c.has(e.name))) return;
     }
     throw new Reject("column", `Unknown column "${(e.rel ? `${e.rel}.` : "") + e.name}"`);
   }

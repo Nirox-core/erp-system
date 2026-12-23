@@ -110,6 +110,16 @@ async function listingOf(listingId: string) {
   return listing;
 }
 
+/** Direct writes as the database owner, for states the actions cannot reach. */
+async function asOwner(run: (sql: postgres.Sql) => Promise<unknown>) {
+  const sql = postgres(process.env.MIGRATION_DATABASE_URL!, { max: 1, prepare: false, onnotice: () => {} });
+  try {
+    await run(sql);
+  } finally {
+    await sql.end();
+  }
+}
+
 async function runSandbox() {
   return ok(await integrations.runSandboxSyncAction());
 }
@@ -257,6 +267,71 @@ describe("phase 4 marketplaces (real sessions, real DB)", () => {
     assert.deepEqual(listing.validationErrors, []);
     // Buyer-facing / internal cost never serialized.
     assert.equal(JSON.stringify(listing).toLowerCase().includes("cost"), false);
+  });
+
+  it("saving a wizard draft again edits it, and never touches a queued or live listing", async () => {
+    await as("admin");
+    const p = await createProduct("RESAVE");
+    await stock(p.id, "10");
+    const save = (sellingPrice: string, bufferStock?: number) =>
+      integrations.saveListingDraftAction({
+        connectionId: sandboxConnectionId,
+        productId: p.id,
+        externalSku: p.sku,
+        title: "Resaved Tee",
+        sellingPrice,
+        mrp: "499",
+        currency: "INR",
+        bufferStock,
+        attributes: { productType: "SHIRT", hsn: "6109" },
+      });
+    const first = ok(await save("399", 5));
+    const second = ok(await save("349"));
+    assert.equal(first.replaced, false);
+    assert.deepEqual(second, { ...first, replaced: true });
+    // The second save left the buffer blank: the mapping keeps its own.
+    const mapping = (await marketplace.listSkuMappings(sandboxConnectionId)).find((m) => m.id === first.skuMappingId);
+    assert.equal(mapping?.bufferStock, 5);
+    assert.equal(Number((await listingOf(first.listingId)).sellingPrice), 349);
+
+    ok(await integrations.publishListingAction({ listingId: first.listingId, idempotencyKey: key("pub") }));
+    for (const status of ["queued", "live"]) {
+      assert.equal((await listingOf(first.listingId)).status, status);
+      const refused = await save("1");
+      assert.equal(refused.ok, false);
+      assert.equal(!refused.ok && refused.error, "listing_conflict");
+      assert.equal(Number((await listingOf(first.listingId)).sellingPrice), 349);
+      if (status === "queued") await runSandbox();
+    }
+  });
+
+  it("a wizard save keeps the mapping's own marketplace SKU, and waits for a retried update", async () => {
+    await as("admin");
+    const p = await createProduct("KEEPSKU");
+    const save = (externalSku: string) =>
+      integrations.saveListingDraftAction({
+        connectionId: sandboxConnectionId,
+        productId: p.id,
+        externalSku,
+        title: "Kept SKU Tee",
+        sellingPrice: "399",
+        mrp: "499",
+        currency: "INR",
+        attributes: { productType: "SHIRT", hsn: "6109" },
+      });
+    const listing = ok(await save(`${p.sku}-OLD`));
+    // A failed update leaves "error" on a listing that is still live.
+    await asOwner((sql) => sql`update public.channel_listings set status = 'error' where id = ${listing.listingId}`);
+    ok(await save(p.sku));
+    const mapping = (await marketplace.listSkuMappings(sandboxConnectionId)).find((m) => m.id === listing.skuMappingId);
+    assert.equal(mapping?.externalSku, `${p.sku}-OLD`);
+
+    await asOwner((sql) => sql`
+      insert into public.sync_jobs (tenant_id, channel_connection_id, listing_id, job_type, idempotency_key)
+      select tenant_id, channel_connection_id, id, 'listing_update', ${key("retry")} from public.channel_listings where id = ${listing.listingId}`);
+    const refused = await save(p.sku);
+    assert.equal(!refused.ok && refused.error, "listing_conflict");
+    await asOwner((sql) => sql`delete from public.sync_jobs where listing_id = ${listing.listingId}`);
   });
 
   it("sandbox Action Required: missing Product Type / gated brand keep the listing in an error state with issues", async () => {

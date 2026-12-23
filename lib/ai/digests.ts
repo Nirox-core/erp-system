@@ -12,7 +12,7 @@ import { withSessionTenant, type DbTx } from "@/lib/db/pool";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 
 import { digestContract } from "./contracts";
-import { digestNarrative, type DigestSummary } from "./digest-text";
+import { digestNarrative, readDigestSummary } from "./digest-text";
 import type { DigestDto, DigestResult } from "./dto";
 import { AI_ERROR_CODES, AiError } from "./errors";
 import { generateStructured } from "./provider";
@@ -35,11 +35,10 @@ type DigestRow = {
 export const DIGEST_COLUMNS = sql`d.id, d.kind, d.digest_date::text as digest_date, d.updated_at, d.summary, d.findings_count, d.narrative, d.source, d.provider, d.model, d.sandbox`;
 
 export function toDigestDto(r: DigestRow): DigestDto {
-  const raw = camelizeKeys(r.summary) as Partial<DigestSummary>;
-  const summary: DigestSummary = { windowDays: raw.windowDays ?? 30, currency: raw.currency ?? "", findings: raw.findings ?? [] };
+  const { summary, failed } = readDigestSummary(camelizeKeys(r.summary));
   return {
-    id: r.id, kind: r.kind, digestDate: r.digest_date, updatedAt: toIso(r.updated_at), summary, findingsCount: r.findings_count,
-    narrative: r.narrative ?? digestNarrative(summary), source: r.source, provider: r.provider as AiProviderId | null, model: r.model, sandbox: r.sandbox,
+    id: r.id, kind: r.kind, digestDate: r.digest_date, updatedAt: toIso(r.updated_at), summary, failed, findingsCount: r.findings_count,
+    narrative: failed ? "" : r.narrative ?? digestNarrative(summary), source: r.source, provider: r.provider as AiProviderId | null, model: r.model, sandbox: r.sandbox,
   };
 }
 
@@ -62,6 +61,7 @@ function digestFacts(d: DigestDto): string {
  * provider or a trustworthy answer, the digest keeps its computed wording and `textIssue` says why.
  */
 export async function generateDigest(session: TenantSession, input: { kind: DigestKind; refresh: boolean; notify: boolean }): Promise<DigestResult> {
+  const startedAt = Date.now();
   const built = await withSessionTenant(session, async (tx) => {
     const r = (await tx.execute<{ r: { digest_id: string; cached: boolean; findings: number } }>(
       sql`select app.rpc_ai_digest_build(${input.kind}, ${input.refresh}, ${input.notify}) as r`))[0]?.r;
@@ -78,7 +78,7 @@ export async function generateDigest(session: TenantSession, input: { kind: Dige
   if (digest.source === "ai" || digest.findingsCount === 0) return { digest, cached, textIssue: null };
 
   try {
-    const route = routeFor("digest", built.tenant.sandboxMode);
+    const route = routeFor("digest", built.tenant.sandboxMode, startedAt);
     const facts = digestFacts(digest);
     // Keyed to this version of the findings, so two open tabs cannot both pay for it.
     const key = `digest:${digest.id}:${Date.parse(digest.updatedAt)}`;

@@ -59,6 +59,7 @@ const snakeKeys = (o: object) => Object.fromEntries(Object.entries(o).map(([k, v
 export type ForecastRequest = { horizonDays: number; safetyDays: number; productIds?: string[]; explain: boolean; requestKey: string };
 
 export async function createForecastRun(session: TenantSession, input: ForecastRequest): Promise<ForecastResult> {
+  const startedAt = Date.now();
   const { facts, tenant } = await withSessionTenant(session, async (tx) => {
     const p = { horizon_days: input.horizonDays, product_ids: input.productIds ?? null, limit: input.productIds?.length ?? 200 };
     const rows = await tx.execute<{ r: unknown }>(sql`select app.rpc_ai_forecast_inputs(${JSON.stringify(p)}::jsonb) as r`);
@@ -90,7 +91,7 @@ export async function createForecastRun(session: TenantSession, input: ForecastR
   const explained = items.filter((i) => parseUnits(i.recommendedQty) > UNITS.ZERO).slice(0, EXPLAINED_SKUS);
   if (input.explain && explained.length > 0) {
     try {
-      const route = routeFor("forecast", tenant.sandboxMode);
+      const route = routeFor("forecast", tenant.sandboxMode, startedAt);
       const run = await withAiCredits(session, { feature: "forecast", key: input.requestKey, route, metadata: { skus: items.length } }, async (settle) => {
         // Supplier names and prices stay here: the reasons do not need them.
         const perSku = new Map(explained.map((i) => [i.sku, JSON.stringify({

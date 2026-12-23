@@ -7,6 +7,12 @@ export type DigestFinding = {
 };
 export type DigestSummary = { windowDays: number; currency: string; findings: DigestFinding[] };
 
+/** Reads a stored summary. `error` is written when the scheduled check itself failed: no findings, but no all-clear either. */
+export function readDigestSummary(stored: unknown): { summary: DigestSummary; failed: boolean } {
+  const raw = (stored ?? {}) as Partial<DigestSummary> & { error?: string | null };
+  return { summary: { windowDays: raw.windowDays ?? 30, currency: raw.currency ?? "", findings: raw.findings ?? [] }, failed: Boolean(raw.error) };
+}
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function sentence(f: DigestFinding): string {

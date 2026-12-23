@@ -293,6 +293,8 @@ test("deep links: exact drawer params and the same-origin rule", () => {
   assert.equal(DEEP_LINKS.crmDeal("abc"), "/crm/deals?deal=abc");
   assert.equal(listLink("order.created", "flipkart"), "/orders?channel=flipkart");
   assert.equal(listLink("order.created", "bad channel"), "/orders");
+  assert.equal(listLink("ai.digest_ready"), "/ai/digests");
+  for (const good of ["/ai/digests", "/ai/digests?kind=weekly"]) assert.equal(isSafeDeepLink(good), true, good);
   for (const bad of ["//evil.example", "https://evil.example", "javascript:alert(1)", "/orders?x=<script>", "/" + "a".repeat(300)]) {
     assert.equal(isSafeDeepLink(bad), false, bad);
   }

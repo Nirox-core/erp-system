@@ -27,9 +27,15 @@ export function comparePrice(billed: string, previous: string, against: PriceCom
   };
 }
 
-function similar(a: string, b: string): boolean {
-  const x = new Set(norm(a).split(" ").filter((w) => w.length > 1));
-  const y = new Set(norm(b).split(" ").filter((w) => w.length > 1));
+const words = (normalised: string): ReadonlySet<string> => new Set(normalised.split(" ").filter((w) => w.length > 1));
+/** Comparison forms of a product, worked out once per bill: a long bill meets thousands of products. */
+type Indexed = { product: BillProduct; sku: string; barcode: string; name: string; words: ReadonlySet<string> };
+const indexed = (product: BillProduct): Indexed => {
+  const name = norm(product.name);
+  return { product, sku: code(product.sku), barcode: code(product.barcode), name, words: words(name) };
+};
+
+function similar(x: ReadonlySet<string>, y: ReadonlySet<string>): boolean {
   if (x.size < 2 || y.size < 2) return false;
   const shared = [...x].filter((w) => y.has(w)).length;
   return shared * 10 >= Math.min(x.size, y.size) * 8 && shared * 10 >= Math.max(x.size, y.size) * 5;
@@ -38,21 +44,23 @@ function similar(a: string, b: string): boolean {
 /** Only an unambiguous hit counts; two candidates leave the line for a person to match. */
 const only = <T>(found: T[]): T | null => (found.length === 1 ? found[0] : null);
 
-function findMatch(line: BillLine, products: readonly BillProduct[], links: readonly SupplierLink[]): { product: BillProduct; by: BillMatch["by"] } | null {
+function findMatch(line: BillLine, products: readonly Indexed[], links: readonly SupplierLink[]): { product: BillProduct; by: BillMatch["by"] } | null {
   const ref = code(line.sku);
   if (ref) {
     const link = only(links.filter((l) => code(l.supplierSku) === ref));
-    const linked = link && products.find((p) => p.productId === link.productId);
-    if (linked) return { product: linked, by: "supplier_sku" };
-    const bySku = only(products.filter((p) => code(p.sku) === ref));
-    if (bySku) return { product: bySku, by: "sku" };
-    const byBarcode = only(products.filter((p) => code(p.barcode) === ref));
-    if (byBarcode) return { product: byBarcode, by: "barcode" };
+    const linked = link && products.find((p) => p.product.productId === link.productId);
+    if (linked) return { product: linked.product, by: "supplier_sku" };
+    const bySku = only(products.filter((p) => p.sku === ref));
+    if (bySku) return { product: bySku.product, by: "sku" };
+    const byBarcode = only(products.filter((p) => p.barcode === ref));
+    if (byBarcode) return { product: byBarcode.product, by: "barcode" };
   }
-  const byName = only(products.filter((p) => norm(p.name) === norm(line.description)));
-  if (byName) return { product: byName, by: "name" };
-  const close = only(products.filter((p) => similar(p.name, line.description)));
-  return close ? { product: close, by: "similar_name" } : null;
+  const description = norm(line.description);
+  const byName = only(products.filter((p) => p.name === description));
+  if (byName) return { product: byName.product, by: "name" };
+  const described = words(description);
+  const close = only(products.filter((p) => similar(p.words, described)));
+  return close ? { product: close.product, by: "similar_name" } : null;
 }
 
 export function matchBill(
@@ -61,11 +69,12 @@ export function matchBill(
   links: readonly SupplierLink[],
   currencies: { bill: string; base: string; supplier: string | null }
 ): { lines: MatchedBillLine[]; linesTotal: string; subtotalMatches: boolean | null } {
+  const catalog = products.map(indexed);
   const used = new Set<string>();
   const lines = bill.lines.map((line, i): MatchedBillLine => {
     const total = lineGross(parseUnits(line.quantity), parseUnits(line.unitPrice), 2);
     const row = { ...line, lineNo: i + 1, lineTotal: formatUnits(total, 2) };
-    const hit = findMatch(line, products, links);
+    const hit = findMatch(line, catalog, links);
     if (!hit) return { ...row, match: null, unmatchedReason: "no_match", priceChecks: [], priceIncrease: false };
     // A combo is assembled here, never bought.
     if (hit.product.isBundle) return { ...row, match: null, unmatchedReason: "bundle", priceChecks: [], priceIncrease: false };

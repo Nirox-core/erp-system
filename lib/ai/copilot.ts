@@ -144,6 +144,7 @@ async function explain(
 }
 
 export async function askCopilot(session: TenantSession, input: { question: string; conversationId: string | null; requestKey: string }): Promise<CopilotAnswer> {
+  const startedAt = Date.now();
   const { question, conversationId, requestKey } = input;
   const start = await withSessionTenant(session, async (tx) => {
     const previous = await findAnswer(tx, { requestKey });
@@ -151,7 +152,7 @@ export async function askCopilot(session: TenantSession, input: { question: stri
     return { previous: null, tenant: await loadTenantAi(tx), history: conversationId ? await loadHistory(tx, conversationId) : [] };
   });
   if (start.previous) return { ...start.previous, creditsRemaining: null, replayed: true };
-  const route = routeFor("copilot_sql", start.tenant.sandboxMode);
+  const route = routeFor("copilot_sql", start.tenant.sandboxMode, startedAt);
 
   return withAiCredits(session, { feature: "copilot", key: requestKey, route }, async (settle, usageId) => {
     const usage: AiUsage = { inputTokens: 0, outputTokens: 0 };

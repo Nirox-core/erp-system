@@ -7,9 +7,10 @@ import { sniffBill } from "../../lib/ai/bill-file.ts";
 import { comparePrice, matchBill } from "../../lib/ai/bill-match.ts";
 import { ALL_CONTRACTS, billContract, copilotExplainContract, copilotPlanContract, digestContract, listingContract } from "../../lib/ai/contracts.ts";
 import { aiResultCsv } from "../../lib/ai/csv.ts";
-import { digestNarrative } from "../../lib/ai/digest-text.ts";
+import { digestNarrative, readDigestSummary } from "../../lib/ai/digest-text.ts";
 import { AiError } from "../../lib/ai/errors.ts";
 import { forecastItem, runForecast } from "../../lib/ai/forecast-core.ts";
+import { AI_REQUEST_BUDGET_MS, AiProviderFailure } from "../../adapters/ai/types.ts";
 import { DEFAULT_MODELS, describeAiRouting, generateStructured, resolveAiRoute, TASK_ROUTING } from "../../lib/ai/provider.ts";
 import { describeResult, inventedNumbers, inventedNumbersInFacts, resolveChart, roundDecimal } from "../../lib/ai/result.ts";
 import { BILL_MAX_BYTES, copilotAskSchema, forecastDraftPoSchema } from "../../lib/ai/schemas.ts";
@@ -96,7 +97,15 @@ describe("SQL guard", () => {
     for (const sql of [
       "SELECT tenant_id FROM v_sku_profitability", "SELECT * FROM v_sku_profitability", "SELECT s.* FROM v_sku_profitability s", "SELECT v_sku_profitability FROM v_sku_profitability",
       "SELECT (s).tenant_id FROM v_sku_profitability s", "SELECT sku FROM v_sku_profitability WHERE tenant_id = 'x'", 'SELECT "tenant_id" FROM v_sku_profitability', "SELECT ctid FROM v_sku_profitability",
+      // A table alias that Postgres would read as the whole row, tenant_id included.
+      "SELECT CAST(column AS text) AS x FROM v_inventory_velocity AS column CROSS JOIN (SELECT available_qty + 0 FROM v_inventory_velocity LIMIT 1) AS z",
+      "SELECT sku AS v FROM v_inventory_velocity AS v ORDER BY CASE WHEN CAST(v AS text) LIKE '%19%' THEN sku ELSE name END",
+      "SELECT lower(sku) AS v, count(*) AS n FROM v_inventory_velocity AS v GROUP BY lower(CAST(v AS text))",
+      "SELECT sku AS v FROM v_inventory_velocity AS v ORDER BY (SELECT max(CAST(v AS text)) FROM v_inventory_velocity)",
     ]) refuse(sql);
+    // Output names stay usable where Postgres takes them: alone.
+    pass("SELECT carrier AS c, SUM(variance) AS total FROM v_freight_variances GROUP BY c ORDER BY total DESC, c");
+    pass("SELECT sku AS label FROM v_sku_profitability UNION SELECT channel AS label FROM v_channel_rto_metrics ORDER BY label");
   });
 
   it("survives malformed and oversized input", () => {
@@ -219,6 +228,55 @@ describe("Claude 5.6 handling", () => {
   });
 });
 
+describe("request time budget", () => {
+  const routeWith = (generate, left) => ({ adapter: { providerId: "anthropic", generate }, provider: "anthropic", model: "m", tier: "light", sandbox: false, deadline: Date.now() + left });
+  const pagesDir = new URL("../../app/(dashboard)/", import.meta.url);
+
+  it("stays well below the maxDuration of every screen that runs an AI action", () => {
+    assert.ok(AI_REQUEST_BUDGET_MS <= 45_000);
+    for (const file of ["layout.tsx", "ai/page.tsx", "ai/digests/page.tsx", "ai/usage/page.tsx", "dashboard/page.tsx", "integrations/listings/page.tsx", "procurement/(orders)/page.tsx"]) {
+      const seconds = Number(/export const maxDuration = (\d+);/.exec(readFileSync(new URL(file, pagesDir), "utf8"))?.[1]);
+      assert.ok(seconds * 1000 - AI_REQUEST_BUDGET_MS >= 15_000, `${file}: ${seconds}`);
+    }
+    const route = resolveAiRoute("bill_ocr", { tenantSandbox: false, env: live });
+    assert.ok(Math.abs(route.deadline - Date.now() - AI_REQUEST_BUDGET_MS) < 2_000);
+    // Queries that ran before the route was chosen count too.
+    assert.equal(resolveAiRoute("forecast", { tenantSandbox: true, env: {}, startedAt: 1_000 }).deadline, 1_000 + AI_REQUEST_BUDGET_MS);
+  });
+
+  it("cuts off a slow provider as OM093 timeout, once, and aborts the call", async () => {
+    const signals = [];
+    const started = Date.now();
+    // Never settles and ignores the signal, like an SDK waiting between its own retries.
+    const route = routeWith((req) => { signals.push(req.signal); return new Promise(() => {}); }, 80);
+    await assert.rejects(generateStructured(route, "forecast", digestContract, ask), failsWith("OM093", "timeout"));
+    assert.ok(Date.now() - started < 2_000);
+    assert.deepEqual(signals.map((s) => s.aborted), [true]);
+  });
+
+  it("shares the budget between calls: a resend gets only what is left", async () => {
+    let calls = 0;
+    const route = routeWith(async () => {
+      calls += 1;
+      if (calls > 1) return new Promise(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      throw new AiProviderFailure("invalid_output", { inputTokens: 9, outputTokens: 1 });
+    }, 150);
+    const started = Date.now();
+    await assert.rejects(generateStructured(route, "digest", digestContract, ask), (err) => failsWith("OM093", "timeout")(err) && err.usage.inputTokens === 9);
+    assert.equal(calls, 2);
+    assert.ok(Date.now() - started < 1_000);
+    await assert.rejects(generateStructured(route, "digest", digestContract, ask), failsWith("OM093", "timeout"));
+    assert.equal(calls, 2, "no call is started once the time is up");
+  });
+
+  it("a stalled Claude request maps to the same timeout", async () => {
+    const stalled = (_url, init) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)));
+    const route = { ...resolveAiRoute("digest", { tenantSandbox: false, env: live, fetch: stalled }), deadline: Date.now() + 80 };
+    await assert.rejects(generateStructured(route, "digest", digestContract, ask), failsWith("OM093", "timeout"));
+  });
+});
+
 describe("other providers", () => {
   const gemini = (finishReason, text) => ({ candidates: [{ finishReason, content: { parts: [{ text: "thinking", thought: true }, { text }] } }], usageMetadata: { promptTokenCount: 7, candidatesTokenCount: 3 } });
   const openai = (status, content, extra = {}) => ({ status, model: "gpt-6.2-sol", output: [{ type: "reasoning" }, { type: "message", content }], usage: { input_tokens: 5, output_tokens: 2 }, ...extra });
@@ -334,6 +392,9 @@ describe("sandbox simulator", () => {
   });
 
   it("honours its triggers", async () => {
+    // "lose" must not fall through to the list of best sellers.
+    for (const q of ["Which SKUs lose money?", "Which SKUs are losing money after cost and freight?", "Biggest losses?", "Which SKUs lost money?"]) assert.match((await plan(q)).sql, /net_profit_30d < 0/);
+    assert.doesNotMatch((await plan("Closest margin by SKU")).sql, /net_profit_30d < 0/);
     await assert.rejects(plan("[sandbox:error] x"), { reason: "unavailable" });
     await assert.rejects(plan("[sandbox:schema] x"), { reason: "schema_enforcement_failed" });
     assert.equal(guardSql((await plan("[sandbox:bad-sql] profit")).sql, AI_VIEW_NAMES).ok, false);
@@ -440,6 +501,15 @@ describe("demand forecast", () => {
     const { items, totals } = runForecast([{ ...base, sku: "OK", available: "900" }, { ...base, sku: "OUT", available: "0" }], opts);
     assert.deepEqual(items.map((i) => i.sku), ["OUT", "OK"]);
     assert.deepEqual(totals, { skus: 2, toOrder: 1, out: 1, critical: 0, soon: 0 });
+  });
+});
+
+describe("stored digest", () => {
+  it("a failed scheduled check is not read as an all-clear", () => {
+    assert.deepEqual(readDigestSummary({ findings: [], error: "40P01" }), { summary: { windowDays: 30, currency: "", findings: [] }, failed: true });
+    assert.equal(readDigestSummary({ windowDays: 30, currency: "INR", findings: [] }).failed, false);
+    // The row the cron job writes when a workspace's digest fails.
+    assert.match(migration, /jsonb_build_object\('findings', '\[\]'::jsonb, 'error', SQLSTATE\)/);
   });
 });
 

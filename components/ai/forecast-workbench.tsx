@@ -18,7 +18,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { AiTextIssue, ForecastRunDto, ForecastRunListItem } from "@/lib/ai/dto";
-import type { ForecastItem, ForecastUrgency } from "@/lib/ai/forecast-core";
+import { forecastNote, forecastSummary, type ForecastItem, type ForecastUrgency } from "@/lib/ai/forecast-core";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
 import { UNITS, parseUnits } from "@/lib/money/decimal";
@@ -31,6 +31,8 @@ import { useAiRequest } from "./use-ai-request";
 
 const URGENCY_TONE = { out: "danger", critical: "danger", soon: "warning", ok: "success", idle: "neutral" } as const satisfies Record<ForecastUrgency, string>;
 const URGENCY_RANK: Record<ForecastUrgency, number> = { out: 0, critical: 1, soon: 2, ok: 3, idle: 4 };
+/** In a model's run, text that is word for word ours was not written by it. Simulated runs echo our text and carry their own label. */
+const mixed = (run: ForecastRunDto) => run.provider !== null && !run.sandbox;
 /** Sorting only; every figure on screen is the exact decimal. */
 const num = (v: string | null) => (v === null ? Number.POSITIVE_INFINITY : Number(v));
 const RIGHT = new Set(["available", "incoming", "inDraft", "dailyRate", "daysOfCover", "leadTimeDays", "recommendedQty"]);
@@ -158,7 +160,12 @@ export function ForecastWorkbench({
             <Stat label={t("forecast.statCritical")} value={formatNumber(run.totals.critical, locale)} />
             <Stat label={t("forecast.statSkus")} value={formatNumber(run.totals.skus, locale)} />
           </dl>
-          {run.narrative ? <p className="max-w-prose whitespace-pre-wrap text-sm leading-relaxed">{run.narrative}</p> : null}
+          {run.narrative ? (
+            <div className="space-y-1">
+              {mixed(run) && run.narrative === forecastSummary(run.totals, run) ? <AiSourceBadges sandbox={false} computed /> : null}
+              <p className="max-w-prose whitespace-pre-wrap text-sm leading-relaxed tabular-nums">{run.narrative}</p>
+            </div>
+          ) : null}
           <TextIssueNote issue={issue?.runId === run.id ? issue.issue : null} />
 
           {grouped.groups.length > 0 || grouped.unassigned > 0 || run.draftPurchaseOrderIds.length > 0 ? (
@@ -181,7 +188,7 @@ export function ForecastWorkbench({
               {grouped.unassigned > 0 ? (
                 <p className="text-xs tabular-nums text-muted-foreground">
                   {t("po.unassigned", { count: grouped.unassigned })}{" "}
-                  <Link href="/procurement/suppliers" className="font-medium text-foreground underline underline-offset-2">{t("po.openSuppliers")}</Link>
+                  <Link href="/procurement/suppliers" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-2">{t("po.openSuppliers")}</Link>
                 </p>
               ) : null}
               {run.draftPurchaseOrderIds.length > 0 ? (
@@ -260,8 +267,13 @@ function ForecastTable({ run }: { run: ForecastRunDto }) {
         </span>
       ),
     },
-    { id: "explanation", accessorFn: (i) => i.explanation, header: t("forecast.colWhy"), enableSorting: false, cell: ({ row: { original: i } }) => <span className="block min-w-72 max-w-md whitespace-normal text-xs text-muted-foreground">{i.explanation}</span> },
-  ], [locale, t]);
+    { id: "explanation", accessorFn: (i) => i.explanation, header: t("forecast.colWhy"), enableSorting: false, cell: ({ row: { original: i } }) => (
+      <span className="block min-w-72 max-w-md space-y-1 whitespace-normal text-xs text-muted-foreground">
+        {mixed(run) && i.explanation === forecastNote(i, run) ? <AiSourceBadges sandbox={false} computed /> : null}
+        <span className="block">{i.explanation}</span>
+      </span>
+    ) },
+  ], [locale, run, t]);
 
   const table = useReactTable({
     data, columns, state: { sorting, globalFilter: filter }, onSortingChange: setSorting, onGlobalFilterChange: setFilter, getRowId: (i) => i.productId,

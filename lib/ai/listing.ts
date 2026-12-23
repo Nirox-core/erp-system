@@ -37,6 +37,7 @@ Rules:
 
 /** Draft only: nothing is saved or sent to a marketplace. The listing drawer publishes after a person reviews it. */
 export async function optimizeListing(session: TenantSession, input: { productId: string; marketplace: ListingMarketplace; note: string; requestKey: string }): Promise<ListingDraftDto> {
+  const startedAt = Date.now();
   const { product, tenant } = await withSessionTenant(session, async (tx) => {
     // No cost column: this text goes to an outside provider and into public listings.
     const rows = await tx.execute<Record<string, unknown>>(sql`
@@ -52,7 +53,7 @@ export async function optimizeListing(session: TenantSession, input: { productId
   const fields = CONNECTORS[connectorId].attributes.filter((a) => a.kind !== "boolean");
   const catalog: Record<string, string | null> = { hsn: product.hsnSac, brand: product.brand, vendor: product.brand, category: product.category, gtin: product.barcode };
 
-  const route = routeFor("listing", tenant.sandboxMode);
+  const route = routeFor("listing", tenant.sandboxMode, startedAt);
   return withAiCredits(session, { feature: "listing_optimizer", key: input.requestKey, route, metadata: { marketplace: input.marketplace } }, async (settle) => {
     const facts = {
       name: product.name, brand: product.brand, category: product.category, description: product.description?.slice(0, 4000) ?? null, hsn: product.hsnSac, barcode: product.barcode, unit: product.uom,

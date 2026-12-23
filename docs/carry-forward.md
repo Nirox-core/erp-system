@@ -156,27 +156,37 @@
 - [Due: Launch] [From: Phase 8 Part 1] Require a second factor (AAL2) for `/admin` mutations and support sessions.
 - [Due: Launch] [From: Phase 8 Part 1] MRR counts list prices of active Razorpay / Stripe subscriptions; include discounts, annual billing and currency conversion once live billing data exists.
 
-## Before / During Phase 9
-- [Due: Phase 9 | Launch] [From: Phase 8] Suppliers list: add a per-supplier open AP (balance due) aggregate column.
-- [Due: Phase 9 | Launch] [From: Phase 8] `recordFreightBillAction` has no UI; add a manual carrier-bill entry form (today bills arrive by CSV or the sandbox simulator).
-- [Due: Phase 9 | Launch] [From: Phase 8] `/admin`: list support sessions and end one from another device (`listImpersonationSessions` has no screen), and add per-workspace feature-flag overrides to the flags page.
-- [Due: Phase 9 | Launch] [From: Phase 8] Add a supplier-to-product link editor (the single-supplier risk check only sees links written through the API), and search / paginate the PO supplier picker beyond 100.
-- [Due: Phase 9 | Launch] [From: Phase 8] A prepayment on a cancelled purchase order disappears from payables (negative balance is hidden); show supplier credits or require the payment to be voided before cancelling.
-- [Due: Phase 9 | Launch] [From: Phase 8] A user whose active workspace is suspended falls back to another membership, so a stale tab can submit into it (support-session start / stop already reloads other tabs); send the rendered tenant id with mutations and reject a mismatch.
-- [Due: Phase 9 | Launch] [From: Phase 8] A suspended user cannot see pending invitations to other workspaces (the suspended notice replaces onboarding).
-- [Due: Phase 9 | Launch] [From: Phase 8] Procurement / reconciliation polish: confirm before deleting a draft PO, warn that Send ignores unsaved edits, show the freight credit for every resolution that records one, 44px targets and `inputMode` on remaining fields, empty states, drawer padding / scroll consistency.
-- [Due: Phase 9 | Launch] [From: Phase 8] i18n: localize MRR / ARR / kg labels and the "from the API" copy in Phase 8 screens, and stop sending staff-only `admin` messages to public pages.
-- [Due: Phase 9 | Launch] [From: Phase 8] The freight drawer shows the provider code when a shipment has no carrier name.
-- [Due: Phase 9 | Launch] [From: Phase 8] The support-session tab reloads at expiry without warning (unsaved input is lost, and a badly fast client clock reloads every 30s); show a "session ends soon" notice.
-- [Due: Phase 9 | Launch] [From: Phase 8] CSV rejection messages for whole-row errors read "Row 2, row: ..."; drop the field name when it is `row`.
+## From Phase 8
+- [Due: Launch] [From: Phase 8] Suppliers list: add a per-supplier open AP (balance due) aggregate column.
+- [Due: Launch] [From: Phase 8] `recordFreightBillAction` has no UI; add a manual carrier-bill entry form (today bills arrive by CSV or the sandbox simulator).
+- [Due: Launch] [From: Phase 8] `/admin`: list support sessions and end one from another device (`listImpersonationSessions` has no screen), and add per-workspace feature-flag overrides to the flags page.
+- [Due: Launch] [From: Phase 8] Add a supplier-to-product link editor (the single-supplier risk check only sees links written through the API), and search / paginate the PO supplier picker beyond 100.
+- [Due: Launch] [From: Phase 8] A prepayment on a cancelled purchase order disappears from payables (negative balance is hidden); show supplier credits or require the payment to be voided before cancelling.
+- [Due: Launch] [From: Phase 8] A user whose active workspace is suspended falls back to another membership, so a stale tab can submit into it (support-session start / stop already reloads other tabs); send the rendered tenant id with mutations and reject a mismatch.
+- [Due: Launch] [From: Phase 8] A suspended user cannot see pending invitations to other workspaces (the suspended notice replaces onboarding).
+- [Due: Launch] [From: Phase 8] Procurement / reconciliation polish: confirm before deleting a draft PO, warn that Send ignores unsaved edits, show the freight credit for every resolution that records one, 44px targets and `inputMode` on remaining fields, empty states, drawer padding / scroll consistency.
+- [Due: Launch] [From: Phase 8] i18n: localize MRR / ARR / kg labels and the "from the API" copy in Phase 8 screens, and stop sending staff-only `admin` messages to public pages.
+- [Due: Launch] [From: Phase 8] The freight drawer shows the provider code when a shipment has no carrier name.
+- [Due: Launch] [From: Phase 8] The support-session tab reloads at expiry without warning (unsaved input is lost, and a badly fast client clock reloads every 30s); show a "session ends soon" notice.
+- [Due: Launch] [From: Phase 8] CSV rejection messages for whole-row errors read "Row 2, row: ..."; drop the field name when it is `row`.
 
-## From Phase 9 Part 1
+## From Phase 9
 - [Due: Launch] [From: Phase 9 Part 1] KNOWN BOUNDARY: live Anthropic, Gemini and OpenAI calls are tested only against stubbed responses; run each task once with real keys (structured output, refusal fallback, PDF bills, retention error) before setting `AI_LIVE_ENABLED=true`.
 - [Due: Launch] [From: Phase 9 Part 1] Production setup: set the `ai_login` password and `AI_READONLY_DATABASE_URL`, and check the Anthropic organisation has 30-day retention (`claude-opus-5-6` needs it).
 - [Due: Launch] [From: Phase 9 Part 1] Live AI sends SKU, customer and quote names from query results to the chosen provider; name it in the privacy policy / DPA and add a per-workspace opt-out.
-- [Due: Phase 9 Part 2] [From: Phase 9 Part 1] Pages that call the AI actions need `export const maxDuration`, must show `sandbox`, `textIssue` and `answerSource`, and must link `ai.digest_ready` to the digest (it opens `/dashboard` today).
-- [Due: Phase 9 Part 2] [From: Phase 9 Part 1] Credit balance and usage screen (`getAiUsageOverview`), AI columns and the credit-grant dialog in `/admin` have no UI yet.
 - [Due: Launch] [From: Phase 9 Part 1] AI wording is English only; pass the user's locale to the prompts and the computed texts.
 - [Due: Launch] [From: Phase 9 Part 1] Scheduled digests are daily and computed only; add a weekly schedule and per-workspace opt-in for AI wording if merchants want it.
 - [Due: Launch] [From: Phase 9 Part 1] `npm audit` reports 3 high findings in existing dependencies (`drizzle-orm` <0.45.2 identifier escaping, `zod` <4.6.6 memory use on oversized collections, `postcss` inside `next` 15); each fix is a breaking upgrade, so do them as their own task.
 - [Due: Launch] [From: Phase 9 Part 1] The older integration suites do not call `wakeDatabase` before warming their pools, so they can still fail with CONNECT_TIMEOUT on Windows Docker when memory is short.
+- [Due: Launch] [From: Phase 9] Listings have no fields for the AI bullets, description and search terms, so the wizard only offers to copy them; store them with the listing draft and send them on publish.
+- [Due: Launch] [From: Phase 9] `adminGrantAiCreditsAction` has no idempotency key: after a lost reply the form asks staff to check the action log before trying again. Add a request key to the RPC.
+- [Due: Launch] [From: Phase 9] A forecast, listing draft or bill scan whose reply is lost is charged but cannot be shown again by its request key (only Copilot answers replay; a forecast is still in "Past forecasts"). Add a re-fetch by request key.
+- [Due: Launch] [From: Phase 9] `textIssue` (why the AI wording is missing) is shown once and not stored; save it with digests and forecasts, and add it to Copilot answers, which only say "Computed".
+- [Due: Launch] [From: Phase 9] Live AI calls run inside the request and share one 45 s budget (`AI_REQUEST_BUDGET_MS`), so a large bill or forecast can end as a refunded timeout; move long calls to background jobs.
+- [Due: Launch] [From: Phase 9] Listing compliance messages in `adapters/marketplace/compliance.ts` are fixed English text; add `marketplace.issues.*` message keys and translate them by code.
+- [Due: Launch] [From: Phase 9] Prefill the listing wizard from an existing unpublished listing, or warn before replacing it; publishing over an existing draft shows only "Queued".
+- [Due: Launch] [From: Phase 9] `updateListingAction` accepts an edit while a retried `listing_update` job is queued or running, so the new price can be stored but not sent; add the job check from `saveListingDraftAction`.
+- [Due: Launch] [From: Phase 9] `deleteSkuMappingAction` locks the mapping before the listing (a finishing sync job locks them the other way round) and can deadlock; lock the listing first.
+- [Due: Launch] [From: Phase 9] In `components/procurement/po-drawer.tsx`, clear the old success notice before the local form checks too.
+- [Due: Launch] [From: Phase 9] Status labels are looked up with a type cast, so a missing message key is found only on screen; add a unit test that checks every status list against `messages/en.json`.
+- [Due: Launch] [From: Phase 9] Split `components/procurement/po-drawer.tsx` (form, bill scan, payments, transitions) into smaller components.

@@ -416,6 +416,8 @@ export async function saveSkuMappingAction(
     const data = await withTenant(async (tx) => {
       await requireRoleLocked(tx, WRITERS);
       if (v.mappingId) {
+        // Listing first, then mapping: the order in which a finishing sync job locks them.
+        await tx.execute(sql`select id from public.channel_listings where sku_mapping_id = ${v.mappingId}::uuid for update`);
         const prev = await tx.execute<{
           external_sku: string;
           external_listing_id: string | null;
@@ -524,7 +526,7 @@ export async function deleteSkuMappingAction(input: z.input<typeof skuMappingDel
 // ---------------------------------------------------------------------------
 // Listings
 // ---------------------------------------------------------------------------
-/** Listing wizard save: reuses the product's mapping on this connection or creates one. */
+/** Listing wizard save: reuses the product's mapping and unpublished listing on this connection, or creates them. */
 export async function saveListingDraftAction(
   input: z.input<typeof listingDraftSchema>
 ): Promise<ActionResultWith<ListingMutationResult>> {
@@ -536,13 +538,35 @@ export async function saveListingDraftAction(
   try {
     const data = await withTenant(async (tx) => {
       await requireRoleLocked(tx, WRITERS);
-      const existing = await tx.execute<{ id: string; external_sku: string }>(sql`
-        select id, external_sku from public.sku_mappings
+      // One listing per mapping: saving again (a retry, or a reopened wizard) edits the draft. What is queued or live is not touched here.
+      // Listing first, then mapping: the order in which a finishing sync job locks them.
+      const before = (await tx.execute<{ id: string; status: string; title: string | null; selling_price: string | null; mrp: string | null; currency: string | null; attributes: Record<string, unknown> }>(sql`
+        select id, status, title, selling_price::text as selling_price, mrp::text as mrp, currency, attributes
+        from public.channel_listings
+        where channel_connection_id = ${v.connectionId}::uuid and product_id = ${v.productId}::uuid
+        for update`))[0];
+      const existing = await tx.execute<{ id: string; external_sku: string; buffer_stock: number | null; max_listing_qty: number | null }>(sql`
+        select id, external_sku, buffer_stock, max_listing_qty from public.sku_mappings
         where channel_connection_id = ${v.connectionId}::uuid and product_id = ${v.productId}::uuid
         for update`);
-      let mappingId = existing[0]?.id;
-      if (mappingId && existing[0]!.external_sku !== v.externalSku) {
-        await tx.execute(sql`update public.sku_mappings set external_sku = ${v.externalSku} where id = ${mappingId}::uuid`);
+      const mapping = existing[0];
+      let mappingId = mapping?.id;
+      // A retried update runs while the status still says "error", so its job is checked too.
+      const inFlight = before && (await tx.execute(sql`
+        select 1 from public.sync_jobs
+        where listing_id = ${before.id}::uuid and status in ('queued', 'running')
+          and job_type in ('listing_publish', 'listing_update', 'listing_deactivate') limit 1`)).length > 0;
+      if (before && (inFlight || !["draft", "rejected", "error", "inactive"].includes(before.status))) {
+        throw Object.assign(new Error("listing is already queued or live"), { code: "OM031", detail: "listing_active" });
+      }
+      if (mappingId) {
+        // The mapping keeps its marketplace SKU: a listing under it may still be live, and orders are matched by it. It is
+        // changed in the mapping drawer only. A blank buffer or cap keeps the mapping's own.
+        await tx.execute(sql`
+          update public.sku_mappings
+          set buffer_stock = coalesce(${v.bufferStock}::int, buffer_stock),
+              max_listing_qty = coalesce(${v.maxListingQty}::int, max_listing_qty)
+          where id = ${mappingId}::uuid`);
       }
       if (!mappingId) {
         const rows = await tx.execute<{ id: string }>(sql`
@@ -553,7 +577,12 @@ export async function saveListingDraftAction(
         mappingId = rows[0]!.id;
       }
       // product_id / channel_connection_id are re-derived from the mapping by the DB guard.
-      const rows = await tx.execute<{ id: string }>(sql`
+      const rows = await tx.execute<{ id: string }>(before ? sql`
+        update public.channel_listings
+        set title = ${v.title}, selling_price = ${v.sellingPrice}::numeric, mrp = ${v.mrp}::numeric,
+            currency = ${v.currency}, attributes = ${JSON.stringify(v.attributes)}::jsonb
+        where id = ${before.id}::uuid
+        returning id` : sql`
         insert into public.channel_listings (tenant_id, sku_mapping_id, channel_connection_id, product_id, title,
                                              selling_price, mrp, currency, attributes)
         values (app.current_tenant_id(), ${mappingId}::uuid, ${v.connectionId}::uuid, ${v.productId}::uuid, ${v.title},
@@ -564,8 +593,16 @@ export async function saveListingDraftAction(
         action: AUDIT_ACTIONS.marketplaceListingSaved,
         entityType: "channel_listing",
         entityId: listingId,
+        before: mapping && {
+          ...before,
+          external_sku: mapping.external_sku,
+          buffer_stock: mapping.buffer_stock,
+          max_listing_qty: mapping.max_listing_qty,
+        },
         after: {
-          external_sku: v.externalSku,
+          external_sku: mapping?.external_sku ?? v.externalSku,
+          buffer_stock: v.bufferStock ?? mapping?.buffer_stock ?? null,
+          max_listing_qty: v.maxListingQty ?? mapping?.max_listing_qty ?? null,
           title: v.title,
           selling_price: v.sellingPrice,
           mrp: v.mrp,
@@ -574,7 +611,7 @@ export async function saveListingDraftAction(
         },
         metadata: { connection_id: v.connectionId, product_id: v.productId, sku_mapping_id: mappingId },
       });
-      return { listingId, skuMappingId: mappingId };
+      return { listingId, skuMappingId: mappingId, replaced: before !== undefined };
     });
     revalidateIntegrations();
     return { ok: true, data };

@@ -11,7 +11,7 @@ import type { FetchLike } from "../../adapters/ai/http.ts";
 import { createOpenAiAdapter } from "../../adapters/ai/openai.ts";
 import { sandboxAiAdapter } from "../../adapters/ai/sandbox.ts";
 import {
-  AiProviderFailure, type AiDocument, type AiEffort, type AiLiveProviderId, type AiMessage, type AiProviderAdapter, type AiProviderId, type AiRetention, type AiTask, type AiTier,
+  AI_REQUEST_BUDGET_MS, AiProviderFailure, type AiDocument, type AiEffort, type AiLiveProviderId, type AiMessage, type AiProviderAdapter, type AiProviderId, type AiRetention, type AiTask, type AiTier,
 } from "../../adapters/ai/types.ts";
 import type { AiContract } from "./contracts.ts";
 import { AI_ERROR_CODES, AiError } from "./errors.ts";
@@ -19,13 +19,13 @@ import { AI_ERROR_CODES, AiError } from "./errors.ts";
 export type { AiProviderAdapter } from "../../adapters/ai/types.ts";
 export type AiEnv = Readonly<Record<string, string | undefined>>;
 
-export const TASK_ROUTING: Readonly<Record<AiTask, { tier: AiTier; effort: AiEffort; maxOutputTokens: number; timeoutMs: number }>> = {
-  copilot_sql: { tier: "heavy", effort: "medium", maxOutputTokens: 12_000, timeoutMs: 75_000 },
-  copilot_explain: { tier: "heavy", effort: "low", maxOutputTokens: 8_000, timeoutMs: 60_000 },
-  forecast: { tier: "heavy", effort: "medium", maxOutputTokens: 16_000, timeoutMs: 90_000 },
-  digest: { tier: "light", effort: "low", maxOutputTokens: 8_000, timeoutMs: 60_000 },
-  listing: { tier: "light", effort: "low", maxOutputTokens: 10_000, timeoutMs: 60_000 },
-  bill_ocr: { tier: "light", effort: "medium", maxOutputTokens: 16_000, timeoutMs: 90_000 },
+export const TASK_ROUTING: Readonly<Record<AiTask, { tier: AiTier; effort: AiEffort; maxOutputTokens: number }>> = {
+  copilot_sql: { tier: "heavy", effort: "medium", maxOutputTokens: 12_000 },
+  copilot_explain: { tier: "heavy", effort: "low", maxOutputTokens: 8_000 },
+  forecast: { tier: "heavy", effort: "medium", maxOutputTokens: 16_000 },
+  digest: { tier: "light", effort: "low", maxOutputTokens: 8_000 },
+  listing: { tier: "light", effort: "low", maxOutputTokens: 10_000 },
+  bill_ocr: { tier: "light", effort: "medium", maxOutputTokens: 16_000 },
 };
 
 export const DEFAULT_MODELS: Readonly<Record<AiProviderId, Readonly<Record<AiTier, string>>>> = {
@@ -37,7 +37,8 @@ export const DEFAULT_MODELS: Readonly<Record<AiProviderId, Readonly<Record<AiTie
 
 const KEY_ENV: Readonly<Record<AiLiveProviderId, string>> = { anthropic: "ANTHROPIC_API_KEY", gemini: "GEMINI_API_KEY", openai: "OPENAI_API_KEY" };
 
-export type AiRoute = { adapter: AiProviderAdapter; provider: AiProviderId; model: string; tier: AiTier; sandbox: boolean };
+/** `deadline` (epoch ms) is shared by every provider call one request makes; a route is resolved once per request. */
+export type AiRoute = { adapter: AiProviderAdapter; provider: AiProviderId; model: string; tier: AiTier; sandbox: boolean; deadline: number };
 
 function providerFor(tier: AiTier, env: AiEnv): AiProviderId {
   const value = (env[tier === "heavy" ? "AI_HEAVY_PROVIDER" : "AI_LIGHT_PROVIDER"] || env.AI_PROVIDER || "anthropic").trim();
@@ -53,16 +54,17 @@ function modelFor(tier: AiTier, provider: AiProviderId, env: AiEnv): string {
 }
 
 /** Throws OM092 before any credit is reserved when a live call is not allowed. */
-export function resolveAiRoute(task: AiTask, opts: { tenantSandbox: boolean; env: AiEnv; fetch?: FetchLike }): AiRoute {
+export function resolveAiRoute(task: AiTask, opts: { tenantSandbox: boolean; env: AiEnv; fetch?: FetchLike; startedAt?: number }): AiRoute {
   const { tier } = TASK_ROUTING[task];
   const provider = opts.tenantSandbox ? "sandbox" : providerFor(tier, opts.env);
   const model = modelFor(tier, provider, opts.env);
-  if (provider === "sandbox") return { adapter: sandboxAiAdapter, provider, model, tier, sandbox: true };
+  const deadline = (opts.startedAt ?? Date.now()) + AI_REQUEST_BUDGET_MS;
+  if (provider === "sandbox") return { adapter: sandboxAiAdapter, provider, model, tier, sandbox: true, deadline };
   if (opts.env.AI_LIVE_ENABLED !== "true") throw new AiError(AI_ERROR_CODES.liveNotEnabled, "ai_live_not_enabled");
   const apiKey = opts.env[KEY_ENV[provider]]?.trim();
   if (!apiKey) throw new AiError(AI_ERROR_CODES.liveNotEnabled, "api_key_missing");
   const create = { anthropic: createAnthropicAdapter, gemini: createGeminiAdapter, openai: createOpenAiAdapter }[provider];
-  return { adapter: create({ apiKey, fetch: opts.fetch }), provider, model, tier, sandbox: false };
+  return { adapter: create({ apiKey, fetch: opts.fetch }), provider, model, tier, sandbox: false, deadline };
 }
 
 export type AiTierStatus = { tier: AiTier; provider: AiProviderId | null; model: string | null; sandbox: boolean; ready: boolean; blockedBy: string | null; retention: AiRetention | null };
@@ -83,10 +85,30 @@ export function describeAiRouting(opts: { tenantSandbox: boolean; env: AiEnv }):
 export type AiUsage = { inputTokens: number; outputTokens: number };
 export type StructuredResult<T> = { data: T; model: string; usage: AiUsage };
 
+/** Runs one provider call until `deadline`. The race matters: an SDK's wait between retries does not react to the signal. */
+async function beforeDeadline<T>(deadline: number, call: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const left = deadline - Date.now();
+  if (left <= 0) throw new AiProviderFailure("timeout");
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new AiProviderFailure("timeout"));
+      controller.abort();
+    }, left);
+  });
+  try {
+    return await Promise.race([call(controller.signal), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * One validated answer. Output that breaks the contract (including Claude's schema_enforcement_failed) is thrown
  * away and the identical request is sent once more; the second failure becomes OM093. Token counts of discarded
- * attempts are included because the vendor bills them.
+ * attempts are included because the vendor bills them. Once the request's time is used up the answer is OM093
+ * "timeout", early enough for the caller to refund the credits itself.
  */
 export async function generateStructured<T>(
   route: AiRoute,
@@ -102,10 +124,9 @@ export async function generateStructured<T>(
   };
   for (let attempt = 1; ; attempt += 1) {
     try {
-      const res = await route.adapter.generate({
-        task, model: route.model, effort: cfg.effort, maxOutputTokens: cfg.maxOutputTokens, schemaName: contract.name, schema: contract.schema,
-        signal: AbortSignal.timeout(cfg.timeoutMs), ...input,
-      });
+      const res = await beforeDeadline(route.deadline, (signal) => route.adapter.generate({
+        task, model: route.model, effort: cfg.effort, maxOutputTokens: cfg.maxOutputTokens, schemaName: contract.name, schema: contract.schema, signal, ...input,
+      }));
       add(res);
       const parsed = contract.parse.safeParse(res.json);
       if (!parsed.success) throw new AiProviderFailure("invalid_output");

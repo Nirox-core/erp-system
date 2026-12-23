@@ -79,7 +79,7 @@ export function DigestPanel({
             <Heading id={`ai-digest-${kind}`} className={variant === "widget" ? "text-sm font-semibold" : "text-xl font-semibold tracking-tight"}>
               {t(variant === "widget" ? "digest.widgetTitle" : "digest.title")}
             </Heading>
-            {digest ? <AiSourceBadges sandbox={digest.sandbox} computed={digest.source === "deterministic"} /> : null}
+            {digest ? <AiSourceBadges sandbox={digest.sandbox} computed={digest.source === "deterministic" && !digest.failed} /> : null}
           </div>
           <p className="text-xs tabular-nums text-muted-foreground">
             {digest
@@ -108,14 +108,14 @@ export function DigestPanel({
               onClick={() => setPicked(d.id)}
               className="min-h-11 shrink-0 cursor-pointer rounded-md border px-3 text-left text-xs tabular-nums text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring aria-pressed:bg-muted aria-pressed:font-medium aria-pressed:text-foreground"
             >
-              {formatDate(d.digestDate, locale, "UTC")} · {t("digest.findingCount", { count: d.findingsCount })}
+              {formatDate(d.digestDate, locale, "UTC")} · {d.failed ? t("digest.failedShort") : t("digest.findingCount", { count: d.findingsCount })}
             </button>
           ))}
         </nav>
       ) : null}
       {digest ? (
         <>
-          <p className="max-w-prose whitespace-pre-wrap text-sm leading-relaxed">{digest.narrative}</p>
+          {digest.failed ? <Alert variant="destructive">{t("digest.failed")}</Alert> : <p className="max-w-prose whitespace-pre-wrap text-sm leading-relaxed tabular-nums">{digest.narrative}</p>}
           <TextIssueNote issue={issue} />
           {digest.findingsCount > 0 ? <DigestFindings summary={digest.summary} itemLimit={variant === "widget" ? 3 : 10} /> : null}
         </>

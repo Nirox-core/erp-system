@@ -53,7 +53,14 @@ function Kpi({ label, value, children }: { label: string; value: string; childre
 
 /** Rendered only for roles with ai.insights; getLatestAiDigest checks the role again in Postgres. */
 async function DigestWidget({ timeZone }: { timeZone: string }) {
-  const digest = await getLatestAiDigest("daily");
+  let digest: Awaited<ReturnType<typeof getLatestAiDigest>>;
+  try {
+    digest = await getLatestAiDigest("daily");
+  } catch (err) {
+    // The rest of the dashboard does not depend on it.
+    console.error("[dashboard] AI digest could not be read", err);
+    return <Alert variant="destructive">{(await getTranslations("ai"))("digest.unavailable")}</Alert>;
+  }
   return <DigestPanel kind="daily" digest={digest} cost={AI_CREDIT_COST.digest} timeZone={timeZone} variant="widget" />;
 }
 

@@ -110,7 +110,7 @@ export default async function IntegrationsListingsPage({ searchParams }: PagePro
       catalog={catalog}
       products={products}
       defaultCurrency={shell.tenant.baseCurrency}
-      initialWizard={openWizard}
+      initialWizard={canManage && openWizard}
       initialProductId={presetProductId ?? null}
       canManage={canManage}
       aiListingCost={AI_CREDIT_COST.listing_optimizer}

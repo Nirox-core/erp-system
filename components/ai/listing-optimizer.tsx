@@ -56,7 +56,7 @@ export function ListingOptimizer({
         <label htmlFor={`${id}-note`} className="text-xs text-muted-foreground">{t("listing.note")}</label>
         <Input id={`${id}-note`} className="min-h-11" maxLength={300} value={note} disabled={pending} placeholder={t("listing.notePlaceholder")} onChange={(e) => setNote(e.target.value)} />
       </div>
-      <Button type="button" variant="outline" className="min-h-11 w-full" disabled={pending} onClick={() => void generate()}>
+      <Button type="button" variant="outline" className="min-h-11 w-full tabular-nums" disabled={pending} onClick={() => void generate()}>
         {mine && pending ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Sparkles aria-hidden="true" />}
         {mine && pending ? t("listing.generating") : t("listing.generate", { credits: cost })}
       </Button>

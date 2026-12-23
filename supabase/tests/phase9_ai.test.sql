@@ -144,7 +144,7 @@ BEGIN
   WHERE n.nspname = 'app' AND p.prorettype <> 'trigger'::regtype AND (p.proname LIKE 'rpc\_%' OR p.proname LIKE 'notify\_%' OR p.proname LIKE '%audit%') AND has_function_privilege('ai_readonly', p.oid, 'EXECUTE');
   PERFORM public.t9_is(v, NULL, 'ai_readonly can execute write functions');
 
-  FOREACH v IN ARRAY ARRAY['products', 'orders', 'users', 'courier_connections', 'channel_credentials', 'audit_logs', 'stock_ledger', 'tenants', 'ai_messages', 'ai_usage_logs', 'suppliers'] LOOP
+  FOREACH v IN ARRAY ARRAY['products', 'orders', 'order_items', 'invoices', 'quotations', 'users', 'courier_connections', 'channel_credentials', 'audit_logs', 'stock_ledger', 'tenants', 'ai_messages', 'ai_usage_logs', 'suppliers'] LOOP
     IF to_regclass('public.' || v) IS NOT NULL THEN
       PERFORM public.t9_fails('ai_readonly', 1, format('SELECT count(*) FROM public.%I', v), '42501', 'select from ' || v);
     END IF;
@@ -377,6 +377,11 @@ BEGIN
     RAISE EXCEPTION 'FAIL: unsafe or unknown deep link in %', s;
   END IF;
   PERFORM public.t9_is((SELECT count(*)::text FROM public.notifications WHERE tenant_id = '19000000-0000-4000-8000-00000000000a' AND event_type = 'ai.digest_ready'), '1', 'digest alert');
+  PERFORM public.t9_is((SELECT deep_link FROM public.notifications WHERE tenant_id = '19000000-0000-4000-8000-00000000000a' AND event_type = 'ai.digest_ready'), '/ai/digests', 'digest alert link');
+  PERFORM public.t9_run('app_runtime', 1, 'SELECT app.rpc_ai_digest_build(''weekly'', false, true)');
+  PERFORM public.t9_is((SELECT deep_link FROM public.notifications WHERE tenant_id = '19000000-0000-4000-8000-00000000000a' AND event_type = 'ai.digest_ready' AND payload->>'kind' = 'weekly'), '/ai/digests?kind=weekly', 'weekly digest alert link');
+  PERFORM public.t9_is(app.notify_list_link('ai.digest_ready', NULL), '/ai/digests', 'digest list link');
+  DELETE FROM public.ai_insights_digests WHERE kind = 'weekly';
 
   PERFORM public.t9_is(public.t9_run('app_runtime', 2, 'SELECT app.rpc_ai_digest_build(''daily'', false, false)->>''cached'''), 'true', 'cache');
   PERFORM public.t9_fails('app_runtime', 1, format('SELECT app.rpc_ai_digest_narrate(%L, now() - interval ''1 day'', ''{"narrative": "x"}'')', v->>'digest_id'), 'OM041', 'stale narration');

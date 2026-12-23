@@ -104,7 +104,7 @@ export function CopilotDrawer({ open, onOpenChange, canManageBilling, timeZone }
       const conflict = outcome.kind === "failed" && outcome.failure.error === "idempotency_conflict";
       setFailed({
         question,
-        text: conflict ? t("problem.stillRunning") : outcomeMessage(outcome) ?? "",
+        text: conflict ? t("problem.stillRunning") : outcome.kind === "lost" ? t("problem.lostQuestion") : outcomeMessage(outcome) ?? "",
         creditsOut: outcome.kind === "failed" && outcome.failure.error === "ai_credits_exhausted",
       });
       return;
@@ -259,7 +259,7 @@ export function CopilotDrawer({ open, onOpenChange, canManageBilling, timeZone }
           </section>
         ) : null}
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        <div role="log" aria-label={t("copilot.title")} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           {loadError ? (
             <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-2">
               <span>{loadError}</span>

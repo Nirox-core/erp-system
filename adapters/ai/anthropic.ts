@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 
 import type { FetchLike } from "./http.ts";
-import { AiProviderFailure, parseModelJson, type AiProviderAdapter, type AiProviderRequest, type AiProviderResult, type AiRetention } from "./types.ts";
+import { AI_REQUEST_BUDGET_MS, AiProviderFailure, parseModelJson, type AiProviderAdapter, type AiProviderRequest, type AiProviderResult, type AiRetention } from "./types.ts";
 
 /** Server-side refusal fallback: a declined request is re-run by Anthropic on the recommended model in the same call. */
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
@@ -17,7 +17,7 @@ const RETENTION_30_DAYS = /^claude-(opus-5-6|fable-5|mythos-5)/;
  *  - every call is a fresh request built from plain text turns, so no thinking block is ever replayed or edited.
  */
 export function createAnthropicAdapter(config: { apiKey: string; fetch?: FetchLike }): AiProviderAdapter {
-  const client = new Anthropic({ apiKey: config.apiKey, maxRetries: 1, timeout: 90_000, ...(config.fetch ? { fetch: config.fetch as typeof fetch } : {}) });
+  const client = new Anthropic({ apiKey: config.apiKey, maxRetries: 1, timeout: AI_REQUEST_BUDGET_MS, ...(config.fetch ? { fetch: config.fetch as typeof fetch } : {}) });
 
   return {
     providerId: "anthropic",

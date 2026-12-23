@@ -83,6 +83,12 @@ export function DraftPoSheet({ run: forecast, group, warehouses, onClose }: { ru
     };
     const outcome = await run("draft-po", input, (idempotencyKey) => createDraftPoFromForecastAction({ ...input, idempotencyKey }));
     if (!outcome) return;
+    if (outcome.kind === "lost") {
+      // The order may exist: the refreshed run then lists it, and the same input keeps its key.
+      setError(t("po.lost"));
+      router.refresh();
+      return;
+    }
     if (outcome.kind !== "ok") return setError(outcomeMessage(outcome));
     setCreated(outcome.data);
     router.refresh();
@@ -97,7 +103,7 @@ export function DraftPoSheet({ run: forecast, group, warehouses, onClose }: { ru
         </SheetHeader>
         {created ? (
           <div className="space-y-4 p-4">
-            <Alert variant="success">
+            <Alert variant="success" className="tabular-nums">
               {t("po.created", { number: created.poNumber, total: formatMoney(created.total, created.currency, locale) })}
             </Alert>
             <div className="flex flex-wrap gap-2">
@@ -119,6 +125,7 @@ export function DraftPoSheet({ run: forecast, group, warehouses, onClose }: { ru
           >
             <fieldset disabled={pending} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-4">
               {error ? <Alert variant="destructive">{error}</Alert> : null}
+              {forecast.draftPurchaseOrderIds.length > 0 ? <Alert>{t("po.runHasDraft", { count: forecast.draftPurchaseOrderIds.length })}</Alert> : null}
               {alreadyDrafted > 0 ? <Alert>{t("po.alreadyDrafted", { count: alreadyDrafted })}</Alert> : null}
               {group.items.length > MAX_LINES ? <Alert>{t("po.capped", { shown: MAX_LINES, total: group.items.length })}</Alert> : null}
               <div className="space-y-1">
@@ -170,7 +177,7 @@ export function DraftPoSheet({ run: forecast, group, warehouses, onClose }: { ru
             </fieldset>
             <div className="space-y-2 border-t p-4">
               <p className="flex justify-between text-sm">
-                <span className="text-muted-foreground">{t("po.totalBeforeTax", { count: wanted.length })}</span>
+                <span className="tabular-nums text-muted-foreground">{t("po.totalBeforeTax", { count: wanted.length })}</span>
                 <span className="font-medium tabular-nums">{total === null ? "—" : formatMoney(total, group.currency, locale)}</span>
               </p>
               <Button type="submit" className="min-h-11 w-full" disabled={pending || warehouses.length === 0}>

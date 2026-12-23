@@ -16,6 +16,12 @@ export type AiTask = "copilot_sql" | "copilot_explain" | "digest" | "forecast" |
 export type AiTier = "heavy" | "light";
 export type AiEffort = "low" | "medium" | "high";
 
+/**
+ * Time one request may spend waiting for its provider, over all calls and retries. The pages that run AI actions
+ * set `maxDuration = 60`; the rest is for the 5 s query limit, saving the result and refunding a failure.
+ */
+export const AI_REQUEST_BUDGET_MS = 45_000;
+
 export type AiMessage = { role: "user" | "assistant"; content: string };
 export type AiDocument = { mime: "application/pdf" | "image/png" | "image/jpeg" | "image/webp"; base64: string };
 

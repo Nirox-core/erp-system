@@ -73,6 +73,7 @@ async function receivingDraft(tx: DbTx, supplierId: string, bill: BillExtraction
 export async function extractBill(
   session: TenantSession, input: { bytes: Uint8Array; mime: AiDocument["mime"]; fileName: string; supplierId: string | null; requestKey: string }
 ): Promise<BillDraftDto> {
+  const startedAt = Date.now();
   const { tenant, suppliers, samples } = await withSessionTenant(session, async (tx) => {
     const tenantRow = await loadTenantAi(tx);
     const sampleRows = tenantRow.sandboxMode || process.env.AI_PROVIDER === "sandbox" || process.env.AI_LIGHT_PROVIDER === "sandbox"
@@ -84,7 +85,7 @@ export async function extractBill(
   });
   const chosen = input.supplierId ? suppliers.find((s) => s.id === input.supplierId) : null;
   if (input.supplierId && !chosen) throw Object.assign(new Error("supplier not found"), { code: "OM002", detail: "supplier_id" });
-  const route = routeFor("bill_ocr", tenant.sandboxMode);
+  const route = routeFor("bill_ocr", tenant.sandboxMode, startedAt);
 
   return withAiCredits(session, { feature: "bill_ocr", key: input.requestKey, route, metadata: { mime: input.mime, bytes: input.bytes.length } }, async (settle) => {
     const { data: bill, model, usage } = await generateStructured(route, "bill_ocr", billContract, {

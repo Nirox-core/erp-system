@@ -58,8 +58,8 @@ function Finding({ finding, currency, itemLimit }: { finding: DigestFinding; cur
               <li key={`${item.label}-${i}`} className="flex min-h-11 items-center justify-between gap-3">
                 <span className="min-w-0">
                   {link ? (
-                    <Link href={link} className="block truncate py-1 font-mono text-xs tabular-nums underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-                      {item.label}
+                    <Link href={link} className="flex min-h-11 items-center font-mono text-xs tabular-nums underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                      <span className="truncate">{item.label}</span>
                     </Link>
                   ) : (
                     <span className="block truncate font-mono text-xs tabular-nums">{item.label}</span>

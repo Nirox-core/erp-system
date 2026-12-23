@@ -84,6 +84,7 @@ export function PoDrawer({
 }) {
   const t = useTranslations("procurement");
   const tCommon = useTranslations("common");
+  const tErrors = useTranslations("errors");
   const locale = useLocale();
   const message = useActionMessage();
   const reportError = useActionErrorToast();
@@ -121,6 +122,20 @@ export function PoDrawer({
   function fail(result: ActionFailure) {
     setError(message(result));
     reportError(result);
+  }
+
+  /** A dropped connection: the server may have done the work, so keep the form and its key. A refresh would replace unsaved lines. */
+  const lost = (text: string, refresh = true) => (err: unknown) => {
+    console.error("[procurement] no reply from the server", err);
+    setError(text);
+    if (refresh) router.refresh();
+    return null;
+  };
+
+  /** The key was already used with other values: an earlier try went through although its reply was lost. */
+  function failKeyed(result: ActionFailure, text: string) {
+    if (result.error === "idempotency_conflict") setError(text);
+    else fail(result);
   }
 
   /** Fills the unsaved form from a scanned bill; the buyer still reviews and saves it. */
@@ -169,6 +184,7 @@ export function PoDrawer({
       return;
     }
     setError(null);
+    setNotice(null);
     startTransition(async () => {
       const result = await savePurchaseOrderAction({
         purchaseOrderId: po?.id,
@@ -182,9 +198,10 @@ export function PoDrawer({
         expectedAt: String(fd.get("expectedAt") ?? "") || null,
         notes: notes || null,
         lines: parsedLines,
-      });
+      }).catch(lost(po ? t("editLost") : t("saveLost"), !po));
+      if (!result) return;
       if (!result.ok) {
-        fail(result);
+        failKeyed(result, t("saveConflict"));
         return;
       }
       setNotice(tCommon("saved"));
@@ -204,13 +221,15 @@ export function PoDrawer({
       return;
     }
     setError(null);
+    setNotice(null);
     startTransition(async () => {
       const result = await transitionPurchaseOrderAction({
         purchaseOrderId: po.id,
         action,
         reason: reason ?? undefined,
         expectedUpdatedAt: po.updatedAt,
-      });
+      }).catch(lost(tErrors("noReply")));
+      if (!result) return;
       if (!result.ok) {
         fail(result);
         return;
@@ -226,6 +245,7 @@ export function PoDrawer({
     const form = event.currentTarget;
     const fd = new FormData(form);
     setError(null);
+    setNotice(null);
     startTransition(async () => {
       const result = await recordSupplierPaymentAction({
         purchaseOrderId: po.id,
@@ -235,9 +255,10 @@ export function PoDrawer({
         notes: String(fd.get("notes") ?? "") || null,
         paidAt: String(fd.get("paidAt") ?? ""),
         idempotencyKey: payKey.current,
-      });
+      }).catch(lost(t("paymentLost")));
+      if (!result) return;
       if (!result.ok) {
-        fail(result);
+        failKeyed(result, t("paymentConflict"));
         return;
       }
       payKey.current = newIdempotencyKey();
@@ -251,8 +272,11 @@ export function PoDrawer({
     if (!canVoidPayment) return;
     const reason = window.prompt(t("voidReasonPrompt"));
     if (!reason) return;
+    setError(null);
+    setNotice(null);
     startTransition(async () => {
-      const result = await voidSupplierPaymentAction({ paymentId, reason });
+      const result = await voidSupplierPaymentAction({ paymentId, reason }).catch(lost(tErrors("noReply")));
+      if (!result) return;
       if (!result.ok) fail(result);
       else router.refresh();
     });

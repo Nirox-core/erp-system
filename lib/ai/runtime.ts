@@ -24,7 +24,8 @@ export async function loadTenantAi(tx: DbTx): Promise<{ sandboxMode: boolean; ba
   return { sandboxMode: row.sandbox_mode, baseCurrency: row.base_currency, countryCode: row.country_code };
 }
 
-export const routeFor = (task: AiTask, tenantSandbox: boolean): AiRoute => resolveAiRoute(task, { tenantSandbox, env: process.env });
+/** `startedAt` is when the request began: the time its first queries took counts against the provider budget too. */
+export const routeFor = (task: AiTask, tenantSandbox: boolean, startedAt: number): AiRoute => resolveAiRoute(task, { tenantSandbox, env: process.env, startedAt });
 
 export type Settle = (tx: DbTx, outcome: { model: string; usage: AiUsage }) => Promise<number | null>;
 

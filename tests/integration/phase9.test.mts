@@ -5,7 +5,7 @@
  * CSV export and the admin credit grant. Mutates the local database only (`npm run test:db` resets it).
  */
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { after, before, describe, it, mock } from "node:test";
 
 import postgres from "postgres";
@@ -43,6 +43,7 @@ const { closeAiPool, runReadOnlyQuery } = await import("@/lib/ai/readonly-db");
 const { AI_VIEWS, AI_VIEW_NAMES } = await import("@/lib/ai/views");
 const { guardSql } = await import("@/lib/ai/sql-guard");
 const { SANDBOX_TEMPLATES } = await import("@/adapters/ai/sandbox");
+const { seededInt } = await import("@/lib/reconciliation/seeded");
 const exportRoute = await import("@/app/api/ai/messages/[messageId]/export/route");
 const workerRoute = await import("@/app/api/notifications/worker/route");
 const admin = await import("@/app/admin/actions");
@@ -301,6 +302,8 @@ describe("credits", () => {
     const used = Number((await rows<{ n: string }>("select coalesce(sum(credits_used), 0) as n from public.ai_usage_logs where tenant_id = $1 and created_at >= date_trunc('month', now(), 'UTC')", [TENANT_ONE]))[0].n);
     await as("admin");
     const override = { tenantId: TENANT_ONE, metric: "ai_credits" as const, reason: "integration test" };
+    // Grants from earlier runs would lift the limit set below.
+    await rows("update public.ai_credit_balances set bonus_credits = 0 where tenant_id = $1", [TENANT_ONE]);
     const { bonus } = (await platform.getPlatformUsage({ pageSize: 100 })).rows.filter((r) => r.id === TENANT_ONE).map((r) => ({ bonus: r.aiBonus }))[0];
     try {
       ok(await admin.adminSetQuotaOverrideAction({ ...override, mode: "set", limit: Math.max(used + 3 - bonus, 0) }));
@@ -462,7 +465,17 @@ describe("listing optimizer and supplier bill", () => {
     denied(await ai.extractSupplierBillAction(form(new Uint8Array(5 * 1024 * 1024 + 1))), "invalid_input");
     denied(await ai.extractSupplierBillAction(form("%PDF-1.4 x", "[sandbox:not-a-bill].pdf")), "ai_provider_error", "not_a_bill");
     const orders = await rows("select count(*) as n from public.purchase_orders where tenant_id = $1", [TENANT_ONE]);
-    const bill = ok(await ai.extractSupplierBillAction(form(`%PDF-1.4 ${RUN}`)));
+    // The simulator bills three of the first 20 SKUs from a point chosen by the file's hash, the first one 12% dearer.
+    // Only a SKU with a cost price can show that, so write a file that starts at one.
+    const samples = await rows<{ priced: boolean }>(
+      "select coalesce(cost_price, 0) > 0 as priced from public.products where tenant_id = $1 and deleted_at is null and not is_bundle order by sku limit 20", [TENANT_ONE]);
+    assert.ok(samples.some((p) => p.priced));
+    let content = "";
+    for (let i = 0; !content; i++) {
+      const candidate = `%PDF-1.4 ${RUN} ${i}`;
+      if (samples[seededInt(createHash("sha256").update(candidate).digest("hex"), samples.length)]!.priced) content = candidate;
+    }
+    const bill = ok(await ai.extractSupplierBillAction(form(content)));
     assert.equal(bill.supplier!.id, supplierId);
     assert.equal(bill.sandbox, true);
     assert.ok(bill.lines.some((l) => l.match));
