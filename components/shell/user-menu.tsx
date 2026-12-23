@@ -1,6 +1,6 @@
 "use client";
 
-import { LogOut, Monitor, Moon, Sun, UserRound } from "lucide-react";
+import { LogOut, Monitor, Moon, Shield, Sun, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useTheme } from "next-themes";
@@ -19,7 +19,17 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-export function UserMenu({ email, fullName, roleLabel }: { email: string; fullName: string | null; roleLabel: string }) {
+export function UserMenu({
+  email,
+  fullName,
+  roleLabel,
+  showPlatformAdmin,
+}: {
+  email: string;
+  fullName: string | null;
+  roleLabel: string;
+  showPlatformAdmin?: boolean;
+}) {
   const t = useTranslations("shell");
   const tAuth = useTranslations("auth");
   const { theme, setTheme } = useTheme();
@@ -52,6 +62,14 @@ export function UserMenu({ email, fullName, roleLabel }: { email: string; fullNa
             {t("myProfile")}
           </Link>
         </DropdownMenuItem>
+        {showPlatformAdmin ? (
+          <DropdownMenuItem asChild>
+            <Link href="/admin">
+              <Shield aria-hidden="true" />
+              {t("platformAdmin")}
+            </Link>
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuSeparator />
         <DropdownMenuLabel>{t("theme")}</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={theme ?? "system"} onValueChange={setTheme}>

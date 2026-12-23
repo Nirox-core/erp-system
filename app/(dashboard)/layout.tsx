@@ -60,6 +60,10 @@ export default async function DashboardLayout({ children }: { children: React.Re
       alertChimeEnabled={alertPrefs?.chimeEnabled ?? true}
       alertToastEnabled={alertPrefs?.toastEnabled ?? true}
       nowMs={Date.now()}
+      impersonation={session.impersonation}
+      impersonationEnded={session.impersonationEnded}
+      workspaceSuspended={session.workspaceSuspended}
+      isPlatformAdmin={session.isPlatformAdmin}
     >
       {children}
     </AppShell>

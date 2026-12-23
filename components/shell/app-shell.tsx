@@ -23,6 +23,8 @@ import {
   Users,
   Unplug,
   CircleHelp,
+  ClipboardList,
+  Scale,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -45,6 +47,8 @@ import { NotificationCenter } from "./notification-center";
 import { SyncStatusPill } from "./sync-status-pill";
 import { UserMenu } from "./user-menu";
 import { WorkspaceSwitcher, type WorkspaceOption } from "./workspace-switcher";
+import { ImpersonationBanner } from "./impersonation-banner";
+import type { ImpersonationState } from "@/lib/auth/server";
 
 const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   dashboard: LayoutDashboard,
@@ -65,6 +69,8 @@ const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   billing: CreditCard,
   auditLog: ScrollText,
   alerts: BellRing,
+  procurement: ClipboardList,
+  reconciliation: Scale,
 };
 
 export const SIDEBAR_COOKIE = "oms_sidebar";
@@ -87,6 +93,10 @@ export type ShellProps = {
   alertChimeEnabled: boolean;
   alertToastEnabled: boolean;
   nowMs: number;
+  impersonation: ImpersonationState | null;
+  impersonationEnded: boolean;
+  workspaceSuspended: boolean;
+  isPlatformAdmin: boolean;
 };
 
 function isActive(pathname: string, href: string): boolean {
@@ -233,6 +243,20 @@ export function AppShell(props: ShellProps) {
       </Sheet>
 
       <div className="flex min-w-0 flex-1 flex-col">
+        {props.impersonation ? <ImpersonationBanner impersonation={props.impersonation} /> : null}
+        {props.impersonationEnded ? (
+          <div className="border-b bg-muted px-3 py-2 text-sm" role="status">
+            <p className="text-muted-foreground">{tShell("impersonationEndedNotice")}</p>
+            <a href="/api/admin/impersonation/ended" className="font-medium text-primary underline underline-offset-2">
+              {tShell("impersonationEndedCta")}
+            </a>
+          </div>
+        ) : null}
+        {props.workspaceSuspended ? (
+          <div className="border-b border-destructive/40 bg-destructive/10 px-3 py-2 text-sm" role="alert">
+            {tShell("workspaceSuspendedInline")}
+          </div>
+        ) : null}
         <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-4">
           <button
             type="button"
@@ -259,7 +283,12 @@ export function AppShell(props: ShellProps) {
             <CircleHelp className="size-5" aria-hidden="true" />
           </Link>
           <NotificationCenter nowMs={props.nowMs} />
-          <UserMenu email={props.user.email} fullName={props.user.fullName} roleLabel={props.user.roleLabel} />
+          <UserMenu
+            email={props.user.email}
+            fullName={props.user.fullName}
+            roleLabel={props.user.roleLabel}
+            showPlatformAdmin={props.isPlatformAdmin && !props.impersonation}
+          />
         </header>
         <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
           {props.children}

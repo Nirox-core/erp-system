@@ -6,6 +6,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { signOutAction } from "@/app/(auth)/actions";
 import { InvitationList } from "@/components/onboarding/invitation-list";
 import { OnboardingWizard } from "@/components/onboarding/onboarding-wizard";
+import { WorkspaceSuspendedNotice } from "@/components/shell/workspace-suspended-notice";
 import { Button } from "@/components/ui/button";
 import { getServerSessionContext, IMPERSONATION_ENDED_PATH } from "@/lib/auth/server";
 import { listSessionInvitations } from "@/lib/db/pool";
@@ -30,6 +31,9 @@ export default async function OnboardingPage() {
   if (!session.userId || !session.accessToken) redirect("/sign-in?next=/onboarding");
   if (session.impersonationEnded) redirect(IMPERSONATION_ENDED_PATH);
   if (session.impersonation) redirect("/dashboard");
+  if (session.workspaceSuspended) {
+    return <WorkspaceSuspendedNotice />;
+  }
 
   const [locale, t, tCommon, tRoles, headerStore, invitationRows] = await Promise.all([
     getLocale(),

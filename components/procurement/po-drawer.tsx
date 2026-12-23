@@ -1,0 +1,416 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useLocale, useTranslations } from "next-intl";
+import { useEffect, useRef, useState, useTransition } from "react";
+
+import type { ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
+import {
+  recordSupplierPaymentAction,
+  savePurchaseOrderAction,
+  transitionPurchaseOrderAction,
+  voidSupplierPaymentAction,
+} from "@/app/(dashboard)/procurement/actions";
+import { SkuCombobox } from "@/components/commerce/sku-combobox";
+import { newIdempotencyKey } from "@/components/commerce/idempotency";
+import { useActionMessage } from "@/components/settings/use-action-message";
+import { StatusBadge } from "@/components/status-badge";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Textarea } from "@/components/ui/textarea";
+import { useActionErrorToast } from "@/components/ui/toaster";
+import type { WarehouseDTO } from "@/lib/catalog/dto";
+import type { ActionFailure } from "@/lib/db/errors";
+import { formatDate, formatMoney } from "@/lib/format";
+import type { PurchaseOrderDetail, SupplierListItem } from "@/lib/procurement/dto";
+import { PAYMENT_METHODS } from "@/lib/procurement/schemas";
+
+import { ReceivingDrawer } from "./receiving-drawer";
+
+type LineDraft = { key: string; productId: string; sku: string; name: string; quantity: string; unitPrice: string; taxRate: string };
+
+function linesFrom(po: PurchaseOrderDetail | null): LineDraft[] {
+  if (!po) return [{ key: "new-1", productId: "", sku: "", name: "", quantity: "1", unitPrice: "", taxRate: "0" }];
+  return po.lines.map((l) => ({
+    key: l.id,
+    productId: l.productId,
+    sku: l.sku,
+    name: l.name,
+    quantity: l.quantityOrdered,
+    unitPrice: l.unitPrice,
+    taxRate: l.taxRate,
+  }));
+}
+
+export function PoDrawer({
+  mode,
+  po,
+  suppliers,
+  warehouses,
+  baseCurrency,
+  canManage,
+  canReceive,
+  canPay,
+  canVoidPayment,
+  historySlot,
+  onClose,
+}: {
+  mode: "create" | "edit";
+  po: PurchaseOrderDetail | null;
+  suppliers: SupplierListItem[];
+  warehouses: WarehouseDTO[];
+  baseCurrency: string | null;
+  canManage: boolean;
+  canReceive: boolean;
+  canPay: boolean;
+  canVoidPayment: boolean;
+  historySlot: React.ReactNode;
+  onClose: () => void;
+}) {
+  const t = useTranslations("procurement");
+  const tCommon = useTranslations("common");
+  const locale = useLocale();
+  const message = useActionMessage();
+  const reportError = useActionErrorToast();
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [lines, setLines] = useState<LineDraft[]>(() => linesFrom(po));
+  const [showReceive, setShowReceive] = useState(false);
+  const saveKey = useRef(newIdempotencyKey());
+  const payKey = useRef(newIdempotencyKey());
+
+  const open = mode === "create" || Boolean(po);
+  const isDraft = !po || po.status === "draft";
+  const receivingDetail = po && canReceive && !isDraft
+    ? {
+        id: po.id,
+        poNumber: po.poNumber,
+        status: po.status,
+        supplierName: po.supplierName,
+        warehouseId: po.warehouseId,
+        warehouseCode: po.warehouseCode,
+        expectedAt: po.expectedAt,
+        lines: po.lines.map((l) => ({
+          itemId: l.id,
+          lineNo: l.lineNo,
+          productId: l.productId,
+          sku: l.sku,
+          name: l.name,
+          barcode: null,
+          supplierSku: l.supplierSku,
+          quantityOrdered: l.quantityOrdered,
+          quantityReceived: l.quantityReceived,
+          remaining: String(Number(l.quantityOrdered) - Number(l.quantityReceived)),
+        })),
+        receipts: po.receipts.map((r) => ({
+          id: r.id,
+          receiptNumber: r.receiptNumber,
+          receivedAt: r.receivedAt,
+          reference: r.reference,
+          notes: r.notes,
+          warehouseId: po.warehouseId ?? "",
+          lines: [],
+        })),
+      }
+    : null;
+
+  useEffect(() => {
+    setLines(linesFrom(po));
+  }, [po]);
+
+  function fail(result: ActionFailure) {
+    setError(message(result));
+    reportError(result);
+  }
+
+  function pickProduct(lineKey: string, hit: ProductSearchHit | null) {
+    setLines((current) =>
+      current.map((line) =>
+        line.key === lineKey
+          ? { ...line, productId: hit?.id ?? "", sku: hit?.sku ?? "", name: hit?.name ?? "", unitPrice: line.unitPrice || hit?.sellingPrice || "" }
+          : line
+      )
+    );
+  }
+
+  function onSave(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canManage) return;
+    const fd = new FormData(event.currentTarget);
+    const parsedLines = lines
+      .filter((l) => l.productId)
+      .map((l) => ({
+        productId: l.productId,
+        quantity: l.quantity,
+        unitPrice: l.unitPrice,
+        taxRate: l.taxRate || "0",
+        supplierSku: null,
+      }));
+    if (parsedLines.length === 0) {
+      setError(t("poNeedLines"));
+      return;
+    }
+    setError(null);
+    startTransition(async () => {
+      const result = await savePurchaseOrderAction({
+        purchaseOrderId: po?.id,
+        expectedUpdatedAt: po?.updatedAt,
+        idempotencyKey: po ? undefined : saveKey.current,
+        supplierId: String(fd.get("supplierId") ?? ""),
+        warehouseId: String(fd.get("warehouseId") ?? ""),
+        currency: String(fd.get("currency") ?? "").toUpperCase(),
+        shippingTotal: String(fd.get("shippingTotal") ?? "0") || "0",
+        expectedAt: String(fd.get("expectedAt") ?? "") || null,
+        notes: String(fd.get("notes") ?? "") || null,
+        lines: parsedLines,
+      });
+      if (!result.ok) {
+        fail(result);
+        return;
+      }
+      setNotice(tCommon("saved"));
+      router.refresh();
+      if (mode === "create") {
+        router.push(`/procurement?poId=${result.data.purchaseOrderId}`, { scroll: false });
+      }
+    });
+  }
+
+  function onTransition(action: "send" | "cancel" | "delete") {
+    if (!canManage || !po) return;
+    const reason = action === "cancel" ? window.prompt(t("cancelReasonPrompt")) : null;
+    if (action === "cancel" && !reason) return;
+    setError(null);
+    startTransition(async () => {
+      const result = await transitionPurchaseOrderAction({
+        purchaseOrderId: po.id,
+        action,
+        reason: reason ?? undefined,
+        expectedUpdatedAt: po.updatedAt,
+      });
+      if (!result.ok) {
+        fail(result);
+        return;
+      }
+      if (action === "delete") onClose();
+      router.refresh();
+    });
+  }
+
+  function onPay(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canPay || !po) return;
+    const fd = new FormData(event.currentTarget);
+    setError(null);
+    startTransition(async () => {
+      const result = await recordSupplierPaymentAction({
+        purchaseOrderId: po.id,
+        amount: String(fd.get("amount") ?? ""),
+        method: String(fd.get("method") ?? "bank_transfer") as (typeof PAYMENT_METHODS)[number],
+        reference: String(fd.get("reference") ?? "") || null,
+        notes: String(fd.get("notes") ?? "") || null,
+        paidAt: new Date().toISOString(),
+        idempotencyKey: payKey.current,
+      });
+      if (!result.ok) {
+        fail(result);
+        return;
+      }
+      payKey.current = newIdempotencyKey();
+      setNotice(t("paymentRecorded"));
+      router.refresh();
+    });
+  }
+
+  function onVoidPayment(paymentId: string) {
+    if (!canVoidPayment) return;
+    const reason = window.prompt(t("voidReasonPrompt"));
+    if (!reason) return;
+    startTransition(async () => {
+      const result = await voidSupplierPaymentAction({ paymentId, reason });
+      if (!result.ok) fail(result);
+      else router.refresh();
+    });
+  }
+
+  return (
+    <>
+      <Sheet open={open && !showReceive} onOpenChange={(v) => !v && onClose()}>
+        <SheetContent className="flex w-full flex-col gap-0 overflow-y-auto sm:max-w-xl">
+          <SheetHeader className="space-y-1 pr-14 text-left">
+            <SheetTitle>{mode === "create" ? t("createPo") : <span className="font-mono tabular-nums">{po?.poNumber}</span>}</SheetTitle>
+            <SheetDescription>
+              {po ? <StatusBadge tone="info">{t(`poStatus.${po.status}` as "poStatus.draft")}</StatusBadge> : t("poCreateHint")}
+            </SheetDescription>
+          </SheetHeader>
+          <div className="flex-1 space-y-4 p-4 pt-2">
+            {error ? <Alert variant="destructive">{error}</Alert> : null}
+            {notice ? <Alert>{notice}</Alert> : null}
+            {po && !isDraft ? (
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                <PoStat label={t("total")} value={formatMoney(po.total, po.currency, locale)} />
+                <PoStat label={t("balanceDue")} value={formatMoney(po.balanceDue, po.currency, locale)} />
+              </div>
+            ) : null}
+            <form className="space-y-4" onSubmit={onSave}>
+              <div className="space-y-1">
+                <Label htmlFor="po-supplier">{t("supplier")}</Label>
+                <NativeSelect id="po-supplier" name="supplierId" required className="min-h-11" defaultValue={po?.supplierId ?? ""} disabled={!canManage || !isDraft}>
+                  <option value="">{t("pickSupplier")}</option>
+                  {suppliers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor="po-wh">{t("warehouse")}</Label>
+                  <NativeSelect id="po-wh" name="warehouseId" required className="min-h-11" defaultValue={po?.warehouseId ?? ""} disabled={!canManage || !isDraft}>
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.code}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="po-currency">{t("currency")}</Label>
+                  <Input id="po-currency" name="currency" required maxLength={3} className="min-h-11 font-mono uppercase" defaultValue={po?.currency ?? baseCurrency ?? ""} disabled={!canManage || !isDraft} />
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor="po-ship">{t("shippingTotal")}</Label>
+                  <Input id="po-ship" name="shippingTotal" className="min-h-11 tabular-nums" defaultValue={po?.shippingTotal ?? "0"} disabled={!canManage || !isDraft} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="po-expected">{t("expectedAt")}</Label>
+                  <Input id="po-expected" name="expectedAt" type="date" className="min-h-11" defaultValue={po?.expectedAt ?? ""} disabled={!canManage || !isDraft} />
+                </div>
+              </div>
+              {isDraft && canManage ? (
+                <div className="space-y-3">
+                  <h3 className="text-sm font-medium">{t("lines")}</h3>
+                  {lines.map((line) => (
+                    <div key={line.key} className="space-y-2 rounded-md border p-3">
+                      <SkuCombobox label={t("pickProduct")} onPick={(hit) => pickProduct(line.key, hit)} excludeBundles />
+                      <div className="grid grid-cols-3 gap-2">
+                        <Input aria-label={t("quantity")} value={line.quantity} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, quantity: e.target.value } : l)))} className="tabular-nums" disabled={!canManage} />
+                        <Input aria-label={t("unitPrice")} value={line.unitPrice} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, unitPrice: e.target.value } : l)))} className="tabular-nums" disabled={!canManage} />
+                        <Input aria-label={t("taxRate")} value={line.taxRate} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, taxRate: e.target.value } : l)))} className="tabular-nums" disabled={!canManage} />
+                      </div>
+                      {lines.length > 1 ? (
+                        <Button type="button" variant="ghost" size="sm" onClick={() => setLines((ls) => ls.filter((l) => l.key !== line.key))}>
+                          {tCommon("remove")}
+                        </Button>
+                      ) : null}
+                    </div>
+                  ))}
+                  <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setLines((ls) => [...ls, { key: `new-${ls.length + 1}`, productId: "", sku: "", name: "", quantity: "1", unitPrice: "", taxRate: "0" }])}>
+                    {t("addLine")}
+                  </Button>
+                </div>
+              ) : po ? (
+                <ul className="space-y-1 text-sm">
+                  {po.lines.map((l) => (
+                    <li key={l.id} className="flex justify-between gap-2 tabular-nums">
+                      <span className="font-mono">{l.sku}</span>
+                      <span>
+                        {l.quantityReceived}/{l.quantityOrdered} · {formatMoney(l.lineTotal, po.currency, locale)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <div className="space-y-1">
+                <Label htmlFor="po-notes">{t("notes")}</Label>
+                <Textarea id="po-notes" name="notes" rows={2} defaultValue={po?.notes ?? ""} disabled={!canManage || !isDraft} />
+              </div>
+              {canManage && isDraft ? (
+                <Button type="submit" className="min-h-11 w-full" disabled={pending}>
+                  {pending ? tCommon("saving") : tCommon("save")}
+                </Button>
+              ) : null}
+            </form>
+            {canManage && po?.status === "draft" ? (
+              <Button type="button" className="min-h-11 w-full" disabled={pending} onClick={() => onTransition("send")}>
+                {t("sendPo")}
+              </Button>
+            ) : null}
+            {canManage && po && (po.status === "sent" || po.status === "partially_received") ? (
+              <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setShowReceive(true)}>
+                {t("receiveGoods")}
+              </Button>
+            ) : null}
+            {canManage && po && po.status !== "completed" && po.status !== "cancelled" ? (
+              <Button type="button" variant="destructive" className="min-h-11 w-full" disabled={pending} onClick={() => onTransition("cancel")}>
+                {t("cancelPo")}
+              </Button>
+            ) : null}
+            {canManage && po?.status === "draft" ? (
+              <Button type="button" variant="ghost" className="min-h-11 w-full text-destructive" disabled={pending} onClick={() => onTransition("delete")}>
+                {t("deletePo")}
+              </Button>
+            ) : null}
+            {canPay && po && Number(po.balanceDue) > 0 && po.status !== "draft" && po.status !== "cancelled" ? (
+              <form className="space-y-3 border-t pt-4" onSubmit={onPay}>
+                <h3 className="text-sm font-medium">{t("recordPayment")}</h3>
+                <Input name="amount" placeholder={po.balanceDue} className="min-h-11 tabular-nums" required />
+                <NativeSelect name="method" className="min-h-11" defaultValue="bank_transfer">
+                  {PAYMENT_METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {t(`paymentMethod.${m}` as "paymentMethod.bank_transfer")}
+                    </option>
+                  ))}
+                </NativeSelect>
+                <Input name="reference" placeholder={t("reference")} className="min-h-11" />
+                <Textarea name="notes" rows={2} placeholder={t("notes")} />
+                <Button type="submit" className="min-h-11 w-full" disabled={pending}>
+                  {t("recordPayment")}
+                </Button>
+              </form>
+            ) : null}
+            {po?.payments.length ? (
+              <ul className="space-y-2 text-sm">
+                {po.payments.map((p) => (
+                  <li key={p.id} className="flex items-center justify-between gap-2 tabular-nums">
+                    <span>
+                      {formatMoney(p.amount, p.currency, locale)} · {formatDate(p.paidAt, locale)}
+                      {p.voidedAt ? ` (${t("voided")})` : null}
+                    </span>
+                    {canVoidPayment && !p.voidedAt ? (
+                      <Button type="button" size="sm" variant="outline" onClick={() => onVoidPayment(p.id)}>
+                        {t("voidPayment")}
+                      </Button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {historySlot}
+          </div>
+        </SheetContent>
+      </Sheet>
+      {showReceive && receivingDetail ? (
+        <ReceivingDrawer detail={receivingDetail} canReceive={canReceive} warehouses={warehouses} onClose={() => setShowReceive(false)} />
+      ) : null}
+    </>
+  );
+}
+
+function PoStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <p className="text-muted-foreground">{label}</p>
+      <p className="font-medium tabular-nums">{value}</p>
+    </div>
+  );
+}

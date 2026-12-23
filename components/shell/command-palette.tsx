@@ -24,6 +24,8 @@ import {
   Truck,
   Unplug,
   Users,
+  ClipboardList,
+  Scale,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -58,6 +60,8 @@ const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   billing: CreditCard,
   auditLog: ScrollText,
   alerts: BellRing,
+  procurement: ClipboardList,
+  reconciliation: Scale,
 };
 
 const itemClass =

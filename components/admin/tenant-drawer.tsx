@@ -1,0 +1,201 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
+import { useState, useTransition } from "react";
+
+import {
+  adminChangePlanAction,
+  adminSetQuotaOverrideAction,
+  adminSuspendTenantAction,
+  startImpersonationAction,
+} from "@/app/admin/actions";
+import { useActionMessage } from "@/components/settings/use-action-message";
+import { StatusBadge } from "@/components/status-badge";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Textarea } from "@/components/ui/textarea";
+import { useActionErrorToast } from "@/components/ui/toaster";
+import type { ActionFailure } from "@/lib/db/errors";
+import type { PlatformTenantDetail } from "@/lib/platform/dto";
+import { QUOTA_METRICS } from "@/lib/platform/schemas";
+
+export function TenantDrawer({
+  tenant,
+  planCodes,
+  onClose,
+}: {
+  tenant: PlatformTenantDetail;
+  planCodes: string[];
+  onClose: () => void;
+}) {
+  const t = useTranslations("admin");
+  const message = useActionMessage();
+  const reportError = useActionErrorToast();
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const id = tenant.tenant.tenantId;
+
+  function fail(result: ActionFailure) {
+    setError(message(result));
+    reportError(result);
+  }
+
+  function onPlan(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fd = new FormData(event.currentTarget);
+    setError(null);
+    startTransition(async () => {
+      const result = await adminChangePlanAction({
+        tenantId: id,
+        planCode: String(fd.get("planCode") ?? ""),
+        allowOverLimit: fd.get("allowOverLimit") === "on",
+        reason: String(fd.get("reason") ?? ""),
+      });
+      if (!result.ok) fail(result);
+      else {
+        setNotice(t("planChanged"));
+        router.refresh();
+      }
+    });
+  }
+
+  function onSuspend(suspend: boolean) {
+    const reason = window.prompt(t("reasonRequired"));
+    if (!reason) return;
+    startTransition(async () => {
+      const result = await adminSuspendTenantAction({ tenantId: id, suspend, reason });
+      if (!result.ok) fail(result);
+      else router.refresh();
+    });
+  }
+
+  function onQuota(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fd = new FormData(event.currentTarget);
+    const mode = String(fd.get("mode")) as "set" | "unlimited" | "clear";
+    setError(null);
+    startTransition(async () => {
+      const result = await adminSetQuotaOverrideAction({
+        tenantId: id,
+        metric: String(fd.get("metric")) as (typeof QUOTA_METRICS)[number],
+        mode,
+        limit: mode === "set" ? Number(fd.get("limit")) : null,
+        reason: String(fd.get("reason") ?? ""),
+      });
+      if (!result.ok) fail(result);
+      else router.refresh();
+    });
+  }
+
+  function onImpersonate() {
+    const reason = window.prompt(t("impersonationReason"));
+    if (!reason) return;
+    startTransition(async () => {
+      const result = await startImpersonationAction(id, reason);
+      if (!result.ok) fail(result);
+      else {
+        router.push("/dashboard");
+        router.refresh();
+      }
+    });
+  }
+
+  return (
+    <Sheet open onOpenChange={(v) => !v && onClose()}>
+      <SheetContent className="flex w-full flex-col gap-0 overflow-y-auto sm:max-w-xl">
+        <SheetHeader className="space-y-1 pr-14 text-left">
+          <SheetTitle>{tenant.tenant.name}</SheetTitle>
+          <SheetDescription>
+            {tenant.tenant.slug} · <StatusBadge tone="info">{t(`tenantState.${tenant.tenant.state}` as "tenantState.active")}</StatusBadge>
+          </SheetDescription>
+        </SheetHeader>
+        <div className="space-y-4 p-4 pt-2">
+          {error ? <Alert variant="destructive">{error}</Alert> : null}
+          {notice ? <Alert>{notice}</Alert> : null}
+          <dl className="grid grid-cols-2 gap-2 text-sm">
+            <MetaItem label={t("plan")} value={tenant.tenant.planCode ?? "—"} />
+            <MetaItem label={t("currency")} value={tenant.tenant.currency ?? "—"} />
+          </dl>
+          {tenant.canImpersonate ? (
+            <Button type="button" className="min-h-11 w-full" disabled={pending} onClick={onImpersonate}>
+              {t("startImpersonation")}
+            </Button>
+          ) : (
+            <Alert>{t("impersonationBlocked")}</Alert>
+          )}
+          <form className="space-y-3 border-t pt-4" onSubmit={onPlan}>
+            <h3 className="text-sm font-medium">{t("changePlan")}</h3>
+            <NativeSelect name="planCode" className="min-h-11" defaultValue={tenant.tenant.planCode ?? ""}>
+              {planCodes.map((code) => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </NativeSelect>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="allowOverLimit" className="size-4" />
+              {t("allowOverLimit")}
+            </label>
+            <Textarea name="reason" rows={2} required placeholder={t("reasonRequired")} minLength={5} />
+            <Button type="submit" className="min-h-11 w-full" disabled={pending}>
+              {t("changePlan")}
+            </Button>
+          </form>
+          <div className="flex gap-2 border-t pt-4">
+            <Button type="button" variant="destructive" className="min-h-11 flex-1" disabled={pending} onClick={() => onSuspend(true)}>
+              {t("suspend")}
+            </Button>
+            <Button type="button" variant="outline" className="min-h-11 flex-1" disabled={pending} onClick={() => onSuspend(false)}>
+              {t("unsuspend")}
+            </Button>
+          </div>
+          <form className="space-y-3 border-t pt-4" onSubmit={onQuota}>
+            <h3 className="text-sm font-medium">{t("quotaOverride")}</h3>
+            <NativeSelect name="metric" className="min-h-11" defaultValue="skus">
+              {QUOTA_METRICS.map((m) => (
+                <option key={m} value={m}>
+                  {t(`quotaMetric.${m}` as "quotaMetric.skus")}
+                </option>
+              ))}
+            </NativeSelect>
+            <NativeSelect name="mode" className="min-h-11" defaultValue="set">
+              <option value="set">{t("quotaSet")}</option>
+              <option value="unlimited">{t("quotaUnlimited")}</option>
+              <option value="clear">{t("quotaClear")}</option>
+            </NativeSelect>
+            <Input name="limit" type="number" min={0} className="min-h-11 tabular-nums" placeholder={t("quotaLimit")} />
+            <Textarea name="reason" rows={2} required minLength={5} placeholder={t("reasonRequired")} />
+            <Button type="submit" className="min-h-11 w-full" disabled={pending}>
+              {t("saveQuota")}
+            </Button>
+          </form>
+          <ul className="space-y-1 text-sm">
+            {tenant.usage.map((u) => (
+              <li key={u.metric} className="flex justify-between gap-2 tabular-nums">
+                <span>{t(`quotaMetric.${u.metric}` as "quotaMetric.skus")}</span>
+                <span>
+                  {u.used} / {u.limit ?? "∞"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function MetaItem({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}

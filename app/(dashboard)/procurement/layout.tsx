@@ -1,0 +1,26 @@
+import { forbidden, redirect } from "next/navigation";
+
+import { ProcurementSubnav } from "@/components/procurement/procurement-subnav";
+import { recordDenied } from "@/lib/auth/guards";
+import { can } from "@/lib/auth/rbac";
+import { getServerSessionContext, hasTenantSession, noWorkspacePath } from "@/lib/auth/server";
+
+export const dynamic = "force-dynamic";
+
+export default async function ProcurementLayout({ children }: { children: React.ReactNode }) {
+  const session = await getServerSessionContext();
+  if (!session.userId) redirect("/sign-in?next=/procurement");
+  if (!hasTenantSession(session)) redirect(noWorkspacePath(session));
+  const canViewSuppliers = can(session.role, "procurement.view");
+  const canReceive = can(session.role, "procurement.receive");
+  if (!canViewSuppliers && !canReceive) {
+    await recordDenied(session, "procurement.view", "/procurement");
+    forbidden();
+  }
+  return (
+    <div className="mx-auto w-full max-w-7xl space-y-4 px-1">
+      <ProcurementSubnav canViewSuppliers={canViewSuppliers} />
+      {children}
+    </div>
+  );
+}

@@ -19,7 +19,8 @@ type GuideId =
   | "ordersPos"
   | "crmQuotes"
   | "logistics"
-  | "realtimeAlerts";
+  | "realtimeAlerts"
+  | "procurementReconciliation";
 
 type GuideCard = {
   id: GuideId;
@@ -49,6 +50,13 @@ const GUIDES: GuideCard[] = [
     permission: "alerts.view",
     ctaHref: "/settings/notifications",
     ctaPermission: "alerts.view",
+    steps: 5,
+  },
+  {
+    id: "procurementReconciliation",
+    permission: "procurement.receive",
+    ctaHref: "/procurement",
+    ctaPermission: "procurement.receive",
     steps: 5,
   },
 ];
