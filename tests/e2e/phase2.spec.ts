@@ -148,12 +148,12 @@ test.describe("action log (/settings/audit-log)", () => {
 });
 
 test.describe("/admin is super_admin only", () => {
-  test("non platform admins get 404 for /admin and /admin/audit-logs", async ({ page, consoleGuard }) => {
-    consoleGuard.allow(/status of 404/);
+  test("non platform admins get 403 for /admin and /admin/audit-logs", async ({ page, consoleGuard }) => {
+    consoleGuard.allow(/status of 403/);
     await signIn(page, "ops");
     for (const path of ["/admin", "/admin/audit-logs"]) {
       const res = await page.goto(path);
-      expect(res?.status(), path).toBe(404);
+      expect(res?.status(), path).toBe(403);
     }
   });
 

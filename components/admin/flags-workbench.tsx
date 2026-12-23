@@ -56,12 +56,12 @@ export function FlagsWorkbench({ flags }: { flags: PlatformFlag[] }) {
           <Label htmlFor="flag-key">{t("flagKey")}</Label>
           <Input id="flag-key" name="flagKey" value={flagKey} onChange={(e) => setFlagKey(e.target.value)} className="min-h-11 font-mono" required pattern="[a-z][a-z0-9_]{1,59}" />
         </div>
-        <NativeSelect value={enabled} onChange={(e) => setEnabled(e.target.value as typeof enabled)} className="min-h-11">
+        <NativeSelect aria-label={t("platformDefault")} value={enabled} onChange={(e) => setEnabled(e.target.value as typeof enabled)} className="min-h-11">
           <option value="true">{t("flagOn")}</option>
           <option value="false">{t("flagOff")}</option>
           <option value="inherit">{t("flagInherit")}</option>
         </NativeSelect>
-        <Textarea name="reason" rows={2} required minLength={5} placeholder={t("reasonRequired")} />
+        <Textarea aria-label={t("reasonRequired")} name="reason" rows={2} required minLength={5} placeholder={t("reasonRequired")} />
         <Button type="submit" className="min-h-11 w-full" disabled={pending}>
           {t("saveFlag")}
         </Button>

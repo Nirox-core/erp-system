@@ -43,7 +43,7 @@ export default async function SettlementsPage({
   if (settlementId && !z.string().uuid().safeParse(settlementId).success) {
     return <Alert variant="destructive">{t("notFound")}</Alert>;
   }
-  const settlement = settlementId ? await getSettlement(settlementId) : null;
+  const settlement = settlementId ? await getSettlement(settlementId, { page: Number(one(raw.linePage)) || 1, flaggedOnly: one(raw.flagged) === "1" }) : null;
   if (settlementId && !settlement) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
   const { tenant } = await getShellData();
@@ -54,6 +54,7 @@ export default async function SettlementsPage({
       totalRows={list.totalRows}
       filters={filters}
       settlement={settlement}
+      flaggedOnly={one(raw.flagged) === "1"}
       canManage={can(session.role, "reconciliation.manage")}
       sandbox={tenant.sandboxMode}
     />

@@ -11,6 +11,7 @@ import { withPlatformTransaction } from "@/lib/db/pool";
 import type {
   ImpersonationSessionRow,
   Paged,
+  PlanOption,
   PlatformAuditRow,
   PlatformFailure,
   PlatformFlag,
@@ -41,6 +42,11 @@ export const getPlatformKpis = cache((): Promise<PlatformKpis> => platformRead("
 export async function listPlatformTenants(filters: z.input<typeof tenantFiltersSchema> = {}): Promise<Paged<PlatformTenantRow>> {
   const f = tenantFiltersSchema.parse(filters);
   return platformRead("admin.tenants", sql`app.rpc_admin_tenants(${f.q ?? null}, ${f.state ?? null}, ${f.plan ?? null}, ${f.pageSize}::int, ${offset(f)}::int)`);
+}
+
+/** Every plan tier, so upgrades and downgrades never depend on which plans the listed tenants hold. */
+export async function listPlatformPlans(): Promise<PlanOption[]> {
+  return platformRead("admin.plans", sql`app.rpc_admin_plans()`);
 }
 
 /** Throws OM002 for an unknown workspace; `tenantId` must already be a UUID. */

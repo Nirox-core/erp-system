@@ -16,7 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatDate, formatMoney } from "@/lib/format";
+import { formatDate, formatMoney, formatNumber } from "@/lib/format";
 import type {
   PurchaseOrderDetail,
   PurchaseOrderListItem,
@@ -109,7 +109,7 @@ export function PurchaseOrdersWorkbench({
             const r = row.original as ReceivingListItem;
             return (
               <span className="tabular-nums">
-                {r.unitsReceived} / {r.unitsOrdered}
+                {formatNumber(r.unitsReceived, locale)} / {formatNumber(r.unitsOrdered, locale)}
               </span>
             );
           },
@@ -255,6 +255,7 @@ export function PurchaseOrdersWorkbench({
         <PoDrawer
           mode={openNew ? "create" : "edit"}
           po={purchaseOrder}
+          receiving={receiving}
           suppliers={suppliers}
           warehouses={warehouses}
           baseCurrency={baseCurrency}

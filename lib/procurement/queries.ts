@@ -311,6 +311,7 @@ export async function getReceivablesReport(filters: z.input<typeof supplierFilte
     const summary = await tx.execute<AgingRow>(
       agingSelect(sql`select v.currency::text as currency, v.balance_due as amount, coalesce(v.days_overdue, 0) as overdue from public.v_b2b_receivables_aging v`)
     );
+    // A soft-deleted account stays listed on purpose: the money is still owed.
     const rows = await tx.execute<{
       invoice_id: string; invoice_number: string; b2b_account_id: string; account_name: string; currency: string; balance: string; due_date: string | null;
       overdue: number; total_rows: string;

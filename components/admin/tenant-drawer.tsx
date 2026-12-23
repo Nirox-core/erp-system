@@ -11,6 +11,7 @@ import {
   startImpersonationAction,
 } from "@/app/admin/actions";
 import { useActionMessage } from "@/components/settings/use-action-message";
+import { announceSupportSessionChange } from "@/components/shell/support-session-sync";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -18,18 +19,18 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { useActionErrorToast } from "@/components/ui/toaster";
+import { toastSuccess, useActionErrorToast } from "@/components/ui/toaster";
 import type { ActionFailure } from "@/lib/db/errors";
-import type { PlatformTenantDetail } from "@/lib/platform/dto";
+import type { PlanOption, PlatformTenantDetail } from "@/lib/platform/dto";
 import { QUOTA_METRICS } from "@/lib/platform/schemas";
 
 export function TenantDrawer({
   tenant,
-  planCodes,
+  plans,
   onClose,
 }: {
   tenant: PlatformTenantDetail;
-  planCodes: string[];
+  plans: PlanOption[];
   onClose: () => void;
 }) {
   const t = useTranslations("admin");
@@ -39,6 +40,7 @@ export function TenantDrawer({
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [quotaMode, setQuotaMode] = useState<"set" | "unlimited" | "clear">("set");
   const id = tenant.tenant.tenantId;
 
   function fail(result: ActionFailure) {
@@ -71,7 +73,10 @@ export function TenantDrawer({
     startTransition(async () => {
       const result = await adminSuspendTenantAction({ tenantId: id, suspend, reason });
       if (!result.ok) fail(result);
-      else router.refresh();
+      else {
+        toastSuccess(t(suspend ? "suspendDone" : "unsuspendDone"));
+        router.refresh();
+      }
     });
   }
 
@@ -85,11 +90,15 @@ export function TenantDrawer({
         tenantId: id,
         metric: String(fd.get("metric")) as (typeof QUOTA_METRICS)[number],
         mode,
-        limit: mode === "set" ? Number(fd.get("limit")) : null,
+        // A blank field must never become "limit 0": send nothing and let validation refuse it.
+        limit: mode === "set" && String(fd.get("limit") ?? "").trim() !== "" ? Number(fd.get("limit")) : null,
         reason: String(fd.get("reason") ?? ""),
       });
       if (!result.ok) fail(result);
-      else router.refresh();
+      else {
+        toastSuccess(t("quotaSaved"));
+        router.refresh();
+      }
     });
   }
 
@@ -100,6 +109,7 @@ export function TenantDrawer({
       const result = await startImpersonationAction(id, reason);
       if (!result.ok) fail(result);
       else {
+        announceSupportSessionChange();
         router.push("/dashboard");
         router.refresh();
       }
@@ -119,7 +129,7 @@ export function TenantDrawer({
           {error ? <Alert variant="destructive">{error}</Alert> : null}
           {notice ? <Alert>{notice}</Alert> : null}
           <dl className="grid grid-cols-2 gap-2 text-sm">
-            <MetaItem label={t("plan")} value={tenant.tenant.planCode ?? "—"} />
+            <MetaItem label={t("plan")} value={tenant.tenant.planName ?? "—"} />
             <MetaItem label={t("currency")} value={tenant.tenant.currency ?? "—"} />
           </dl>
           {tenant.canImpersonate ? (
@@ -131,10 +141,10 @@ export function TenantDrawer({
           )}
           <form className="space-y-3 border-t pt-4" onSubmit={onPlan}>
             <h3 className="text-sm font-medium">{t("changePlan")}</h3>
-            <NativeSelect name="planCode" className="min-h-11" defaultValue={tenant.tenant.planCode ?? ""}>
-              {planCodes.map((code) => (
-                <option key={code} value={code}>
-                  {code}
+            <NativeSelect name="planCode" aria-label={t("plan")} className="min-h-11" defaultValue={tenant.tenant.planCode ?? ""}>
+              {plans.map((p) => (
+                <option key={p.code} value={p.code}>
+                  {p.name}
                 </option>
               ))}
             </NativeSelect>
@@ -142,7 +152,7 @@ export function TenantDrawer({
               <input type="checkbox" name="allowOverLimit" className="size-4" />
               {t("allowOverLimit")}
             </label>
-            <Textarea name="reason" rows={2} required placeholder={t("reasonRequired")} minLength={5} />
+            <Textarea name="reason" rows={2} required aria-label={t("reasonRequired")} placeholder={t("reasonRequired")} minLength={5} />
             <Button type="submit" className="min-h-11 w-full" disabled={pending}>
               {t("changePlan")}
             </Button>
@@ -157,20 +167,20 @@ export function TenantDrawer({
           </div>
           <form className="space-y-3 border-t pt-4" onSubmit={onQuota}>
             <h3 className="text-sm font-medium">{t("quotaOverride")}</h3>
-            <NativeSelect name="metric" className="min-h-11" defaultValue="skus">
+            <NativeSelect name="metric" aria-label={t("quotaOverride")} className="min-h-11" defaultValue="skus">
               {QUOTA_METRICS.map((m) => (
                 <option key={m} value={m}>
                   {t(`quotaMetric.${m}` as "quotaMetric.skus")}
                 </option>
               ))}
             </NativeSelect>
-            <NativeSelect name="mode" className="min-h-11" defaultValue="set">
+            <NativeSelect name="mode" aria-label={t("quotaMode")} className="min-h-11" value={quotaMode} onChange={(e) => setQuotaMode(e.target.value as typeof quotaMode)}>
               <option value="set">{t("quotaSet")}</option>
               <option value="unlimited">{t("quotaUnlimited")}</option>
               <option value="clear">{t("quotaClear")}</option>
             </NativeSelect>
-            <Input name="limit" type="number" min={0} className="min-h-11 tabular-nums" placeholder={t("quotaLimit")} />
-            <Textarea name="reason" rows={2} required minLength={5} placeholder={t("reasonRequired")} />
+            <Input name="limit" aria-label={t("quotaLimit")} type="number" min={0} required={quotaMode === "set"} disabled={quotaMode !== "set"} className="min-h-11 tabular-nums" placeholder={t("quotaLimit")} />
+            <Textarea name="reason" rows={2} required minLength={5} aria-label={t("reasonRequired")} placeholder={t("reasonRequired")} />
             <Button type="submit" className="min-h-11 w-full" disabled={pending}>
               {t("saveQuota")}
             </Button>

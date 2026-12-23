@@ -13,7 +13,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { useActionErrorToast } from "@/components/ui/toaster";
+import { toastSuccess, useActionErrorToast } from "@/components/ui/toaster";
+import { CsvRejectionAlert } from "./csv-rejection";
 import type { CsvRejection } from "@/lib/reconciliation/dto";
 
 export function FreightImportDrawer({ open, sandbox, onClose }: { open: boolean; sandbox: boolean; onClose: () => void }) {
@@ -24,7 +25,7 @@ export function FreightImportDrawer({ open, sandbox, onClose }: { open: boolean;
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [rejection, setRejection] = useState<CsvRejection | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<"csv" | "sandbox">("csv");
 
@@ -39,18 +40,19 @@ export function FreightImportDrawer({ open, sandbox, onClose }: { open: boolean;
     fd.set("file", file);
     fd.set("idempotencyKey", newIdempotencyKey());
     setError(null);
+    setRejection(null);
     startTransition(async () => {
       const result = await importFreightCsvAction(fd);
       if (!result.ok) {
         if ("rowErrors" in result) {
-          setError((result as CsvRejection).detail ?? t("csvRejected"));
+          setRejection(result as CsvRejection);
         } else {
           setError(message(result));
           reportError(result);
         }
         return;
       }
-      setNotice(t("freightImportSuccess", { count: result.data.updated }));
+      toastSuccess(t("freightImportSuccess", { count: result.data.updated }));
       router.refresh();
       onClose();
     });
@@ -58,6 +60,7 @@ export function FreightImportDrawer({ open, sandbox, onClose }: { open: boolean;
 
   function onSandbox() {
     setError(null);
+    setRejection(null);
     startTransition(async () => {
       const result = await simulateCarrierBillsAction({ idempotencyKey: newIdempotencyKey() });
       if (!result.ok) {
@@ -65,7 +68,7 @@ export function FreightImportDrawer({ open, sandbox, onClose }: { open: boolean;
         reportError(result);
         return;
       }
-      setNotice(t("freightImportSuccess", { count: result.data.updated }));
+      toastSuccess(t("freightImportSuccess", { count: result.data.updated }));
       router.refresh();
       onClose();
     });
@@ -80,8 +83,8 @@ export function FreightImportDrawer({ open, sandbox, onClose }: { open: boolean;
         </SheetHeader>
         <div className="space-y-4 p-4 pt-2">
           {error ? <Alert variant="destructive">{error}</Alert> : null}
-          {notice ? <Alert>{notice}</Alert> : null}
-          <NativeSelect value={mode} onChange={(e) => setMode(e.target.value as "csv" | "sandbox")} className="min-h-11">
+          {rejection ? <CsvRejectionAlert rejection={rejection} /> : null}
+          <NativeSelect aria-label={t("importFreight")} value={mode} onChange={(e) => setMode(e.target.value as "csv" | "sandbox")} className="min-h-11">
             <option value="csv">{t("importCsv")}</option>
             {sandbox ? <option value="sandbox">{t("simulateBills")}</option> : null}
           </NativeSelect>

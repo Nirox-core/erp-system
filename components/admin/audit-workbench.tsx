@@ -86,7 +86,7 @@ export function AuditWorkbench({
                 <TableCell className="whitespace-nowrap tabular-nums text-muted-foreground">{formatDateTime(row.createdAt, locale)}</TableCell>
                 <TableCell className="font-mono text-xs">{row.action}</TableCell>
                 <TableCell>{row.tenantName ?? "—"}</TableCell>
-                <TableCell className="text-xs">{row.actorEmail ?? row.actorType}</TableCell>
+                <TableCell className="text-xs">{row.actorEmail ?? (t.has(`actorType.${row.actorType}` as "actorType.system") ? t(`actorType.${row.actorType}` as "actorType.system") : row.actorType)}</TableCell>
                 <TableCell className="max-w-md truncate text-sm">{row.summary ?? "—"}</TableCell>
               </TableRow>
             ))}

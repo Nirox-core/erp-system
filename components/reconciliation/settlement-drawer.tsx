@@ -1,7 +1,6 @@
 "use client";
 
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 
@@ -25,10 +24,12 @@ import { SETTLEMENT_STATUSES } from "@/lib/reconciliation/schemas";
 export function SettlementDrawer({
   settlement,
   canManage,
+  flaggedOnly,
   onClose,
 }: {
   settlement: SettlementDetail;
   canManage: boolean;
+  flaggedOnly: boolean;
   onClose: () => void;
 }) {
   const t = useTranslations("reconciliation");
@@ -37,8 +38,20 @@ export function SettlementDrawer({
   const message = useActionMessage();
   const reportError = useActionErrorToast();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const tChannel = useTranslations("channels");
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+
+  const { lines } = settlement;
+  const linePages = Math.max(1, Math.ceil(lines.totalRows / lines.pageSize));
+  function showLines(linePage: number, onlyFlagged: boolean) {
+    const next = new URLSearchParams(searchParams.toString());
+    next.set("linePage", String(linePage));
+    if (onlyFlagged) next.set("flagged", "1");
+    else next.delete("flagged");
+    router.push(`/reconciliation/settlements?${next.toString()}`, { scroll: false });
+  }
 
   function fail(result: ActionFailure) {
     setError(message(result));
@@ -69,7 +82,7 @@ export function SettlementDrawer({
         <SheetHeader className="space-y-1 pr-14 text-left">
           <SheetTitle className="font-mono tabular-nums">{settlement.settlementRef}</SheetTitle>
           <SheetDescription>
-            {settlement.channel} · <StatusBadge tone="info">{t(`settlementStatus.${settlement.status}` as "settlementStatus.open")}</StatusBadge>
+            {tChannel.has(settlement.channel as "amazon") ? tChannel(settlement.channel as "amazon") : settlement.channel} · <StatusBadge tone="info">{t(`settlementStatus.${settlement.status}` as "settlementStatus.open")}</StatusBadge>
           </SheetDescription>
         </SheetHeader>
         <div className="flex-1 space-y-4 p-4 pt-2">
@@ -85,7 +98,7 @@ export function SettlementDrawer({
             </div>
             <div>
               <dt className="text-muted-foreground">{t("variance")}</dt>
-              <dd>{settlement.totals.payoutVariance ?? tCommon("notAvailable")}</dd>
+              <dd>{settlement.totals.payoutVariance ? formatMoney(settlement.totals.payoutVariance, settlement.currency, locale) : tCommon("notAvailable")}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">{t("flagged")}</dt>
@@ -93,10 +106,15 @@ export function SettlementDrawer({
             </div>
           </dl>
           <Button type="button" variant="outline" className="min-h-11" asChild>
-            <Link href={`/reconciliation/settlements/${settlement.id}/export`} target="_blank" rel="noopener">
+            {/* A plain anchor: next/link would prefetch the export, which writes an action-log row. */}
+            <a href={`/reconciliation/settlements/${settlement.id}/export`} download>
               {t("exportCsv")}
-            </Link>
+            </a>
           </Button>
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" className="size-4" checked={flaggedOnly} onChange={(e) => showLines(1, e.target.checked)} />
+            {t("flaggedOnly")}
+          </label>
           <div className="max-h-64 overflow-auto rounded-md border">
             <Table>
               <TableHeader>
@@ -119,6 +137,17 @@ export function SettlementDrawer({
               </TableBody>
             </Table>
           </div>
+          {linePages > 1 ? (
+            <div className="flex items-center justify-end gap-2 text-sm">
+              <Button type="button" variant="outline" className="min-h-11" disabled={lines.page <= 1} onClick={() => showLines(lines.page - 1, flaggedOnly)}>
+                {t("prevPage")}
+              </Button>
+              <span className="tabular-nums">{t("pageOf", { page: lines.page, total: linePages })}</span>
+              <Button type="button" variant="outline" className="min-h-11" disabled={lines.page >= linePages} onClick={() => showLines(lines.page + 1, flaggedOnly)}>
+                {t("nextPage")}
+              </Button>
+            </div>
+          ) : null}
           {canManage ? (
             <form className="space-y-3 border-t pt-4" onSubmit={onReview}>
               <h3 className="text-sm font-medium">{t("reviewSettlement")}</h3>

@@ -20,8 +20,8 @@ export async function startImpersonation(accessToken: string, tenantId: string, 
   });
 }
 
-/** Revokes every open session of this admin and writes `impersonation.ended`. Safe to repeat. */
-export async function endImpersonation(accessToken: string, reason: "stopped" | "signed_out"): Promise<number> {
+/** Revokes this admin's open sessions ("expired": only lapsed ones) and writes `impersonation.ended`. Safe to repeat. */
+export async function endImpersonation(accessToken: string, reason: "stopped" | "signed_out" | "expired"): Promise<number> {
   return withPlatformTransaction(accessToken, async (tx) => {
     const rows = await tx.execute<{ n: number }>(sql`select app.rpc_admin_impersonation_stop(${reason}) as n`);
     return rows[0]?.n ?? 0;

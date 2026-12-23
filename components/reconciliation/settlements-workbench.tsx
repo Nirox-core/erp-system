@@ -22,6 +22,7 @@ export function SettlementsWorkbench({
   totalRows,
   filters,
   settlement,
+  flaggedOnly,
   canManage,
   sandbox,
 }: {
@@ -29,10 +30,12 @@ export function SettlementsWorkbench({
   totalRows: number;
   filters: { status?: string; channel?: string; page: number; pageSize: number };
   settlement: SettlementDetail | null;
+  flaggedOnly: boolean;
   canManage: boolean;
   sandbox: boolean;
 }) {
   const t = useTranslations("reconciliation");
+  const tChannel = useTranslations("channels");
   const locale = useLocale();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -116,7 +119,7 @@ export function SettlementsWorkbench({
                       {row.settlementRef}
                     </button>
                   </TableCell>
-                  <TableCell>{row.channel}</TableCell>
+                  <TableCell>{tChannel.has(row.channel as "amazon") ? tChannel(row.channel as "amazon") : row.channel}</TableCell>
                   <TableCell className="tabular-nums text-muted-foreground">
                     {formatDate(row.periodStart, locale)} – {formatDate(row.periodEnd, locale)}
                   </TableCell>
@@ -139,7 +142,7 @@ export function SettlementsWorkbench({
       </TableWrap>
       <Pager from={from} to={to} total={totalRows} page={filters.page} pageCount={pageCount} onPrev={() => push({ page: String(filters.page - 1) })} onNext={() => push({ page: String(filters.page + 1) })} t={t} />
       {settlementId && settlement ? (
-        <SettlementDrawer settlement={settlement} canManage={canManage} onClose={() => push({ settlementId: undefined })} />
+        <SettlementDrawer flaggedOnly={flaggedOnly} settlement={settlement} canManage={canManage} onClose={() => push({ settlementId: undefined, linePage: undefined, flagged: undefined })} />
       ) : null}
       {canManage ? <SettlementImportDrawer open={importOpen} sandbox={sandbox} onClose={() => setImportOpen(false)} /> : null}
     </div>

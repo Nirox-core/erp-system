@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDate } from "@/lib/format";
-import type { PlatformTenantDetail, PlatformTenantRow } from "@/lib/platform/dto";
+import type { PlanOption, PlatformTenantDetail, PlatformTenantRow } from "@/lib/platform/dto";
 import { TENANT_STATES } from "@/lib/platform/schemas";
 
 import { TenantDrawer } from "./tenant-drawer";
@@ -21,13 +21,13 @@ export function TenantsWorkbench({
   totalRows,
   filters,
   tenant,
-  planCodes,
+  plans,
 }: {
   rows: PlatformTenantRow[];
   totalRows: number;
   filters: { q?: string; state?: string; plan?: string; page: number; pageSize: number };
   tenant: PlatformTenantDetail | null;
-  planCodes: string[];
+  plans: PlanOption[];
 }) {
   const t = useTranslations("admin");
   const locale = useLocale();
@@ -76,9 +76,9 @@ export function TenantsWorkbench({
           <Label htmlFor="adm-plan">{t("plan")}</Label>
           <NativeSelect id="adm-plan" name="plan" key={filters.plan ?? ""} defaultValue={filters.plan ?? ""} className="min-h-11">
             <option value="">{t("filterAny")}</option>
-            {planCodes.map((code) => (
-              <option key={code} value={code}>
-                {code}
+            {plans.map((p) => (
+              <option key={p.code} value={p.code}>
+                {p.name}
               </option>
             ))}
           </NativeSelect>
@@ -107,7 +107,7 @@ export function TenantsWorkbench({
                     <span className="block font-mono text-xs text-muted-foreground">{row.slug}</span>
                   </button>
                 </TableCell>
-                <TableCell>{row.planCode ?? "—"}</TableCell>
+                <TableCell>{row.planName ?? "—"}</TableCell>
                 <TableCell>
                   <StatusBadge tone={row.state === "suspended" ? "danger" : "info"}>{t(`tenantState.${row.state}` as "tenantState.active")}</StatusBadge>
                 </TableCell>
@@ -119,7 +119,7 @@ export function TenantsWorkbench({
         </Table>
       </div>
       <TablePager page={filters.page} pageCount={pageCount} onPrev={() => push({ page: String(filters.page - 1) })} onNext={() => push({ page: String(filters.page + 1) })} t={t} />
-      {tenantId && tenant ? <TenantDrawer tenant={tenant} planCodes={planCodes} onClose={() => push({ tenantId: undefined })} /> : null}
+      {tenantId && tenant ? <TenantDrawer tenant={tenant} plans={plans} onClose={() => push({ tenantId: undefined })} /> : null}
     </div>
   );
 }

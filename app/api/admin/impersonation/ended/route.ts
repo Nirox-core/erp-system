@@ -15,7 +15,8 @@ export async function GET(): Promise<Response> {
   const session = await getServerSessionContext();
   if (session.impersonationEnded && session.accessToken) {
     try {
-      await endImpersonation(session.accessToken, "stopped");
+      // Only lapsed rows: a session opened from another browser stays open.
+      await endImpersonation(session.accessToken, "expired");
     } catch (err) {
       // The session is already dead for every request; its closing audit row is written on the next start.
       console.error("[impersonation] closing an ended session failed", err);

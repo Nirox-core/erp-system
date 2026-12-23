@@ -26,6 +26,8 @@ export const runtime = "nodejs";
  *   event: unread        data: {"count":N}            (after a batch of notifications)
  *   event: ping          data: {"t":<epoch ms>}       (every 25 s, keeps proxies open)
  *   event: session_expired / event: error  data: {"reason":"..."}  then the stream closes.
+ * A support session that has already ended answers 204: nothing to stream, and not a console error on the
+ * page that is being left (ending the session races that page's own connection).
  * Resume with `Last-Event-ID` (sent automatically by EventSource) or `?after=<seq>`.
  */
 const POLL_MS = 5_000;
@@ -53,6 +55,7 @@ function frame(event: string, data: unknown, id?: number): string {
 export async function GET(request: Request): Promise<Response> {
   const guard = await guardTenantAction("alerts.view", "api.notifications.stream");
   if (!guard.ok) {
+    if (guard.failure.error === "impersonation_expired") return new Response(null, { status: 204, headers: NO_STORE });
     const status = guard.failure.error === "forbidden" ? 403 : 401;
     return NextResponse.json({ error: guard.failure.error }, { status, headers: NO_STORE });
   }
@@ -92,6 +95,7 @@ export async function GET(request: Request): Promise<Response> {
   } catch (err) {
     releaseSlot();
     const code = mapDbError(err);
+    if (code === "impersonation_expired") return new Response(null, { status: 204, headers: NO_STORE });
     if (code && SESSION_OVER.has(code)) return NextResponse.json({ error: code }, { status: code === "forbidden" ? 403 : 401, headers: NO_STORE });
     console.error("[notifications-stream] initial read failed", err instanceof Error ? err.name : typeof err);
     return NextResponse.json({ error: "unexpected" }, { status: 503, headers: NO_STORE });

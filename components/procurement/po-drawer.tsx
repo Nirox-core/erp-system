@@ -25,13 +25,16 @@ import { Textarea } from "@/components/ui/textarea";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import type { ActionFailure } from "@/lib/db/errors";
-import { formatDate, formatMoney } from "@/lib/format";
-import type { PurchaseOrderDetail, SupplierListItem } from "@/lib/procurement/dto";
+import { formatDate, formatMoney, formatNumber } from "@/lib/format";
+import type { PurchaseOrderDetail, ReceivingDetail, SupplierListItem } from "@/lib/procurement/dto";
 import { PAYMENT_METHODS } from "@/lib/procurement/schemas";
 
 import { ReceivingDrawer } from "./receiving-drawer";
 
 type LineDraft = { key: string; productId: string; sku: string; name: string; quantity: string; unitPrice: string; taxRate: string };
+
+/** YYYY-MM-DD in the browser's own time zone. */
+const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 
 function linesFrom(po: PurchaseOrderDetail | null): LineDraft[] {
   if (!po) return [{ key: "new-1", productId: "", sku: "", name: "", quantity: "1", unitPrice: "", taxRate: "0" }];
@@ -49,6 +52,7 @@ function linesFrom(po: PurchaseOrderDetail | null): LineDraft[] {
 export function PoDrawer({
   mode,
   po,
+  receiving,
   suppliers,
   warehouses,
   baseCurrency,
@@ -61,6 +65,8 @@ export function PoDrawer({
 }: {
   mode: "create" | "edit";
   po: PurchaseOrderDetail | null;
+  /** The same server read warehouse staff get, so both receiving paths show identical quantities. */
+  receiving: ReceivingDetail | null;
   suppliers: SupplierListItem[];
   warehouses: WarehouseDTO[];
   baseCurrency: string | null;
@@ -82,47 +88,23 @@ export function PoDrawer({
   const [notice, setNotice] = useState<string | null>(null);
   const [lines, setLines] = useState<LineDraft[]>(() => linesFrom(po));
   const [showReceive, setShowReceive] = useState(false);
+  const [currency, setCurrency] = useState(po?.currency ?? baseCurrency ?? "");
+  const [rate, setRate] = useState(po?.exchangeRate ?? "");
   const saveKey = useRef(newIdempotencyKey());
   const payKey = useRef(newIdempotencyKey());
+  const lineSeq = useRef(1);
 
   const open = mode === "create" || Boolean(po);
   const isDraft = !po || po.status === "draft";
-  const receivingDetail = po && canReceive && !isDraft
-    ? {
-        id: po.id,
-        poNumber: po.poNumber,
-        status: po.status,
-        supplierName: po.supplierName,
-        warehouseId: po.warehouseId,
-        warehouseCode: po.warehouseCode,
-        expectedAt: po.expectedAt,
-        lines: po.lines.map((l) => ({
-          itemId: l.id,
-          lineNo: l.lineNo,
-          productId: l.productId,
-          sku: l.sku,
-          name: l.name,
-          barcode: null,
-          supplierSku: l.supplierSku,
-          quantityOrdered: l.quantityOrdered,
-          quantityReceived: l.quantityReceived,
-          remaining: String(Number(l.quantityOrdered) - Number(l.quantityReceived)),
-        })),
-        receipts: po.receipts.map((r) => ({
-          id: r.id,
-          receiptNumber: r.receiptNumber,
-          receivedAt: r.receivedAt,
-          reference: r.reference,
-          notes: r.notes,
-          warehouseId: po.warehouseId ?? "",
-          lines: [],
-        })),
-      }
-    : null;
-
   useEffect(() => {
     setLines(linesFrom(po));
+    if (po) {
+      setCurrency(po.currency);
+      setRate(po.exchangeRate ?? "");
+    }
   }, [po]);
+
+  const foreign = Boolean(baseCurrency) && currency.length === 3 && currency.toUpperCase() !== baseCurrency;
 
   function fail(result: ActionFailure) {
     setError(message(result));
@@ -133,7 +115,7 @@ export function PoDrawer({
     setLines((current) =>
       current.map((line) =>
         line.key === lineKey
-          ? { ...line, productId: hit?.id ?? "", sku: hit?.sku ?? "", name: hit?.name ?? "", unitPrice: line.unitPrice || hit?.sellingPrice || "" }
+          ? { ...line, productId: hit?.id ?? "", sku: hit?.sku ?? "", name: hit?.name ?? "", unitPrice: line.unitPrice }
           : line
       )
     );
@@ -164,7 +146,8 @@ export function PoDrawer({
         idempotencyKey: po ? undefined : saveKey.current,
         supplierId: String(fd.get("supplierId") ?? ""),
         warehouseId: String(fd.get("warehouseId") ?? ""),
-        currency: String(fd.get("currency") ?? "").toUpperCase(),
+        currency: currency.toUpperCase(),
+        exchangeRate: foreign && rate.trim() ? rate.trim() : undefined,
         shippingTotal: String(fd.get("shippingTotal") ?? "0") || "0",
         expectedAt: String(fd.get("expectedAt") ?? "") || null,
         notes: String(fd.get("notes") ?? "") || null,
@@ -185,7 +168,11 @@ export function PoDrawer({
   function onTransition(action: "send" | "cancel" | "delete") {
     if (!canManage || !po) return;
     const reason = action === "cancel" ? window.prompt(t("cancelReasonPrompt")) : null;
-    if (action === "cancel" && !reason) return;
+    if (action === "cancel" && reason === null) return;
+    if (action === "cancel" && (reason ?? "").trim().length < 3) {
+      setError(t("cancelReasonShort"));
+      return;
+    }
     setError(null);
     startTransition(async () => {
       const result = await transitionPurchaseOrderAction({
@@ -206,7 +193,8 @@ export function PoDrawer({
   function onPay(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canPay || !po) return;
-    const fd = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const fd = new FormData(form);
     setError(null);
     startTransition(async () => {
       const result = await recordSupplierPaymentAction({
@@ -215,7 +203,7 @@ export function PoDrawer({
         method: String(fd.get("method") ?? "bank_transfer") as (typeof PAYMENT_METHODS)[number],
         reference: String(fd.get("reference") ?? "") || null,
         notes: String(fd.get("notes") ?? "") || null,
-        paidAt: new Date().toISOString(),
+        paidAt: String(fd.get("paidAt") ?? ""),
         idempotencyKey: payKey.current,
       });
       if (!result.ok) {
@@ -223,6 +211,7 @@ export function PoDrawer({
         return;
       }
       payKey.current = newIdempotencyKey();
+      form.reset();
       setNotice(t("paymentRecorded"));
       router.refresh();
     });
@@ -263,6 +252,7 @@ export function PoDrawer({
                 <Label htmlFor="po-supplier">{t("supplier")}</Label>
                 <NativeSelect id="po-supplier" name="supplierId" required className="min-h-11" defaultValue={po?.supplierId ?? ""} disabled={!canManage || !isDraft}>
                   <option value="">{t("pickSupplier")}</option>
+                  {po && !suppliers.some((s) => s.id === po.supplierId) ? <option value={po.supplierId}>{po.supplierName}</option> : null}
                   {suppliers.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -283,9 +273,19 @@ export function PoDrawer({
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="po-currency">{t("currency")}</Label>
-                  <Input id="po-currency" name="currency" required maxLength={3} className="min-h-11 font-mono uppercase" defaultValue={po?.currency ?? baseCurrency ?? ""} disabled={!canManage || !isDraft} />
+                  <Input id="po-currency" name="currency" required maxLength={3} className="min-h-11 font-mono uppercase" value={currency} onChange={(e) => {
+                    setCurrency(e.target.value);
+                    setRate("");
+                  }} disabled={!canManage || !isDraft} />
                 </div>
               </div>
+              {foreign && canManage && isDraft ? (
+                <div className="space-y-1">
+                  <Label htmlFor="po-rate">{t("exchangeRate", { from: currency.toUpperCase(), to: baseCurrency ?? "" })}</Label>
+                  <Input id="po-rate" inputMode="decimal" className="min-h-11 tabular-nums" value={rate} onChange={(e) => setRate(e.target.value)} aria-describedby="po-rate-hint" />
+                  <p id="po-rate-hint" className="text-xs text-muted-foreground">{t("exchangeRateHint")}</p>
+                </div>
+              ) : null}
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label htmlFor="po-ship">{t("shippingTotal")}</Label>
@@ -302,10 +302,24 @@ export function PoDrawer({
                   {lines.map((line) => (
                     <div key={line.key} className="space-y-2 rounded-md border p-3">
                       <SkuCombobox label={t("pickProduct")} onPick={(hit) => pickProduct(line.key, hit)} excludeBundles />
+                      {line.sku ? (
+                        <p className="text-sm">
+                          <span className="font-mono tabular-nums">{line.sku}</span> · <span className="text-muted-foreground">{line.name}</span>
+                        </p>
+                      ) : null}
                       <div className="grid grid-cols-3 gap-2">
-                        <Input aria-label={t("quantity")} value={line.quantity} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, quantity: e.target.value } : l)))} className="tabular-nums" disabled={!canManage} />
-                        <Input aria-label={t("unitPrice")} value={line.unitPrice} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, unitPrice: e.target.value } : l)))} className="tabular-nums" disabled={!canManage} />
-                        <Input aria-label={t("taxRate")} value={line.taxRate} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, taxRate: e.target.value } : l)))} className="tabular-nums" disabled={!canManage} />
+                        <label className="space-y-1 text-xs text-muted-foreground">
+                          {t("quantity")}
+                          <Input inputMode="decimal" value={line.quantity} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, quantity: e.target.value } : l)))} className="min-h-11 tabular-nums text-foreground" disabled={!canManage} />
+                        </label>
+                        <label className="space-y-1 text-xs text-muted-foreground">
+                          {t("unitPrice")}
+                          <Input inputMode="decimal" value={line.unitPrice} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, unitPrice: e.target.value } : l)))} className="min-h-11 tabular-nums text-foreground" disabled={!canManage} />
+                        </label>
+                        <label className="space-y-1 text-xs text-muted-foreground">
+                          {t("taxRate")}
+                          <Input inputMode="decimal" value={line.taxRate} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, taxRate: e.target.value } : l)))} className="min-h-11 tabular-nums text-foreground" disabled={!canManage} />
+                        </label>
                       </div>
                       {lines.length > 1 ? (
                         <Button type="button" variant="ghost" size="sm" onClick={() => setLines((ls) => ls.filter((l) => l.key !== line.key))}>
@@ -314,7 +328,11 @@ export function PoDrawer({
                       ) : null}
                     </div>
                   ))}
-                  <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setLines((ls) => [...ls, { key: `new-${ls.length + 1}`, productId: "", sku: "", name: "", quantity: "1", unitPrice: "", taxRate: "0" }])}>
+                  <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => {
+                    lineSeq.current += 1;
+                    const key = `new-${lineSeq.current}`;
+                    setLines((ls) => [...ls, { key, productId: "", sku: "", name: "", quantity: "1", unitPrice: "", taxRate: "0" }]);
+                  }}>
                     {t("addLine")}
                   </Button>
                 </div>
@@ -324,7 +342,7 @@ export function PoDrawer({
                     <li key={l.id} className="flex justify-between gap-2 tabular-nums">
                       <span className="font-mono">{l.sku}</span>
                       <span>
-                        {l.quantityReceived}/{l.quantityOrdered} · {formatMoney(l.lineTotal, po.currency, locale)}
+                        {formatNumber(l.quantityReceived, locale)}/{formatNumber(l.quantityOrdered, locale)} · {formatMoney(l.lineTotal, po.currency, locale)}
                       </span>
                     </li>
                   ))}
@@ -345,7 +363,7 @@ export function PoDrawer({
                 {t("sendPo")}
               </Button>
             ) : null}
-            {canManage && po && (po.status === "sent" || po.status === "partially_received") ? (
+            {canReceive && receiving && (receiving.status === "sent" || receiving.status === "partially_received") ? (
               <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setShowReceive(true)}>
                 {t("receiveGoods")}
               </Button>
@@ -360,19 +378,28 @@ export function PoDrawer({
                 {t("deletePo")}
               </Button>
             ) : null}
-            {canPay && po && Number(po.balanceDue) > 0 && po.status !== "draft" && po.status !== "cancelled" ? (
+            {canPay && po && Number(po.balanceDue) > 0 && po.status !== "draft" ? (
               <form className="space-y-3 border-t pt-4" onSubmit={onPay}>
                 <h3 className="text-sm font-medium">{t("recordPayment")}</h3>
-                <Input name="amount" placeholder={po.balanceDue} className="min-h-11 tabular-nums" required />
-                <NativeSelect name="method" className="min-h-11" defaultValue="bank_transfer">
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1 text-sm">
+                    {t("amount")} ({po.currency})
+                    <Input name="amount" inputMode="decimal" className="min-h-11 tabular-nums" required />
+                  </label>
+                  <label className="space-y-1 text-sm">
+                    {t("paidOn")}
+                    <Input name="paidAt" type="date" className="min-h-11 tabular-nums" defaultValue={localToday()} max={localToday()} required />
+                  </label>
+                </div>
+                <NativeSelect name="method" aria-label={t("method")} className="min-h-11" defaultValue="bank_transfer">
                   {PAYMENT_METHODS.map((m) => (
                     <option key={m} value={m}>
                       {t(`paymentMethod.${m}` as "paymentMethod.bank_transfer")}
                     </option>
                   ))}
                 </NativeSelect>
-                <Input name="reference" placeholder={t("reference")} className="min-h-11" />
-                <Textarea name="notes" rows={2} placeholder={t("notes")} />
+                <Input name="reference" aria-label={t("reference")} placeholder={t("reference")} className="min-h-11" />
+                <Textarea name="notes" aria-label={t("notes")} rows={2} placeholder={t("notes")} />
                 <Button type="submit" className="min-h-11 w-full" disabled={pending}>
                   {t("recordPayment")}
                 </Button>
@@ -399,8 +426,8 @@ export function PoDrawer({
           </div>
         </SheetContent>
       </Sheet>
-      {showReceive && receivingDetail ? (
-        <ReceivingDrawer detail={receivingDetail} canReceive={canReceive} warehouses={warehouses} onClose={() => setShowReceive(false)} />
+      {showReceive && receiving ? (
+        <ReceivingDrawer detail={receiving} canReceive={canReceive} warehouses={warehouses} onClose={() => setShowReceive(false)} />
       ) : null}
     </>
   );

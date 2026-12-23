@@ -54,7 +54,8 @@ export type StreamHttpOutcome = "ok" | "auth" | "rate_limited" | "error";
 
 /** 401/403 halt for good (no retry loop); 429 pauses with a manual Reconnect. */
 export function classifyStreamStatus(status: number): StreamHttpOutcome {
-  if (status === 401 || status === 403) return "auth";
+  // 204: the support session this tab belonged to is over. Like a sign-out, stop for good.
+  if (status === 204 || status === 401 || status === 403) return "auth";
   if (status === 429) return "rate_limited";
   if (status >= 200 && status < 300) return "ok";
   return "error";

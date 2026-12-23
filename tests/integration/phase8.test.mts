@@ -40,6 +40,7 @@ const { getServerSessionContext, hasTenantSession } = await import("@/lib/auth/s
 const { IMPERSONATION_COOKIE } = await import("@/lib/platform/impersonation-cookie");
 const platform = await import("@/lib/platform/queries");
 const admin = await import("@/app/admin/actions");
+const workerRoute = await import("@/app/api/notifications/worker/route");
 const endedRoute = await import("@/app/api/admin/impersonation/ended/route");
 const shell = await import("@/app/(dashboard)/actions");
 const catalog = await import("@/app/(dashboard)/catalog/actions");
@@ -285,7 +286,61 @@ describe("reconciliation and risk", () => {
   });
 });
 
+describe("scheduled risk scan", () => {
+  const call = (secret: string) =>
+    workerRoute.POST(new Request("http://localhost/api/notifications/worker", { method: "POST", headers: { authorization: `Bearer ${secret}` } }));
+  const lastScan = async () =>
+    (await rows<{ fresh: boolean }>("select coalesce(last_scan_at > now() - interval '5 minutes', false) as fresh from public.risk_settings where tenant_id = $1", [TENANT_ONE]))[0]?.fresh;
+
+  it("runs from the cron route through the sync worker login and needs the shared secret", async () => {
+    await rows("update public.risk_settings set enabled = true, last_scan_at = now() - interval '21 hours' where tenant_id = $1", [TENANT_ONE]);
+    assert.equal(await lastScan(), false);
+    assert.equal((await call("x".repeat(64))).status, 401);
+    assert.equal(await lastScan(), false);
+    // Each run takes the 20 oldest workspaces; never-scanned ones go first.
+    for (let i = 0; i < 25 && !(await lastScan()); i++) {
+      assert.equal((await call(process.env.SYNC_WORKER_SECRET!)).status, 200);
+    }
+    assert.equal(await lastScan(), true);
+  });
+});
+
 describe("super-admin control plane", () => {
+  it("lists every plan tier for the picker, whatever plans the listed workspaces hold", async () => {
+    await as("admin");
+    const plans = await platform.listPlatformPlans();
+    const expected = await rows<{ code: string }>("select code from public.plans");
+    assert.deepEqual(plans.map((p) => p.code).sort(), expected.map((p) => p.code).sort());
+    assert.ok(plans.every((p) => typeof p.name === "string" && typeof p.tierRank === "number" && typeof p.isInternal === "boolean"));
+    await as("ops");
+    await assert.rejects(platform.listPlatformPlans(), /forbidden/);
+  });
+
+  it("requeues a failed job once, with a reason, for platform staff only", async () => {
+    await rows(
+      "insert into public.channel_connections (tenant_id, channel, region, sandbox, status) values ($1, 'woocommerce', 'IN', true, 'sandbox') on conflict (tenant_id, channel, region, sandbox) do update set status = 'sandbox'",
+      [SANDBOX]
+    );
+    const [conn] = await rows<{ id: string }>("select id from public.channel_connections where tenant_id = $1 and channel = 'woocommerce'", [SANDBOX]);
+    await rows("delete from public.sync_jobs where channel_connection_id = $1", [conn.id]);
+    const [job] = await rows<{ id: string }>(
+      "insert into public.sync_jobs (tenant_id, channel_connection_id, job_type, status, attempts, idempotency_key, last_error_code) values ($1, $2, 'connection_test', 'dead', 6, $3, 'timeout') returning id",
+      [SANDBOX, conn.id, key("job")]
+    );
+    const input = { kind: "sync_job" as const, id: job.id, reason: "carrier outage is over" };
+    await as("ops");
+    denied(await admin.adminRequeueJobAction(input), "forbidden");
+    await as("admin");
+    denied(await admin.adminRequeueJobAction({ ...input, reason: " " }), "invalid_input");
+    assert.ok((await platform.listPlatformFailures({ kind: "sync_job", tenantId: SANDBOX })).rows.some((r) => r.id === job.id && r.retryable));
+    assert.equal(ok(await admin.adminRequeueJobAction(input)).status, "queued");
+    const [open] = await rows<{ n: string }>("select count(*) as n from public.sync_jobs where channel_connection_id = $1 and status = 'queued'", [conn.id]);
+    assert.equal(open.n, "1");
+    assert.equal((await admin.adminRequeueJobAction(input)).ok, false, "a second retry is refused");
+    assert.equal(await auditCount("admin.job_requeued", job.id), 1);
+    await rows("delete from public.sync_jobs where channel_connection_id = $1", [conn.id]);
+  });
+
   it("refuses everyone who is not a platform admin and records it", async () => {
     const reason = "integration test attempt";
     for (const who of ["ops", "viewer"]) {

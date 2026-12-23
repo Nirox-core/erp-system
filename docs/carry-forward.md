@@ -27,8 +27,6 @@
 - [Due: Launch] [From: Phase 7 Part 1] Retention / partitioning for `notifications`, `notification_reads`, `notification_outbox`, `notification_delivery_logs` and `marketplace_webhook_events`; add per-tenant fairness to `app.notify_claim_jobs`.
 
 ## Before / During Phase 8 (Procurement, Reconciliation & `/admin`)
-- [Due: Phase 8] [From: Action Log audit] Enable `impersonated_admin` audit-log writes once `/admin` audited impersonation ships.
-- [Due: Phase 8] [From: Phase 6.5 Part 1] Add an audited `super_admin` plan-downgrade path in `/admin` (tenant self-service downgrades are now refused with OM019 by `app.rpc_change_plan`).
 
 ## Before Public Launch / Multi-Instance Deploy
 - [Due: Launch] [From: Phase 6.5] Serialize the base-currency lock against concurrent document inserts (shared advisory lock in the order/invoice/quotation/credit-note insert triggers; today a tenant_admin save racing a first order can slip through).
@@ -151,13 +149,23 @@
 - [Due: Launch] [From: Phase 6.6] KNOWN BOUNDARY: `app.quote_reserve` still reads the live recipe, so a recipe edited between quote accept and convert can differ from the order snapshot (convert releases then re-reserves from the snapshot, so nothing leaks).
 - [Due: Launch] [From: Phase 6.6] Order-detail "Includes:" line and the combos panel table need `tabular-nums` / shared `Table`, and the panel should receive a slim `{id, sku, name, available}` DTO instead of full `ProductDTO`.
 - [Due: Launch] [From: Phase 6.6] Local E2E: running phase4 + phase5a + phase5b in one invocation hit a one-off cold-load failure (phase5b mobile "price list" test); passes in isolation, same class as the existing low-RAM flake.
-- [Due: Phase 8] [From: Phase 8 Part 1] Part 2 UI: signed-in users whose only workspace is suspended land on `/onboarding`; show a "workspace suspended" notice (`session.workspaceSuspended`) instead of the onboarding form.
-- [Due: Phase 8] [From: Phase 8 Part 1] Part 2 UI: support-session banner from `session.impersonation` with a stop button and expiry countdown; replace the `/admin` and `/admin/audit-logs` placeholder pages and switch their 404 to `requirePlatformAdmin()` (403).
 - [Due: Launch] [From: Phase 8 Part 1] KNOWN BOUNDARY: an admin plan change on a live Razorpay / Stripe subscription changes the plan here only (`billingSyncRequired: true`); the gateway subscription must be changed by hand until the live BillingAdapter exists.
 - [Due: Launch] [From: Phase 8 Part 1] KNOWN BOUNDARY: settlement and carrier-bill data comes from CSV, manual entry or the sandbox generators; build live Amazon Finances / Flipkart settlement and courier billing imports.
 - [Due: Launch] [From: Phase 8 Part 1] Settlement CSV uses our own column names; add column mapping presets for the Amazon, Flipkart and Shopify export files.
 - [Due: Launch] [From: Phase 8 Part 1] `feature_flags` can be switched per workspace or platform-wide in `/admin`, but only features that already check a flag react; add checks as features become switchable.
-- [Due: Launch] [From: Phase 8 Part 1] Suspending a workspace blocks sign-in access only; webhooks, marketplace sync and queued jobs keep running so no order is lost. Confirm with the product owner.
-- [Due: Launch] [From: Phase 8 Part 1] Confirm with the product owner: the reason typed by platform staff (plan change, quota, suspension, support access) is visible to that workspace's admins in their activity log.
 - [Due: Launch] [From: Phase 8 Part 1] Require a second factor (AAL2) for `/admin` mutations and support sessions.
 - [Due: Launch] [From: Phase 8 Part 1] MRR counts list prices of active Razorpay / Stripe subscriptions; include discounts, annual billing and currency conversion once live billing data exists.
+
+## Before / During Phase 9
+- [Due: Phase 9 | Launch] [From: Phase 8] Suppliers list: add a per-supplier open AP (balance due) aggregate column.
+- [Due: Phase 9 | Launch] [From: Phase 8] `recordFreightBillAction` has no UI; add a manual carrier-bill entry form (today bills arrive by CSV or the sandbox simulator).
+- [Due: Phase 9 | Launch] [From: Phase 8] `/admin`: list support sessions and end one from another device (`listImpersonationSessions` has no screen), and add per-workspace feature-flag overrides to the flags page.
+- [Due: Phase 9 | Launch] [From: Phase 8] Add a supplier-to-product link editor (the single-supplier risk check only sees links written through the API), and search / paginate the PO supplier picker beyond 100.
+- [Due: Phase 9 | Launch] [From: Phase 8] A prepayment on a cancelled purchase order disappears from payables (negative balance is hidden); show supplier credits or require the payment to be voided before cancelling.
+- [Due: Phase 9 | Launch] [From: Phase 8] A user whose active workspace is suspended falls back to another membership, so a stale tab can submit into it (support-session start / stop already reloads other tabs); send the rendered tenant id with mutations and reject a mismatch.
+- [Due: Phase 9 | Launch] [From: Phase 8] A suspended user cannot see pending invitations to other workspaces (the suspended notice replaces onboarding).
+- [Due: Phase 9 | Launch] [From: Phase 8] Procurement / reconciliation polish: confirm before deleting a draft PO, warn that Send ignores unsaved edits, show the freight credit for every resolution that records one, 44px targets and `inputMode` on remaining fields, empty states, drawer padding / scroll consistency.
+- [Due: Phase 9 | Launch] [From: Phase 8] i18n: localize MRR / ARR / kg labels and the "from the API" copy in Phase 8 screens, and stop sending staff-only `admin` messages to public pages.
+- [Due: Phase 9 | Launch] [From: Phase 8] The freight drawer shows the provider code when a shipment has no carrier name.
+- [Due: Phase 9 | Launch] [From: Phase 8] The support-session tab reloads at expiry without warning (unsaved input is lost, and a badly fast client clock reloads every 30s); show a "session ends soon" notice.
+- [Due: Phase 9 | Launch] [From: Phase 8] CSV rejection messages for whole-row errors read "Row 2, row: ..."; drop the field name when it is `row`.

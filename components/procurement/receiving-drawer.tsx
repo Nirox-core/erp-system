@@ -18,7 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import type { ActionFailure } from "@/lib/db/errors";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatNumber } from "@/lib/format";
 import type { ReceivingDetail } from "@/lib/procurement/dto";
 
 export function ReceivingDrawer({
@@ -146,7 +146,7 @@ export function ReceivingDrawer({
                     <p className="font-mono text-sm tabular-nums">{line.sku}</p>
                     <p className="text-sm text-muted-foreground">{line.name}</p>
                     <p className="mt-1 text-xs tabular-nums text-muted-foreground">
-                      {t("remaining")}: {line.remaining} ({line.quantityReceived} / {line.quantityOrdered})
+                      {t("remaining")}: {formatNumber(line.remaining, locale)} ({formatNumber(line.quantityReceived, locale)} / {formatNumber(line.quantityOrdered, locale)})
                     </p>
                     <div className="mt-2 space-y-1">
                       <Label htmlFor={`qty-${line.itemId}`}>{t("qtyToReceive")}</Label>

@@ -13,7 +13,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { useActionErrorToast } from "@/components/ui/toaster";
+import { toastSuccess, useActionErrorToast } from "@/components/ui/toaster";
+import { CsvRejectionAlert } from "./csv-rejection";
 import type { CsvRejection } from "@/lib/reconciliation/dto";
 import { SANDBOX_SETTLEMENT_CHANNELS } from "@/lib/reconciliation/settlement-sandbox";
 
@@ -25,7 +26,7 @@ export function SettlementImportDrawer({ open, sandbox, onClose }: { open: boole
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [rejection, setRejection] = useState<CsvRejection | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<"csv" | "sandbox">("csv");
 
@@ -40,19 +41,19 @@ export function SettlementImportDrawer({ open, sandbox, onClose }: { open: boole
     fd.set("file", file);
     fd.set("idempotencyKey", newIdempotencyKey());
     setError(null);
+    setRejection(null);
     startTransition(async () => {
       const result = await importSettlementCsvAction(fd);
       if (!result.ok) {
         if ("rowErrors" in result) {
-          const rej = result as CsvRejection;
-          setError(rej.detail ?? t("csvRejected"));
+          setRejection(result as CsvRejection);
         } else {
           setError(message(result));
           reportError(result);
         }
         return;
       }
-      setNotice(t("importSuccess", { flagged: result.data.flaggedCount }));
+      toastSuccess(t("importSuccess", { flagged: result.data.flaggedCount }));
       router.refresh();
       onClose();
     });
@@ -62,6 +63,7 @@ export function SettlementImportDrawer({ open, sandbox, onClose }: { open: boole
     event.preventDefault();
     const fd = new FormData(event.currentTarget);
     setError(null);
+    setRejection(null);
     startTransition(async () => {
       const result = await generateSandboxSettlementAction({
         channel: String(fd.get("channel")) as (typeof SANDBOX_SETTLEMENT_CHANNELS)[number],
@@ -75,7 +77,7 @@ export function SettlementImportDrawer({ open, sandbox, onClose }: { open: boole
         reportError(result);
         return;
       }
-      setNotice(t("importSuccess", { flagged: result.data.flaggedCount }));
+      toastSuccess(t("importSuccess", { flagged: result.data.flaggedCount }));
       router.refresh();
       onClose();
     });
@@ -90,8 +92,8 @@ export function SettlementImportDrawer({ open, sandbox, onClose }: { open: boole
         </SheetHeader>
         <div className="space-y-4 p-4 pt-2">
           {error ? <Alert variant="destructive">{error}</Alert> : null}
-          {notice ? <Alert>{notice}</Alert> : null}
-          <NativeSelect value={mode} onChange={(e) => setMode(e.target.value as "csv" | "sandbox")} className="min-h-11">
+          {rejection ? <CsvRejectionAlert rejection={rejection} /> : null}
+          <NativeSelect aria-label={t("importSettlement")} value={mode} onChange={(e) => setMode(e.target.value as "csv" | "sandbox")} className="min-h-11">
             <option value="csv">{t("importCsv")}</option>
             {sandbox ? <option value="sandbox">{t("importSandbox")}</option> : null}
           </NativeSelect>
@@ -122,6 +124,7 @@ export function SettlementImportDrawer({ open, sandbox, onClose }: { open: boole
 
 function HeaderFields({ sandboxChannel }: { sandboxChannel?: boolean }) {
   const t = useTranslations("reconciliation");
+  const tChannel = useTranslations("channels");
   const today = new Date().toISOString().slice(0, 10);
   const monthStart = today.slice(0, 8) + "01";
   return (
@@ -132,7 +135,7 @@ function HeaderFields({ sandboxChannel }: { sandboxChannel?: boolean }) {
           <NativeSelect id="imp-channel" name="channel" className="min-h-11" defaultValue="amazon">
             {SANDBOX_SETTLEMENT_CHANNELS.map((c) => (
               <option key={c} value={c}>
-                {c}
+                {tChannel.has(c as "amazon") ? tChannel(c as "amazon") : c}
               </option>
             ))}
           </NativeSelect>

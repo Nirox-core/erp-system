@@ -40,6 +40,7 @@ test("an incomplete trailing frame is not dispatched until a blank line (flush e
 });
 
 test("HTTP status policy: 401/403 halt, 429 pauses, 5xx errors, 200 ok", () => {
+  assert.equal(classifyStreamStatus(204), "auth");
   assert.equal(classifyStreamStatus(401), "auth");
   assert.equal(classifyStreamStatus(403), "auth");
   assert.equal(classifyStreamStatus(429), "rate_limited");

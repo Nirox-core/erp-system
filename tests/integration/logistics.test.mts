@@ -224,6 +224,9 @@ describe("phase 6 logistics (real sessions, real DB)", () => {
     } else {
       channelId = ok(await integrations.createChannelConnectionAction({ connectorId: "amazon_in", region: "IN", mode: "sandbox", bufferStock: 0, stockWarehouseIds: [wh] })).connectionId;
     }
+    // The sandbox connection is shared with earlier files: their outage and out-of-stock SKUs would otherwise
+    // end up in this file's mock order fetch. Only the SKU mapped below may be picked.
+    await admin`delete from public.sku_mappings where tenant_id = ${TENANT_ONE} and channel_connection_id = ${channelId}`;
     const listingId = ok(
       await integrations.saveListingDraftAction({
         connectionId: channelId,
@@ -233,7 +236,7 @@ describe("phase 6 logistics (real sessions, real DB)", () => {
         sellingPrice: "399",
         mrp: "499",
         currency: "INR",
-        attributes: { productType: "SHIRT", hsn: "6109" },
+        attributes: { productType: "SHIRT", hsn: "6109", brand: "Loom Co" },
       })
     ).listingId;
     ok(await integrations.publishListingAction({ listingId, idempotencyKey: key("pub") }));

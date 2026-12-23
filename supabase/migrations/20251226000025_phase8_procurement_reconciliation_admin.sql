@@ -816,7 +816,7 @@ CREATE TRIGGER channel_connections_01_impersonation BEFORE INSERT OR UPDATE OR D
 CREATE TRIGGER courier_connections_01_impersonation BEFORE INSERT OR UPDATE OR DELETE ON public.courier_connections
   FOR EACH ROW EXECUTE FUNCTION app.tg_block_impersonation('credentials_ciphertext', 'webhook_secret_ciphertext');
 CREATE TRIGGER notification_channel_configs_01_impersonation BEFORE INSERT OR UPDATE OR DELETE ON public.notification_channel_configs
-  FOR EACH ROW EXECUTE FUNCTION app.tg_block_impersonation('credentials_ciphertext');
+  FOR EACH ROW EXECUTE FUNCTION app.tg_block_impersonation('credentials_ciphertext', 'target');
 
 -- Own profile row (an impersonating admin is not a member of the target workspace).
 CREATE POLICY users_select_self ON public.users FOR SELECT TO app_runtime
@@ -984,6 +984,24 @@ CREATE POLICY audit_logs_platform_insert ON public.audit_logs FOR INSERT TO audi
     actor_type = 'user' AND actor_user_id = (SELECT app.platform_actor()) AND impersonator_id IS NULL
     AND status IN ('success', 'denied', 'failed') AND action ~ '^(admin|impersonation)\.[a-z_]{3,60}$'
   );
+
+-- Cron has no signed-in user: one narrow 'system' row per scan that raised something.
+CREATE POLICY audit_logs_risk_scan_insert ON public.audit_logs FOR INSERT TO audit_writer
+  WITH CHECK (
+    actor_type = 'system' AND actor_user_id IS NULL AND impersonator_id IS NULL
+    AND status = 'success' AND action = 'risk.scan_completed'
+  );
+
+CREATE FUNCTION app.audit_risk_scan(p_tenant uuid, p_raised integer)
+RETURNS void
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  INSERT INTO public.audit_logs (tenant_id, actor_user_id, actor_type, action, entity_type, summary, status, metadata)
+  VALUES (p_tenant, NULL, 'system', 'risk.scan_completed', 'risk_settings', 'Scheduled risk scan raised alerts', 'success',
+          jsonb_build_object('raised', p_raised));
+$$;
 
 CREATE FUNCTION app.platform_audit(
   p_tenant uuid, p_action text, p_entity_type text, p_entity_id text, p_summary text,
@@ -2093,7 +2111,9 @@ BEGIN
       cod_remitted_at = coalesce((v_e.r->>'cod_remitted_at')::date, fr.cod_remitted_at),
       status = v_status,
       resolution = CASE WHEN v_status = v_f.status THEN fr.resolution WHEN v_status = 'resolved' THEN 'matched' END,
-      resolved_at = CASE WHEN v_status = v_f.status THEN fr.resolved_at WHEN v_status = 'resolved' THEN pg_catalog.now() END
+      resolved_at = CASE WHEN v_status = v_f.status THEN fr.resolved_at WHEN v_status = 'resolved' THEN pg_catalog.now() END,
+      -- A reopened bill drops the credit agreed against the old figures.
+      credit_amount = CASE WHEN v_status = v_f.status THEN fr.credit_amount END
     WHERE fr.tenant_id = v_tenant AND fr.id = v_f.id;
     v_n := v_n + 1;
     IF v_status IN ('open', 'disputed') AND (v_billed > v_f.expected_amount OR v_weight > v_f.quoted_weight_kg) THEN
@@ -2355,6 +2375,7 @@ DECLARE
   v_scanned integer := 0;
   v_raised integer := 0;
   v_failed integer := 0;
+  v_one integer;
 BEGIN
   IF NOT pg_catalog.pg_has_role(session_user, 'sync_worker', 'MEMBER') OR app.current_tenant_id() IS NOT NULL THEN
     RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
@@ -2369,7 +2390,11 @@ BEGIN
   LOOP
     CONTINUE WHEN NOT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('risk_scan:' || v_t.id::text, 0));
     BEGIN
-      v_raised := v_raised + (app.risk_scan_tenant(v_t.id)->>'raised')::integer;
+      v_one := (app.risk_scan_tenant(v_t.id)->>'raised')::integer;
+      IF v_one > 0 THEN
+        PERFORM app.audit_risk_scan(v_t.id, v_one);
+      END IF;
+      v_raised := v_raised + v_one;
       v_scanned := v_scanned + 1;
     EXCEPTION WHEN OTHERS THEN
       -- One bad workspace must not stop the rest; it is counted, logged and tried again next day.
@@ -2443,7 +2468,7 @@ SELECT sl.tenant_id, sl.product_id, p.sku,
   coalesce(sum(sl.quantity_delta) FILTER (WHERE sl.movement_type = 'purchase_receipt'), 0) AS units_purchased_30d
 FROM public.stock_ledger sl
 JOIN public.products p ON p.id = sl.product_id AND p.tenant_id = sl.tenant_id
-WHERE sl.tenant_id = (SELECT app.current_tenant_id()) AND sl.created_at >= now() - interval '30 days'
+WHERE sl.tenant_id = (SELECT app.current_tenant_id()) AND sl.created_at >= now() - interval '30 days' AND p.deleted_at IS NULL
 GROUP BY sl.tenant_id, sl.product_id, p.sku;
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.v_sku_profitability, public.v_b2b_receivables_aging, public.v_freight_variances,
   public.v_inventory_velocity FROM app_runtime;
@@ -2634,6 +2659,20 @@ BEGIN
       'has_overrides', EXISTS (SELECT 1 FROM public.platform_overrides o WHERE o.tenant_id = h.tenant_id)) ORDER BY h.created_at DESC, h.tenant_id), '[]'::jsonb))
     INTO v_out FROM hits h;
   RETURN v_out;
+END;
+$$;
+
+-- Every plan tier for the /admin pickers (app_login has no table access of its own).
+CREATE FUNCTION app.rpc_admin_plans()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  PERFORM app.require_super_admin(false);
+  RETURN (SELECT coalesce(jsonb_agg(jsonb_build_object('code', p.code, 'name', p.name, 'tier_rank', p.tier_rank, 'is_internal', p.is_internal)
+                          ORDER BY p.is_internal, p.tier_rank, p.code), '[]'::jsonb) FROM public.plans p);
 END;
 $$;
 
@@ -3084,7 +3123,8 @@ BEGIN
 END;
 $$;
 
--- Ends every open session of the caller. Works while impersonating and after expiry; safe to repeat.
+-- Ends every open session of the caller ('expired' only closes those already past their time).
+-- Works while impersonating and after expiry; safe to repeat.
 CREATE FUNCTION app.rpc_admin_impersonation_stop(p_end_reason text)
 RETURNS integer
 LANGUAGE plpgsql
@@ -3094,11 +3134,11 @@ AS $$
 DECLARE
   v_actor uuid := app.require_super_admin(false);
 BEGIN
-  IF p_end_reason IS NULL OR p_end_reason NOT IN ('stopped', 'signed_out') THEN
+  IF p_end_reason IS NULL OR p_end_reason NOT IN ('stopped', 'signed_out', 'expired') THEN
     RAISE EXCEPTION 'invalid end reason' USING ERRCODE = '22023', DETAIL = 'end_reason';
   END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('impersonation:' || v_actor::text, 0));
-  RETURN app.impersonation_close(v_actor, false, p_end_reason);
+  RETURN app.impersonation_close(v_actor, p_end_reason = 'expired', p_end_reason);
 END;
 $$;
 
@@ -3215,7 +3255,7 @@ BEGIN
     'rpc_admin_tenant_suspend(uuid, boolean, text)', 'rpc_admin_feature_flag_set(uuid, text, boolean, text)', 'rpc_admin_feature_flags()',
     'rpc_admin_failures(text, uuid, integer, integer)', 'rpc_admin_requeue(text, uuid, text)', 'rpc_admin_usage(integer, integer)',
     'rpc_admin_audit_logs(uuid, text, integer, integer)', 'rpc_admin_impersonation_start(uuid, text, text, integer)',
-    'rpc_admin_impersonation_stop(text)', 'rpc_admin_impersonation_sessions(integer, integer)',
+    'rpc_admin_impersonation_stop(text)', 'rpc_admin_impersonation_sessions(integer, integer)', 'rpc_admin_plans()',
     'session_bootstrap(text)', 'session_impersonation(text, text)', 'set_platform_context_jwt(text)', 'set_impersonation_context_jwt(text, uuid, text)'] LOOP
     EXECUTE 'REVOKE ALL ON FUNCTION app.' || f || ' FROM PUBLIC, anon, authenticated, service_role, app_runtime, app_login, sync_worker';
     EXECUTE 'GRANT EXECUTE ON FUNCTION app.' || f || ' TO app_login';
@@ -3224,16 +3264,18 @@ BEGIN
   FOREACH f IN ARRAY ARRAY[
     'context_claim()', 'set_impersonation_context(uuid, uuid, uuid, text)', 'set_platform_context(uuid, uuid)', 'platform_actor()',
     'require_super_admin(boolean)', 'require_reason(text)', 'platform_audit(uuid, text, text, text, text, jsonb, jsonb, jsonb, text)',
-    'current_impersonation_id()', 'impersonation_assert_live()', 'effective_limit(uuid, text, bigint)', 'tenant_plan_usage(uuid)', 'platform_tenants()',
+    'audit_risk_scan(uuid, integer)', 'current_impersonation_id()', 'impersonation_assert_live()', 'effective_limit(uuid, text, bigint)', 'tenant_plan_usage(uuid)', 'platform_tenants()',
     'impersonation_close(uuid, boolean, text)', 'sync_retry_apply(uuid, uuid)', 'po_payable(text, numeric, numeric)', 'tg_block_impersonation()',
     'tg_freight_cod_status()', 'tg_subscriptions_lifecycle()', 'tg_purchase_receipt_immutable()'] LOOP
     EXECUTE 'REVOKE ALL ON FUNCTION app.' || f || ' FROM PUBLIC, anon, authenticated, service_role, app_runtime, app_login, sync_worker';
   END LOOP;
 END $$;
 ALTER FUNCTION app.platform_audit(uuid, text, text, text, text, jsonb, jsonb, jsonb, text) OWNER TO audit_writer;
+ALTER FUNCTION app.audit_risk_scan(uuid, integer) OWNER TO audit_writer;
 REVOKE CREATE ON SCHEMA app FROM ledger_writer, audit_writer;
 
 GRANT EXECUTE ON FUNCTION app.risk_scan_due(integer) TO sync_worker;
+GRANT EXECUTE ON FUNCTION app.audit_risk_scan(uuid, integer) TO ledger_writer;
 GRANT EXECUTE ON FUNCTION app.po_payable(text, numeric, numeric) TO app_runtime, ledger_writer;
 GRANT EXECUTE ON FUNCTION app.current_impersonation_id() TO app_runtime, ledger_writer, tenant_provisioner, sync_runner, audit_writer;
 GRANT EXECUTE ON FUNCTION app.impersonation_assert_live() TO tenant_provisioner;

@@ -331,7 +331,7 @@ BEGIN
     'rpc_admin_feature_flag_set(NULL, ''some_flag'', false, ''because I can'')', 'rpc_admin_feature_flags()', 'rpc_admin_failures(''sync_job'', NULL, 10, 0)',
     'rpc_admin_requeue(''sync_job'', ''b8000000-0000-4000-8000-000000000001'', ''because I can'')', 'rpc_admin_usage(10, 0)', 'rpc_admin_audit_logs(NULL, NULL, 10, 0)',
     'rpc_admin_impersonation_start(''18000000-0000-4000-8000-00000000000b'', ''because I can'', repeat(''a'', 64), 30)', 'rpc_admin_impersonation_stop(''stopped'')',
-    'rpc_admin_impersonation_sessions(10, 0)'] LOOP
+    'rpc_admin_impersonation_sessions(10, 0)', 'rpc_admin_plans()'] LOOP
     SET LOCAL ROLE app_login;
     PERFORM public.t8_fails('SELECT app.' || f, '42501', 'tenant_admin calls ' || f);
     SET LOCAL ROLE app_runtime;
@@ -409,6 +409,7 @@ BEGIN
   PERFORM public.t8_fails(format('SELECT app.rpc_admin_impersonation_start(%L, ''help them'', repeat(''a'', 64), 61)', T), '22023', 'duration cap');
   PERFORM app.rpc_admin_impersonation_start(T::uuid, 'ticket 4411', repeat('a', 64), 30);
   PERFORM public.t8_fails(format('SELECT app.rpc_admin_impersonation_start(%L, ''nested one'', repeat(''b'', 64), 30)', T), 'OM084', 'nested impersonation');
+  PERFORM public.t8_eq(app.rpc_admin_impersonation_stop('expired')::text, '0', 'expired cleanup leaves a live session open');
   PERFORM public.t8_fails(format('SELECT app.rpc_admin_tenant_suspend(%L, true, ''while inside'')', T), 'OM084', 'admin write while impersonating');
   PERFORM app.rpc_admin_kpis();
 END $$;
@@ -439,6 +440,7 @@ BEGIN
   PERFORM public.t8_fails('UPDATE public.users SET full_name = ''x'' WHERE id = ''28000000-0000-4000-8000-000000000001''', 'OM085', 'account edit while impersonating');
   PERFORM public.t8_fails('UPDATE public.tenant_memberships SET role = ''viewer'' WHERE user_id = ''28000000-0000-4000-8000-000000000002''', 'OM085', 'member edit while impersonating');
   PERFORM public.t8_fails('UPDATE public.channel_connections SET credentials_ciphertext = ''x'' WHERE id = ''78000000-0000-4000-8000-000000000001''', 'OM085', 'credential edit while impersonating');
+  PERFORM public.t8_fails('INSERT INTO public.notification_channel_configs (tenant_id, channel, provider, target) VALUES (''18000000-0000-4000-8000-00000000000a'', ''telegram'', ''telegram'', ''{"chat_id": "1"}'')', 'OM085', 'alert destination while impersonating');
   SELECT a.* INTO v FROM public.audit_logs a WHERE a.action = 'supplier.created' AND a.actor_user_id = '28000000-0000-4000-8000-000000000009';
   IF v.actor_type <> 'impersonated_admin' OR v.impersonator_id <> '28000000-0000-4000-8000-000000000009' OR v.metadata->>'impersonated_by' IS NULL OR v.metadata->>'impersonation_session_id' IS NULL THEN
     RAISE EXCEPTION 'FAIL: impersonated row not stamped: %', v;
@@ -489,6 +491,14 @@ RESET ROLE;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM public.risk_settings WHERE tenant_id = '18000000-0000-4000-8000-00000000000b') THEN RAISE EXCEPTION 'FAIL: suspended workspace scanned'; END IF;
+END $$;
+
+SELECT app.audit_risk_scan('18000000-0000-4000-8000-00000000000a', 2);
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.audit_logs WHERE action = 'risk.scan_completed' AND actor_type = 'system' AND actor_user_id IS NULL AND metadata->>'raised' = '2') THEN
+    RAISE EXCEPTION 'FAIL: scheduled scan is not in the action log';
+  END IF;
 END $$;
 
 SELECT ok(true, 'phase 8 procurement, reconciliation and control plane');

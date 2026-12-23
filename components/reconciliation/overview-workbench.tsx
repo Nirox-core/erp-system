@@ -6,26 +6,34 @@ import { useLocale, useTranslations } from "next-intl";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { formatMoney, formatNumber } from "@/lib/format";
-import type { PayablesReport, ReceivablesReport } from "@/lib/procurement/dto";
+import type { InventoryValuation, PayablesReport, ReceivablesReport } from "@/lib/procurement/dto";
 import type { FreightReport, SettlementListItem } from "@/lib/reconciliation/dto";
+
+import { AgingSection } from "./aging-section";
+import { ValuationCard } from "./valuation-card";
 
 export function OverviewWorkbench({
   settlements,
+  open,
+  valuation,
   freight,
   payables,
   receivables,
   canManage,
 }: {
   settlements: SettlementListItem[];
+  /** Open settlements only, so the counters are not limited to the recent list. */
+  open: { rows: SettlementListItem[]; totalRows: number };
+  valuation: InventoryValuation & { page: number; pageSize: number };
   freight: FreightReport["summary"];
   payables: PayablesReport | null;
   receivables: ReceivablesReport | null;
   canManage: boolean;
 }) {
   const t = useTranslations("reconciliation");
+  const tChannel = useTranslations("channels");
   const locale = useLocale();
-  const openSettlements = settlements.filter((s) => s.status === "open").length;
-  const flagged = settlements.reduce((n, s) => n + s.flaggedCount, 0);
+  const flagged = open.rows.reduce((n, s) => n + s.flaggedCount, 0);
 
   return (
     <div className="space-y-6">
@@ -34,44 +42,20 @@ export function OverviewWorkbench({
         <p className="text-sm text-muted-foreground">{t("overviewSubtitle")}</p>
       </div>
       <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card label={t("openSettlements")} value={formatNumber(openSettlements, locale)} />
+        <Card label={t("openSettlements")} value={formatNumber(open.totalRows, locale)} />
         <Card label={t("flaggedLines")} value={formatNumber(flagged, locale)} />
         <Card label={t("freightOpen")} value={formatNumber(freight.open, locale)} />
         <Card label={t("freightDisputed")} value={formatNumber(freight.disputed, locale)} />
       </dl>
+      <ValuationCard valuation={valuation} />
       {payables ? (
-        <section className="space-y-2 rounded-lg border p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-medium">{t("payablesTitle")}</h2>
-            {payables.baseCurrency ? (
-              <span className="text-sm tabular-nums text-muted-foreground">
-                {t("baseTotal")}: {formatMoney(payables.baseTotal, payables.baseCurrency, locale)}
-              </span>
-            ) : null}
-          </div>
-          <ul className="space-y-1 text-sm">
-            {payables.summary.map((row) => (
-              <li key={row.currency} className="flex justify-between gap-2 tabular-nums">
-                <span>{row.currency}</span>
-                <span>{formatMoney(row.totals.total, row.currency, locale)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <AgingSection
+          title={t("payablesTitle")}
+          summary={payables.summary}
+          note={payables.baseCurrency ? `${t("baseTotal")}: ${formatMoney(payables.baseTotal, payables.baseCurrency, locale)}` : null}
+        />
       ) : null}
-      {receivables ? (
-        <section className="space-y-2 rounded-lg border p-4">
-          <h2 className="text-sm font-medium">{t("receivablesTitle")}</h2>
-          <ul className="space-y-1 text-sm">
-            {receivables.summary.map((row) => (
-              <li key={row.currency} className="flex justify-between gap-2 tabular-nums">
-                <span>{row.currency}</span>
-                <span>{formatMoney(row.totals.total, row.currency, locale)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      {receivables ? <AgingSection title={t("receivablesTitle")} summary={receivables.summary} /> : null}
       <section className="space-y-2">
         <h2 className="text-sm font-medium">{t("recentSettlements")}</h2>
         {settlements.length === 0 ? (
@@ -81,7 +65,7 @@ export function OverviewWorkbench({
             {settlements.slice(0, 5).map((s) => (
               <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
                 <span>
-                  <span className="font-mono tabular-nums">{s.settlementRef}</span> · {s.channel}
+                  <span className="font-mono tabular-nums">{s.settlementRef}</span> · {tChannel.has(s.channel as "amazon") ? tChannel(s.channel as "amazon") : s.channel}
                 </span>
                 <span className="flex items-center gap-2">
                   <StatusBadge tone={s.status === "reconciled" ? "success" : s.flaggedCount > 0 ? "warning" : "info"}>

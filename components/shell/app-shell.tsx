@@ -48,6 +48,7 @@ import { SyncStatusPill } from "./sync-status-pill";
 import { UserMenu } from "./user-menu";
 import { WorkspaceSwitcher, type WorkspaceOption } from "./workspace-switcher";
 import { ImpersonationBanner } from "./impersonation-banner";
+import { SupportSessionSync } from "./support-session-sync";
 import type { ImpersonationState } from "@/lib/auth/server";
 
 const ICONS: Record<NavKey, typeof LayoutDashboard> = {
@@ -243,6 +244,8 @@ export function AppShell(props: ShellProps) {
       </Sheet>
 
       <div className="flex min-w-0 flex-1 flex-col">
+        {/* One sticky block: the support banner stacks above the top bar instead of covering it. */}
+        <div className="sticky top-0 z-30">
         {props.impersonation ? <ImpersonationBanner impersonation={props.impersonation} /> : null}
         {props.impersonationEnded ? (
           <div className="border-b bg-muted px-3 py-2 text-sm" role="status">
@@ -257,7 +260,7 @@ export function AppShell(props: ShellProps) {
             {tShell("workspaceSuspendedInline")}
           </div>
         ) : null}
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-4">
+        <header className="flex h-14 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-4">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -290,10 +293,12 @@ export function AppShell(props: ShellProps) {
             showPlatformAdmin={props.isPlatformAdmin && !props.impersonation}
           />
         </header>
+        </div>
         <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
           {props.children}
         </main>
         <Toaster />
+        {props.isPlatformAdmin ? <SupportSessionSync /> : null}
         <AlertToastHost nowMs={props.nowMs} toastEnabled={props.alertToastEnabled} />
       </div>
     </div>

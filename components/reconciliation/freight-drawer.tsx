@@ -88,20 +88,20 @@ export function FreightDrawer({ row, canManage, onClose }: { row: FreightRow; ca
           </dl>
           {canManage && row.status !== "resolved" ? (
             <form className="space-y-3 border-t pt-4" onSubmit={onReview}>
-              <NativeSelect value={action} onChange={(e) => setAction(e.target.value as "dispute" | "resolve")} className="min-h-11">
+              <NativeSelect aria-label={t("reviewActionLabel")} value={action} onChange={(e) => setAction(e.target.value as "dispute" | "resolve")} className="min-h-11">
                 <option value="dispute">{t("disputeBill")}</option>
                 <option value="resolve">{t("resolveBill")}</option>
               </NativeSelect>
               {action === "resolve" ? (
                 <>
-                  <NativeSelect name="resolution" className="min-h-11" defaultValue="accepted">
+                  <NativeSelect aria-label={t("resolutionLabel")} name="resolution" className="min-h-11" defaultValue="accepted">
                     {FREIGHT_RESOLUTIONS.map((r) => (
                       <option key={r} value={r}>
                         {t(`freightResolution.${r}` as "freightResolution.accepted")}
                       </option>
                     ))}
                   </NativeSelect>
-                  <Input name="creditAmount" className="min-h-11 tabular-nums" placeholder={t("creditAmount")} />
+                  <Input aria-label={t("creditAmount")} name="creditAmount" className="min-h-11 tabular-nums" placeholder={t("creditAmount")} />
                 </>
               ) : null}
               <div className="space-y-1">

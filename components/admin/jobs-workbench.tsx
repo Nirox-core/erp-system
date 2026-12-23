@@ -27,6 +27,16 @@ export function JobsWorkbench({
   filters: { kind: string; page: number; pageSize: number };
 }) {
   const t = useTranslations("admin");
+  const tAlerts = useTranslations("alerts");
+  /** Job types and alert event types get words; anything unknown (webhook event names) stays as the identifier. */
+  function labelOf(label: string): string {
+    if (filters.kind === "notification") {
+      const key = `eventTypes.${label}` as "eventTypes.order.created";
+      return tAlerts.has(key) ? tAlerts(key) : label;
+    }
+    const key = `jobLabel.${label.replace(/\./g, "_")}` as "jobLabel.connection_test";
+    return t.has(key) ? t(key) : label;
+  }
   const locale = useLocale();
   const message = useActionMessage();
   const reportError = useActionErrorToast();
@@ -104,14 +114,14 @@ export function JobsWorkbench({
             {rows.map((row) => (
               <TableRow key={row.id}>
                 <TableCell>{row.tenantName}</TableCell>
-                <TableCell className="max-w-xs truncate">{row.label}</TableCell>
+                <TableCell className="max-w-xs truncate">{labelOf(row.label)}</TableCell>
                 <TableCell>
-                  <StatusBadge tone={row.retryable ? "warning" : "neutral"}>{row.status}</StatusBadge>
+                  <StatusBadge tone={row.retryable ? "warning" : "neutral"}>{t.has(`jobStatus.${row.status}` as "jobStatus.dead") ? t(`jobStatus.${row.status}` as "jobStatus.dead") : row.status}</StatusBadge>
                 </TableCell>
                 <TableCell className="tabular-nums text-muted-foreground">{formatDateTime(row.failedAt, locale)}</TableCell>
                 <TableCell>
                   {row.retryable && filters.kind !== "webhook" ? (
-                    <Button type="button" size="sm" variant="outline" className="min-h-9" disabled={pending} onClick={() => requeue(row)}>
+                    <Button type="button" size="sm" variant="outline" className="min-h-11" disabled={pending} onClick={() => requeue(row)}>
                       {t("requeue")}
                     </Button>
                   ) : null}

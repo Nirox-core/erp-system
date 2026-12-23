@@ -2,7 +2,8 @@ import { z } from "zod";
 
 import { TenantsWorkbench } from "@/components/admin/tenants-workbench";
 import { Alert } from "@/components/ui/alert";
-import { getPlatformTenant, listPlatformTenants } from "@/lib/platform/queries";
+import { mapDbError } from "@/lib/db/errors";
+import { getPlatformTenant, listPlatformPlans, listPlatformTenants } from "@/lib/platform/queries";
 import { getTranslations } from "next-intl/server";
 
 export const dynamic = "force-dynamic";
@@ -26,15 +27,19 @@ export default async function AdminTenantsPage({
     pageSize: Number.isFinite(pageSize) ? Math.min(Math.max(pageSize, 1), 100) : 25,
   };
 
-  const list = await listPlatformTenants(filters);
-  const planCodes = [...new Set(list.rows.map((r) => r.planCode).filter((c): c is string => Boolean(c)))].sort();
+  const [list, plans] = await Promise.all([listPlatformTenants(filters), listPlatformPlans()]);
 
   const tenantId = one(raw.tenantId);
   if (tenantId && !z.string().uuid().safeParse(tenantId).success) {
     return <Alert variant="destructive">{t("notFound")}</Alert>;
   }
-  const tenant = tenantId ? await getPlatformTenant(tenantId) : null;
+  const tenant = tenantId
+    ? await getPlatformTenant(tenantId).catch((err: unknown) => {
+        if (mapDbError(err) === "not_found") return null;
+        throw err;
+      })
+    : null;
   if (tenantId && !tenant) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
-  return <TenantsWorkbench rows={list.rows} totalRows={list.totalRows} filters={filters} tenant={tenant} planCodes={planCodes} />;
+  return <TenantsWorkbench rows={list.rows} totalRows={list.totalRows} filters={filters} tenant={tenant} plans={plans} />;
 }

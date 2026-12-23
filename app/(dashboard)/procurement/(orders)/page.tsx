@@ -61,14 +61,14 @@ export default async function ProcurementPage({
   }
 
   const [purchaseOrder, receiving, suppliers, warehouses, shell] = await Promise.all([
-    poId && canView ? getPurchaseOrder(poId).catch(() => null) : Promise.resolve(null),
-    poId && canReceive ? getReceivingDetail(poId).catch(() => null) : Promise.resolve(null),
+    poId && canView ? getPurchaseOrder(poId) : Promise.resolve(null),
+    poId && canReceive ? getReceivingDetail(poId) : Promise.resolve(null),
     canView
-      ? listSuppliers({ pageSize: 200 }).catch((err: unknown) => {
-          if (err instanceof OrdersForbiddenError) return { rows: [], totalRows: 0, page: 1, pageSize: 200 };
+      ? listSuppliers({ pageSize: 100 }).catch((err: unknown) => {
+          if (err instanceof OrdersForbiddenError) return { rows: [], totalRows: 0, page: 1, pageSize: 100 };
           throw err;
         })
-      : Promise.resolve({ rows: [], totalRows: 0, page: 1, pageSize: 200 }),
+      : Promise.resolve({ rows: [], totalRows: 0, page: 1, pageSize: 100 }),
     canView || canReceive ? listWarehouses() : Promise.resolve([]),
     getShellData(),
   ]);
@@ -97,7 +97,7 @@ export default async function ProcurementPage({
       canVoidPayment={can(session.role, "procurement.void_payment")}
       suppliers={suppliers.rows}
       warehouses={warehouses}
-      baseCurrency={shell.tenant.baseCurrency}
+      baseCurrency={costBlind ? null : shell.tenant.baseCurrency}
       historySlot={historySlot}
     />
   );

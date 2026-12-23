@@ -628,7 +628,42 @@
     "when": "When",
     "action": "Action",
     "actor": "Actor",
-    "summary": "Summary"
+    "summary": "Summary",
+    "quotaMode": "Limit type",
+    "quotaSaved": "Quota saved.",
+    "suspendDone": "Workspace suspended.",
+    "unsuspendDone": "Workspace reactivated.",
+    "jobStatus": {
+      "failed": "Failed",
+      "dead": "Gave up",
+      "queued": "Queued"
+    },
+    "actorType": {
+      "user": "User",
+      "system": "System",
+      "webhook": "Webhook",
+      "cron": "Scheduled job",
+      "public_link": "Public link",
+      "impersonated_admin": "Support session"
+    },
+    "jobLabel": {
+      "connection_test": "Connection test",
+      "listing_publish": "Publish listing",
+      "listing_update": "Update listing",
+      "listing_deactivate": "Deactivate listing",
+      "inventory_push": "Stock update",
+      "order_fetch": "Order import",
+      "tracking_poll": "Tracking update",
+      "courier_test": "Courier connection test",
+      "label_fetch": "Label download",
+      "fulfillment_update": "Shipment update to marketplace",
+      "invoice_fetch": "Invoice import",
+      "credit_note_fetch": "Credit note import",
+      "shipment_create": "Shipment booking",
+      "shipment_cancel": "Shipment cancellation",
+      "pickup_schedule": "Pickup scheduling",
+      "ndr_submit": "Failed delivery action"
+    }
   },
   "procurement": {
     "subnav": "Procurement sections",
@@ -697,7 +732,7 @@
     "sendPo": "Send to supplier",
     "cancelPo": "Cancel PO",
     "deletePo": "Delete draft",
-    "cancelReasonPrompt": "Reason for cancellation (optional)",
+    "cancelReasonPrompt": "Reason for cancellation (required)",
     "receiveGoods": "Receive goods",
     "recordPayment": "Record payment",
     "paymentRecorded": "Payment recorded.",
@@ -728,7 +763,13 @@
       "cash": "Cash",
       "cheque": "Cheque",
       "other": "Other"
-    }
+    },
+    "amount": "Amount",
+    "method": "Payment method",
+    "exchangeRate": "Exchange rate (1 {from} in {to})",
+    "exchangeRateHint": "Leave blank to use the saved rate.",
+    "paidOn": "Paid on",
+    "cancelReasonShort": "Enter a reason of at least 3 characters to cancel."
   },
   "reconciliation": {
     "subnav": "Reconciliation sections",
@@ -845,7 +886,54 @@
     "weightMinShipments": "Min shipments for weight check",
     "syncFailureThreshold": "Sync failure threshold",
     "runScan": "Run scan now",
-    "scanResult": "Raised {raised} alerts · dead stock {dead} · single-supplier {suppliers} · overdue {overdue}"
+    "scanResult": "Raised {raised} alerts · dead stock {dead} · single-supplier {suppliers} · overdue {overdue}",
+    "valuationTitle": "Inventory valuation",
+    "valuationMethod": "Valuation method",
+    "valuationWac": "Weighted average",
+    "valuationFifo": "FIFO",
+    "uncostedSkus": "{count, plural, one {# SKU on hand has no cost and is valued at zero.} other {# SKUs on hand have no cost and are valued at zero.}}",
+    "valuationEmpty": "No stock on hand.",
+    "sku": "SKU",
+    "onHand": "On hand",
+    "stockValue": "Stock value",
+    "agingEmpty": "Nothing outstanding.",
+    "agingTotal": "Total",
+    "aging": {
+      "current": "Not due",
+      "d1_30": "1–30 days",
+      "d31_60": "31–60 days",
+      "d61_90": "61–90 days",
+      "d90_plus": "Over 90 days"
+    },
+    "flaggedOnly": "Show flagged lines only",
+    "reviewActionLabel": "Review action",
+    "resolutionLabel": "Resolution",
+    "csvRowError": "Row {row}, {field}: {code}",
+    "csvMoreErrors": "and {count} more",
+    "csvError": {
+      "binary": "This is not a text CSV file.",
+      "too_many_rows": "The file has too many rows.",
+      "too_large": "The file is larger than 2 MB.",
+      "no_data_rows": "The file has no data rows.",
+      "unknown_column": "Unknown column:",
+      "duplicate_column": "Duplicate column:",
+      "missing_column": "Missing column:",
+      "malformed": "Some rows could not be read.",
+      "empty": "The file is empty.",
+      "unsupported_type": "Choose a .csv file."
+    },
+    "csvCode": {
+      "required": "value is required",
+      "duplicate": "appears more than once",
+      "nothing_to_record": "nothing to record on this row",
+      "too_many_cells": "more cells than headings",
+      "invalid_amount": "not a valid amount",
+      "invalid_awb": "not a valid AWB number",
+      "invalid_date": "not a valid date",
+      "invalid_line_type": "unknown line type",
+      "invalid_reference": "not a valid reference",
+      "invalid_weight": "not a valid weight"
+    }
   },
   "catalog": {
     "catalogTitle": "Product catalog",
