@@ -169,3 +169,14 @@
 - [Due: Phase 9 | Launch] [From: Phase 8] The freight drawer shows the provider code when a shipment has no carrier name.
 - [Due: Phase 9 | Launch] [From: Phase 8] The support-session tab reloads at expiry without warning (unsaved input is lost, and a badly fast client clock reloads every 30s); show a "session ends soon" notice.
 - [Due: Phase 9 | Launch] [From: Phase 8] CSV rejection messages for whole-row errors read "Row 2, row: ..."; drop the field name when it is `row`.
+
+## From Phase 9 Part 1
+- [Due: Launch] [From: Phase 9 Part 1] KNOWN BOUNDARY: live Anthropic, Gemini and OpenAI calls are tested only against stubbed responses; run each task once with real keys (structured output, refusal fallback, PDF bills, retention error) before setting `AI_LIVE_ENABLED=true`.
+- [Due: Launch] [From: Phase 9 Part 1] Production setup: set the `ai_login` password and `AI_READONLY_DATABASE_URL`, and check the Anthropic organisation has 30-day retention (`claude-opus-5-6` needs it).
+- [Due: Launch] [From: Phase 9 Part 1] Live AI sends SKU, customer and quote names from query results to the chosen provider; name it in the privacy policy / DPA and add a per-workspace opt-out.
+- [Due: Phase 9 Part 2] [From: Phase 9 Part 1] Pages that call the AI actions need `export const maxDuration`, must show `sandbox`, `textIssue` and `answerSource`, and must link `ai.digest_ready` to the digest (it opens `/dashboard` today).
+- [Due: Phase 9 Part 2] [From: Phase 9 Part 1] Credit balance and usage screen (`getAiUsageOverview`), AI columns and the credit-grant dialog in `/admin` have no UI yet.
+- [Due: Launch] [From: Phase 9 Part 1] AI wording is English only; pass the user's locale to the prompts and the computed texts.
+- [Due: Launch] [From: Phase 9 Part 1] Scheduled digests are daily and computed only; add a weekly schedule and per-workspace opt-in for AI wording if merchants want it.
+- [Due: Launch] [From: Phase 9 Part 1] `npm audit` reports 3 high findings in existing dependencies (`drizzle-orm` <0.45.2 identifier escaping, `zod` <4.6.6 memory use on oversized collections, `postcss` inside `next` 15); each fix is a breaking upgrade, so do them as their own task.
+- [Due: Launch] [From: Phase 9 Part 1] The older integration suites do not call `wakeDatabase` before warming their pools, so they can still fail with CONNECT_TIMEOUT on Windows Docker when memory is short.

@@ -79,12 +79,18 @@ export type PlatformFailure = {
   retryable: boolean;
 };
 
-type UsageCounts = { meteredUsed: number; whatsapp: number; sms: number; simulated: number; messages: number; aiCredits: number };
+type UsageCounts = {
+  meteredUsed: number; whatsapp: number; sms: number; simulated: number; messages: number;
+  /** aiCredits: used this month. aiRefunded / aiSimulated are part of aiRequests. aiBonus: credits granted by an admin. */
+  aiCredits: number; aiRequests: number; aiRefunded: number; aiSimulated: number; aiTokens: number; aiBonus: number;
+};
+export type AiCreditGrantResult = { tenantId: string; granted: number; bonus: number; used: number; remaining: number | null; unlimited: boolean };
 export type PlatformUsage = {
   periodStart: string;
   totals: UsageCounts;
   totalRows: number;
-  rows: ({ id: string; name: string; meteredLimit: number | null } & UsageCounts)[];
+  /** aiLimit: monthly credits from the plan or override; null = unlimited. */
+  rows: ({ id: string; name: string; meteredLimit: number | null; aiLimit: number | null } & UsageCounts)[];
 };
 
 export type PlatformAuditRow = {

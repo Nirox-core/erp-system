@@ -263,6 +263,16 @@ export async function scanRiskDue(limit: number): Promise<RiskScanCounts> {
   return rows[0]?.r ?? { scanned: 0, raised: 0, failed: 0 };
 }
 
+export type DigestDueCounts = { built: number; failed: number };
+
+/** Cron only: today's anomaly digest for workspaces that have none yet. SQL only, no model call and no credits. */
+export async function scanDigestDue(limit: number): Promise<DigestDueCounts> {
+  const c = getClient();
+  await assertRole(c);
+  const rows = await c<{ r: DigestDueCounts | null }[]>`select app.ai_digest_due(${limit}::int) as r`;
+  return rows[0]?.r ?? { built: 0, failed: 0 };
+}
+
 export type MarketplaceWebhookTarget = {
   tenant_id: string;
   channel: string;

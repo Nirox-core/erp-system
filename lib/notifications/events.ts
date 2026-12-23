@@ -1,6 +1,6 @@
 /**
  * Phase 7 event catalog (pure). Mirrors the SQL helpers in
- * supabase/migrations/20251225000023_phase7_realtime_alerts.sql and 20251226000025 (risk.*) (app.notify_event_roles,
+ * supabase/migrations/20251225000023_phase7_realtime_alerts.sql and 20251226000025 (risk.*), 20251227000026 (ai.*) (app.notify_event_roles,
  * app.notify_event_severity, app.notify_list_link). The database is the source of truth for who
  * sees a row (RLS on audience_roles / audience_user_ids); these helpers keep UI and tests in step.
  */
@@ -23,6 +23,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "risk.overdue_receivable",
   "risk.weight_discrepancy",
   "risk.sync_failures",
+  "ai.digest_ready",
 ] as const;
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
 
@@ -72,6 +73,7 @@ export function eventRoles(event: NotificationEventType): readonly MembershipRol
     case "risk.overdue_receivable":
     case "risk.weight_discrepancy":
     case "risk.sync_failures":
+    case "ai.digest_ready":
       return MANAGERS;
     case "crm.followup_due":
       return [];
@@ -80,7 +82,7 @@ export function eventRoles(event: NotificationEventType): readonly MembershipRol
 
 export function eventSeverity(event: NotificationEventType): NotificationSeverity {
   if (event === "order.cancelled" || event === "ndr.action_needed") return "critical";
-  if (event === "order.created" || event === "quote.accepted") return "info";
+  if (event === "order.created" || event === "quote.accepted" || event === "ai.digest_ready") return "info";
   return "warning";
 }
 
@@ -145,6 +147,8 @@ export function listLink(event: NotificationEventType, channel?: string | null):
       return "/reconciliation/freight";
     case "risk.sync_failures":
       return "/integrations/sync";
+    case "ai.digest_ready":
+      return "/dashboard";
   }
 }
 

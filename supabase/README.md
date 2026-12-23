@@ -13,7 +13,7 @@ npm run test:db             # db reset + pgTAP RLS/privilege suite (supabase/tes
 |---|---|---|
 | `DATABASE_URL` | `app_login` (no table rights, NOBYPASSRLS) | Next.js server pool (`lib/db`) |
 | `AUDIT_WRITER_DATABASE_URL` | `audit_writer` (INSERT on `audit_logs` only, NOBYPASSRLS) | Non-session audit rows (failed login, webhook, public link) |
-| `AI_DATABASE_URL` (Phase 9) | `ai_login` (→ `ai_readonly`, 5s statement timeout) | AI Copilot read-only pool |
+| `AI_READONLY_DATABASE_URL` | `ai_login` (→ `ai_readonly`, 5s statement timeout) | AI Copilot read-only pool (`lib/ai/readonly-db.ts`) |
 | `MIGRATION_DATABASE_URL` | `postgres` / owner | Supabase CLI, Drizzle Kit introspection |
 
 `lib/db` refuses to run tenant queries unless the pool's session user is `app_login` and is neither
@@ -90,6 +90,27 @@ writes its own audit row. Support sessions live in `impersonation_sessions` (tok
 `audit_logs` stamps `actor_type = 'impersonated_admin'`. The support cookie is signed with a key derived from
 `CREDENTIALS_ENCRYPTION_KEY`; without that key support access cannot be started. Grant platform access with
 `INSERT INTO public.platform_admins (user_id)` as the owner; no application path can.
+
+**Phase 9 AI analytics** (migration 026): Copilot SQL runs as `ai_readonly`, which can SELECT from the six analytics
+views and nothing else. The views are owned by `ai_view_owner` and filter on the verified tenant and on the role
+matrix (`app.ai_role_views`); a role without access to a view sees no rows even if the application check is bypassed.
+`lib/ai/sql-guard.ts` parses model SQL and prints its own version, and only that text is executed. Credits are
+reserved, settled and refunded by `app.rpc_ai_credit_*` under a per-tenant advisory lock. `sync_worker` may
+execute `app.ai_digest_due`, which the notification worker cron calls: one computed digest a day per workspace, no
+model call, no credits. Server env:
+
+| Variable | Purpose |
+| --- | --- |
+| `AI_READONLY_DATABASE_URL` | `postgresql://ai_login:<secret>@.../postgres`. Production refuses Copilot queries without it. |
+| `AI_LIVE_ENABLED` | must be `true` for real model calls; otherwise they fail with `ai_live_not_enabled` |
+| `AI_PROVIDER` | `anthropic` (default), `gemini`, `openai` or `sandbox`; workspaces in sandbox mode always use `sandbox` |
+| `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | key of the provider in use |
+| `AI_HEAVY_PROVIDER`, `AI_LIGHT_PROVIDER` | optional: a different provider for Copilot / forecasts (heavy) or digests, listings and bills (light) |
+| `AI_HEAVY_MODEL`, `AI_LIGHT_MODEL` | optional model ids; defaults are in `lib/ai/provider.ts` |
+
+`claude-opus-5-6` (default heavy model) needs 30-day data retention on the Anthropic organisation. Local dev only:
+`AI_SINGLE_POOL=true npm run dev:local` leaves `AI_READONLY_DATABASE_URL` out and grants `ai_readonly` to `app_login`;
+the next start without it revokes the grant.
 
 **Local workflow** (loopback stack only — the scripts refuse any other host):
 

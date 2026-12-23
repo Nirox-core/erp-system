@@ -94,6 +94,12 @@ export const PERMISSIONS = {
   "reconciliation.manage": ["tenant_admin", "operations_manager"],
   "risk.view": ["tenant_admin", "operations_manager"],
   "risk.manage": ["tenant_admin", "operations_manager"],
+  // Phase 9 AI. Everyone can ask, but each role reaches only its own analytics views (lib/ai/views.ts,
+  // enforced again in Postgres). Digests, forecasts and usage show cost data: managers only.
+  "ai.copilot": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
+  "ai.insights": ["tenant_admin", "operations_manager"],
+  "ai.forecast": ["tenant_admin", "operations_manager"],
+  "ai.usage": ["tenant_admin", "operations_manager"],
 } as const satisfies Record<string, readonly MembershipRole[]>;
 
 export type Permission = keyof typeof PERMISSIONS;

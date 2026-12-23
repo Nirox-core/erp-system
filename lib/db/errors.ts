@@ -68,7 +68,12 @@ export type AppErrorCode =
   | "impersonation_restricted"
   | "supplier_in_use"
   | "reconciliation_state"
-  | "platform_target";
+  | "platform_target"
+  | "ai_credits_exhausted"
+  | "ai_sql_rejected"
+  | "ai_live_not_enabled"
+  | "ai_provider_error"
+  | "ai_view_forbidden";
 
 const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   "42501": "forbidden",
@@ -132,6 +137,11 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM086: "supplier_in_use",
   OM087: "reconciliation_state",
   OM088: "platform_target",
+  OM090: "ai_credits_exhausted",
+  OM091: "ai_sql_rejected",
+  OM092: "ai_live_not_enabled",
+  OM093: "ai_provider_error",
+  OM094: "ai_view_forbidden",
   "23505": "duplicate",
   "40001": "conflict",
   "40P01": "conflict",

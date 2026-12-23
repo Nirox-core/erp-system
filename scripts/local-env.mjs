@@ -5,6 +5,9 @@
  *   DATABASE_URL              -> app_login      (NOBYPASSRLS, request context via JWT)
  *   AUDIT_WRITER_DATABASE_URL -> audit_writer   (non-session audit rows only)
  *   SYNC_WORKER_DATABASE_URL  -> sync_worker    (marketplace queue worker functions only)
+ *   AI_READONLY_DATABASE_URL  -> ai_login       (Copilot: SELECT on six views via ai_readonly)
+ * With AI_SINGLE_POOL=true the last URL is left out and app_login is granted ai_readonly instead, to try
+ * the single-pool fallback. AI_PROVIDER defaults to the sandbox simulator.
  *   MIGRATION_DATABASE_URL    -> postgres       (migrations / Drizzle Kit only)
  * `supabase db reset` wipes login passwords, so this (re)sets deterministic local-only
  * passwords derived from the local stack's JWT secret. Refuses any non-loopback host.
@@ -25,6 +28,25 @@ function withCredentials(dbUrl, user, password) {
   return url.toString();
 }
 
+/**
+ * Docker Desktop's port proxy on Windows drops the first connects after an idle spell, and postgres.js then
+ * waits 30 s. Short throwaway connects wake it; three in a row must succeed.
+ */
+export async function wakeDatabase(dbUrl) {
+  for (let good = 0, attempt = 1; good < 3; attempt++) {
+    const probe = postgres(dbUrl, { max: 1, prepare: false, connect_timeout: 2, onnotice: () => {} });
+    try {
+      await probe`select 1`;
+      good++;
+    } catch (err) {
+      if (attempt >= 15) throw err;
+      good = 0;
+    } finally {
+      await probe.end({ timeout: 1 });
+    }
+  }
+}
+
 export async function prepareLocalEnv() {
   const status = localStatus();
   assertLoopback("API_URL", status.API_URL);
@@ -35,7 +57,10 @@ export async function prepareLocalEnv() {
   const appPassword = derive("app_login");
   const auditPassword = derive("audit_writer");
   const syncPassword = derive("sync_worker");
+  const aiPassword = derive("ai_login");
+  const singlePool = process.env.AI_SINGLE_POOL === "true";
 
+  await wakeDatabase(status.DB_URL);
   const admin = postgres(status.DB_URL, { max: 1, prepare: false, onnotice: () => {} });
   try {
     // Identifiers are fixed; passwords are hex, so quoting via format() is sufficient.
@@ -48,6 +73,10 @@ export async function prepareLocalEnv() {
     await admin.unsafe(`select format('alter role sync_worker password %L', $1::text)`, [syncPassword]).then(
       async ([{ format }]) => admin.unsafe(format)
     );
+    await admin.unsafe(`select format('alter role ai_login password %L', $1::text)`, [aiPassword]).then(
+      async ([{ format }]) => admin.unsafe(format)
+    );
+    await admin.unsafe(singlePool ? "grant ai_readonly to app_login with inherit false, set true" : "revoke ai_readonly from app_login");
   } finally {
     await admin.end();
   }
@@ -56,6 +85,9 @@ export async function prepareLocalEnv() {
     DATABASE_URL: withCredentials(status.DB_URL, "app_login", appPassword),
     AUDIT_WRITER_DATABASE_URL: withCredentials(status.DB_URL, "audit_writer", auditPassword),
     SYNC_WORKER_DATABASE_URL: withCredentials(status.DB_URL, "sync_worker", syncPassword),
+    // "" and not absent: a value inherited from the shell must not win in single-pool mode.
+    AI_READONLY_DATABASE_URL: singlePool ? "" : withCredentials(status.DB_URL, "ai_login", aiPassword),
+    AI_PROVIDER: process.env.AI_PROVIDER ?? "sandbox",
     MIGRATION_DATABASE_URL: status.DB_URL,
     // Local-only key material derived from the local stack secret (never used outside loopback).
     CREDENTIALS_ENCRYPTION_KEY: createHash("sha256").update(`local-dev:credentials:${status.JWT_SECRET}`).digest("base64"),

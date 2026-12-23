@@ -10,12 +10,13 @@ import { invalidInput } from "@/lib/catalog/action-helpers";
 import type { ActionResultWith } from "@/lib/db/errors";
 import { rpcDto } from "@/lib/db/json";
 import { withPlatformTransaction } from "@/lib/db/pool";
-import type { FailureKind, PlanChangeResult, QuotaMetric } from "@/lib/platform/dto";
+import type { AiCreditGrantResult, FailureKind, PlanChangeResult, QuotaMetric } from "@/lib/platform/dto";
 import { endImpersonation, startImpersonation, type StartedImpersonation } from "@/lib/platform/impersonation";
 import { IMPERSONATION_COOKIE, impersonationCookieOptions, loadImpersonationKeys } from "@/lib/platform/impersonation-cookie";
 import { mintImpersonationCookie } from "@/lib/platform/impersonation-token";
 import {
   adminPlanChangeSchema,
+  aiCreditGrantSchema,
   featureFlagSchema,
   impersonationStartSchema,
   quotaOverrideSchema,
@@ -62,6 +63,12 @@ export async function adminSetQuotaOverrideAction(
 ): Promise<ActionResultWith<{ metric: QuotaMetric; used: number; planLimit: number | null; overridden: boolean; limit: number | null }>> {
   return platformMutation("admin.quota.override", quotaOverrideSchema, input, (v) =>
     sql`app.rpc_admin_quota_override_set(${v.tenantId}::uuid, ${v.metric}, ${v.mode === "clear" ? "clear" : "set"}, ${v.limit ?? null}::bigint, ${v.reason})`);
+}
+
+/** Extra AI credits for the current month, on top of the plan. Use the ai_credits quota override for a lasting change. */
+export async function adminGrantAiCreditsAction(input: z.input<typeof aiCreditGrantSchema>): Promise<ActionResultWith<AiCreditGrantResult>> {
+  return platformMutation("admin.ai_credits.grant", aiCreditGrantSchema, input, (v) =>
+    sql`app.rpc_admin_ai_credit_grant(${v.tenantId}::uuid, ${v.credits}::int, ${v.reason})`);
 }
 
 export async function adminSuspendTenantAction(

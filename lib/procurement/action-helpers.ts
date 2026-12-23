@@ -14,6 +14,7 @@ const CONSTRAINT_FIELD: Record<string, string> = {
 /** These codes are only raised by our own RPCs with a fixed DETAIL (field, state or SKU), never row data. */
 const OUR_DETAIL_CODES = new Set<ActionFailure["error"]>([
   "purchase_order_state", "over_receive", "supplier_in_use", "reconciliation_state", "not_stockable", "payment_mismatch", "document_state",
+  "ai_credits_exhausted", "ai_sql_rejected", "ai_live_not_enabled", "ai_provider_error", "ai_view_forbidden", "feature_disabled",
 ]);
 
 function errorField(err: unknown, key: "constraint_name"): string | null {

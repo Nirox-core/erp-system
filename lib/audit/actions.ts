@@ -157,6 +157,11 @@ export const AUDIT_ACTIONS = {
   freightResolved: "freight.resolved",
   riskScanRun: "risk.scan_run",
   riskSettingsUpdated: "risk.settings_updated",
+  aiDigestGenerated: "ai.digest_generated",
+  aiForecastRun: "ai.forecast_run",
+  aiConversationDeleted: "ai.conversation_deleted",
+  // Written inside Postgres by the digest cron (app.audit_ai_digest).
+  aiDigestScheduled: "ai.digest_scheduled",
   // Written inside Postgres by app.platform_audit() (same transaction as the change).
   impersonationStarted: "impersonation.started",
   impersonationEnded: "impersonation.ended",
@@ -167,6 +172,7 @@ export const AUDIT_ACTIONS = {
   adminTenantUnsuspended: "admin.tenant_unsuspended",
   adminFeatureFlagSet: "admin.feature_flag_set",
   adminJobRequeued: "admin.job_requeued",
+  adminAiCreditsGranted: "admin.ai_credits_granted",
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[keyof typeof AUDIT_ACTIONS];

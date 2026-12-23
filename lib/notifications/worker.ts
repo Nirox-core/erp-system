@@ -11,6 +11,7 @@ import {
   finishNotificationJob,
   loadNotificationJobCredentials,
   loadNotificationPushSubscription,
+  scanDigestDue,
   scanDueNotifications,
   scanRiskDue,
   type ClaimedNotificationJob,
@@ -119,6 +120,12 @@ export async function runNotificationWorker(opts: { limit?: number; tenantId: st
     } catch (err) {
       // A failed risk scan must not hold back message delivery; it is due again on the next run.
       console.error("[notify-worker] risk scan failed", err instanceof Error ? err.message : typeof err);
+    }
+    try {
+      const digests = await scanDigestDue(20);
+      if (digests.failed > 0) console.error(`[notify-worker] digest failed for ${digests.failed} workspace(s); see Postgres warnings`);
+    } catch (err) {
+      console.error("[notify-worker] digest scan failed", err instanceof Error ? err.message : typeof err);
     }
   }
   const origin = configuredAppOrigin(process.env.NEXT_PUBLIC_APP_URL, process.env.APP_PUBLIC_URL);

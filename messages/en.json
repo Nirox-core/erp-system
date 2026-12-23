@@ -90,7 +90,12 @@
     "impersonation_restricted": "This isn't available during a support session. The customer has to do it.",
     "supplier_in_use": "This supplier still has open purchase orders. Complete or cancel them first.",
     "reconciliation_state": "This record can't be changed that way ({detail}).",
-    "platform_target": "That action isn't allowed for this workspace ({detail})."
+    "platform_target": "That action isn't allowed for this workspace ({detail}).",
+    "ai_credits_exhausted": "This workspace has used its AI credits for the month. Upgrade the plan or wait for the next month.",
+    "ai_sql_rejected": "That question couldn't be turned into a safe query ({detail}). Try rephrasing it.",
+    "ai_live_not_enabled": "Live AI isn't set up on this server ({detail}).",
+    "ai_provider_error": "The AI service couldn't answer ({detail}). No credits were used. Try again in a moment.",
+    "ai_view_forbidden": "Your role can't query that data."
   },
   "roles": {
     "super_admin": "Super Admin",
@@ -2565,6 +2570,9 @@
         "overdue_receivable": "Overdue B2B account",
         "weight_discrepancy": "Carrier weight discrepancies",
         "sync_failures": "Repeated sync failures"
+      },
+      "ai": {
+        "digest_ready": "Business digest"
       }
     },
     "preferencesTitle": "My notification preferences",
