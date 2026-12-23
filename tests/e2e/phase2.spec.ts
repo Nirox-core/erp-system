@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 
-import { expect, screenCheck, signIn, test } from "./fixtures";
+import { expect, screenCheck, signIn, test, waitForNetworkQuiet } from "./fixtures";
 
 /** Each project (1440 / 390) runs the whole file; screens are checked for overflow + console. */
 
@@ -92,7 +92,7 @@ test.describe("action log (/settings/audit-log)", () => {
     await page.locator('input[name="action"]').fill("billing.plan_changed");
     await page.getByRole("button", { name: "Apply filters" }).click();
     await expect(page).toHaveURL(/action=billing\.plan_changed/);
-    await page.waitForLoadState("networkidle"); // GET form = full navigation; wait for hydration
+    await waitForNetworkQuiet(page); // GET form = full navigation; wait for hydration
     await page.getByRole("button", { name: "View" }).first().click();
     const drawer = page.getByRole("dialog");
     await expect(drawer.getByText("billing.plan_changed")).toBeVisible();

@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 
-import { expect as baseExpect, expectNoHorizontalOverflow, screenCheck, signIn, test } from "./fixtures";
+import { expect as baseExpect, expectNoHorizontalOverflow, screenCheck, signIn, test, waitForNetworkQuiet } from "./fixtures";
 
 /**
  * Phase 6.5: multi-image product create + category normalisation, sample CSV + bulk import,
@@ -143,7 +143,7 @@ test.describe("settings: business profile, my profile, role gating", () => {
       await form.getByRole("button", { name: "Save changes" }).click();
       await expect(form.getByText("Changes saved.")).toBeVisible({ timeout: 60_000 });
       await expect(form.getByText(/changed in another|stale|reload/i)).toHaveCount(0);
-      await page.waitForLoadState("networkidle");
+      await waitForNetworkQuiet(page);
     }
     // Invoice footer lives in exactly one place.
     await expect(page.locator('textarea[name="invoiceFooter"]')).toHaveCount(1);

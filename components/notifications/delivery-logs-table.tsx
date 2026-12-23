@@ -9,19 +9,13 @@ import {
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo } from "react";
 
+import { CHANNEL_LABEL_KEY } from "@/lib/notifications/client-display";
+import { isNotificationChannel } from "@/lib/notifications/events";
 import type { DeliveryLogDTO } from "@/lib/notifications/queries";
 import { formatDateTime } from "@/lib/format";
 
-const STATUS_KEYS = [
-  "queued",
-  "sent",
-  "sent_sandbox",
-  "batched",
-  "suppressed_quiet_hours",
-  "quota_exceeded",
-  "failed",
-  "not_supported",
-] as const;
+/** The values the delivery-log CHECK constraint allows. */
+const STATUS_KEYS = ["sent", "sent_sandbox", "retry", "failed", "dead", "skipped", "quota_exceeded"] as const;
 
 export function DeliveryLogsTable({ rows }: { rows: DeliveryLogDTO[] }) {
   const t = useTranslations("alerts");
@@ -39,7 +33,11 @@ export function DeliveryLogsTable({ rows }: { rows: DeliveryLogDTO[] }) {
       {
         accessorKey: "channel",
         header: t("deliveryChannel"),
-        cell: ({ getValue }) => <span className="text-sm">{String(getValue())}</span>,
+        cell: ({ row }) => (
+          <span className="text-sm">
+            {isNotificationChannel(row.original.channel) ? t(CHANNEL_LABEL_KEY[row.original.channel]) : row.original.channel}
+          </span>
+        ),
       },
       {
         accessorKey: "status",

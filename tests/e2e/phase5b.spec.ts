@@ -196,7 +196,9 @@ test.describe("quote flow (tenant admin)", () => {
 
   test("public portal: no internal figures, request changes, revise, accept, expired", async ({ page, browser }) => {
     await signIn(page, "admin", quoteUrl);
-    let { buyer, context, problems, response } = await openPublic(browser, page, quoteLink);
+    const first = await openPublic(browser, page, quoteLink);
+    const response = first.response;
+    let { buyer, context, problems } = first;
     expect(response.headers()["referrer-policy"]).toBe("no-referrer");
     expect(await response.text()).not.toMatch(INTERNAL);
     await expect(buyer.getByRole("button", { name: "Accept quote" })).toBeVisible();

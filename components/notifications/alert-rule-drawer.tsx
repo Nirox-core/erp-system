@@ -8,17 +8,21 @@ import { saveAlertRuleAction } from "@/app/(dashboard)/settings/notifications/ac
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { useActionErrorToast } from "@/components/ui/toaster";
+import { toastSuccess, useActionErrorToast } from "@/components/ui/toaster";
+import { CHANNEL_LABEL_KEY } from "@/lib/notifications/client-display";
 import type { AlertRuleDTO } from "@/lib/notifications/queries";
 import { NOTIFICATION_CHANNELS, type NotificationChannel } from "@/lib/notifications/events";
 import { TENANT_ROLES, type MembershipRole } from "@/types";
+
+/** A saved rule, or the default for an event with no row yet (no `updatedAt`). */
+export type AlertRuleDraft = Omit<AlertRuleDTO, "id" | "updatedAt"> & { updatedAt?: string };
 
 export function AlertRuleDrawer({
   rule,
   open,
   onOpenChange,
 }: {
-  rule: AlertRuleDTO | null;
+  rule: AlertRuleDraft | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -28,7 +32,7 @@ export function AlertRuleDrawer({
   const router = useRouter();
   const reportError = useActionErrorToast();
   const [pending, startTransition] = useTransition();
-  const [draft, setDraft] = useState<AlertRuleDTO | null>(rule);
+  const [draft, setDraft] = useState<AlertRuleDraft | null>(rule);
 
   useEffect(() => {
     setDraft(rule);
@@ -72,8 +76,11 @@ export function AlertRuleDrawer({
       if (result.ok) {
         router.refresh();
         onOpenChange(false);
-        window.dispatchEvent(new CustomEvent("oms:toast", { detail: tCommon("saved") }));
-      } else reportError(result);
+        toastSuccess(tCommon("saved"));
+      } else {
+        if (result.error === "stale") router.refresh(); // reload so a retry is not stale again
+        reportError(result);
+      }
     });
   }
 
@@ -84,7 +91,7 @@ export function AlertRuleDrawer({
           <SheetTitle>{t(`eventTypes.${draft.eventType}` as "eventTypes.order.created")}</SheetTitle>
           <SheetDescription>{t("ruleDrawerSubtitle")}</SheetDescription>
         </SheetHeader>
-        <div className="flex-1 overflow-y-auto px-4 py-4">
+        <div className="flex-1 overflow-y-auto py-4">
           <fieldset disabled={pending} className="space-y-5">
             <ToggleRow id="enabled" label={t("ruleEnabled")} checked={draft.enabled} onCheckedChange={(v) => setDraft((d) => (d ? { ...d, enabled: v } : d))} />
             <ToggleRow id="inApp" label={t("ruleInApp")} checked={draft.inApp} onCheckedChange={(v) => setDraft((d) => (d ? { ...d, inApp: v } : d))} />
@@ -98,7 +105,7 @@ export function AlertRuleDrawer({
               {NOTIFICATION_CHANNELS.map((ch) => (
                 <label key={ch} className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
                   <input type="checkbox" className="size-4 cursor-pointer" checked={draft.channels.includes(ch)} onChange={(e) => toggleChannel(ch, e.target.checked)} />
-                  {ch}
+                  {t(CHANNEL_LABEL_KEY[ch])}
                 </label>
               ))}
             </FieldGroup>
@@ -112,7 +119,7 @@ export function AlertRuleDrawer({
             </FieldGroup>
           </fieldset>
         </div>
-        <div className="border-t p-4">
+        <div className="border-t pt-4">
           <Button type="button" className="min-h-11 w-full cursor-pointer" disabled={pending} onClick={save}>
             {pending ? tCommon("saving") : tCommon("save")}
           </Button>

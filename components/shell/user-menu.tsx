@@ -7,6 +7,7 @@ import { useTheme } from "next-themes";
 import { useTransition } from "react";
 
 import { signOutAction } from "@/app/(auth)/actions";
+import { unsubscribeBrowserPush } from "@/lib/notifications/push-client";
 import {
   DropdownMenu,
   DropdownMenuRadioGroup,
@@ -68,7 +69,10 @@ export function UserMenu({ email, fullName, roleLabel }: { email: string; fullNa
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={pending} onSelect={() => startTransition(() => signOutAction())}>
+        <DropdownMenuItem disabled={pending} onSelect={() => startTransition(async () => {
+              await unsubscribeBrowserPush();
+              await signOutAction();
+            })}>
           <LogOut aria-hidden="true" />
           {tAuth("signOut")}
         </DropdownMenuItem>

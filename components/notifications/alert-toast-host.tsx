@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 
+import { useNow } from "@/components/notifications/use-now";
 import { SeverityBadge, BatchBadge } from "@/components/notifications/notification-badges";
 import { useNotificationStream } from "@/components/notifications/notification-stream-provider";
 import type { NotificationDTO } from "@/lib/notifications/dto";
@@ -14,8 +15,9 @@ import { formatRelative } from "@/lib/format";
 const MAX = 3;
 const TTL_MS = 8000;
 
-export function AlertToastHost({ nowMs, toastEnabled }: { nowMs: number; toastEnabled: boolean }) {
+export function AlertToastHost({ nowMs: serverNowMs, toastEnabled }: { nowMs: number; toastEnabled: boolean }) {
   const t = useTranslations("alerts");
+  const nowMs = useNow(serverNowMs, 5_000);
   const locale = useLocale();
   const { onLiveNotification } = useNotificationStream();
   const [toasts, setToasts] = useState<NotificationDTO[]>([]);
@@ -24,7 +26,7 @@ export function AlertToastHost({ nowMs, toastEnabled }: { nowMs: number; toastEn
   useEffect(() => {
     if (!toastEnabled) return;
     return onLiveNotification((n) => {
-      setToasts((list) => [n, ...list].slice(0, MAX));
+      setToasts((list) => [n, ...list.filter((x) => x.id !== n.id)].slice(0, MAX));
       const existing = timers.current.get(n.id);
       if (existing) clearTimeout(existing);
       const timer = setTimeout(() => {
@@ -46,10 +48,10 @@ export function AlertToastHost({ nowMs, toastEnabled }: { nowMs: number; toastEn
   if (!toastEnabled || toasts.length === 0) return null;
 
   return (
-    <div className="pointer-events-none fixed inset-x-3 top-16 z-[55] flex flex-col gap-2 sm:inset-x-auto sm:right-4 sm:top-16 sm:max-w-sm">
+    <div data-toast className="pointer-events-none fixed inset-x-3 top-16 z-[55] flex flex-col gap-2 sm:inset-x-auto sm:right-4 sm:top-16 sm:max-w-sm">
       {toasts.map((n) => {
         const href = safeNotificationLink(n);
-        const meta = payloadSummary(n.payload, locale);
+        const meta = payloadSummary(n.payload, locale, nowMs);
         const inner = (
           <>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -62,7 +64,7 @@ export function AlertToastHost({ nowMs, toastEnabled }: { nowMs: number; toastEn
             <p className="mt-1 text-sm font-medium leading-snug">{n.title}</p>
             {n.body ? <p className="text-xs text-muted-foreground">{n.body}</p> : null}
             {meta ? <p className="text-xs tabular-nums text-muted-foreground">{meta}</p> : null}
-            <p className="text-[10px] tabular-nums text-muted-foreground">{formatRelative(n.createdAt, nowMs)}</p>
+            <p className="text-[10px] tabular-nums text-muted-foreground">{formatRelative(n.createdAt, Math.max(nowMs, Date.parse(n.createdAt)), locale)}</p>
           </>
         );
         return (

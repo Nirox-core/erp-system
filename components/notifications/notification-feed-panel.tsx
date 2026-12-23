@@ -2,10 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 
 import { markNotificationsReadAction } from "@/app/(dashboard)/actions";
 import { NotificationListItem } from "@/components/notifications/notification-list-item";
+import { useNotificationStream } from "@/components/notifications/notification-stream-provider";
+import { useNow } from "@/components/notifications/use-now";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -17,7 +19,7 @@ export function NotificationFeedPanel({
   initialItems,
   initialUnread,
   latestSeq,
-  nowMs,
+  nowMs: serverNowMs,
 }: {
   initialItems: NotificationDTO[];
   initialUnread: number;
@@ -29,6 +31,17 @@ export function NotificationFeedPanel({
   const router = useRouter();
   const reportError = useActionErrorToast();
   const [items, setItems] = useState(initialItems);
+  const { onLiveNotification, unreadCount } = useNotificationStream();
+  const nowMs = useNow(serverNowMs);
+
+  // Server refresh (simulator, mark read elsewhere) and live alerts both reach the list.
+  useEffect(() => {
+    setItems(initialItems);
+  }, [initialItems]);
+  useEffect(
+    () => onLiveNotification((n) => setItems((list) => [n, ...list.filter((x) => x.id !== n.id)])),
+    [onLiveNotification]
+  );
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [eventFilter, setEventFilter] = useState<"all" | NotificationEventType>("all");
   const [severityFilter, setSeverityFilter] = useState<"all" | (typeof NOTIFICATION_SEVERITIES)[number]>("all");
@@ -45,7 +58,7 @@ export function NotificationFeedPanel({
 
   function markAll() {
     startTransition(async () => {
-      const result = await markNotificationsReadAction({ upToSeq: latestSeq });
+      const result = await markNotificationsReadAction({ upToSeq: Math.max(latestSeq, ...items.map((n) => n.seq)) });
       if (result.ok) {
         setItems((list) => list.map((n) => ({ ...n, read: true })));
         router.refresh();
@@ -72,10 +85,10 @@ export function NotificationFeedPanel({
           </h1>
           <p className="text-sm text-muted-foreground">{t("feedSubtitle")}</p>
           <p className="text-xs tabular-nums text-muted-foreground">
-            {t("unreadCount", { count: initialUnread })}
+            {t("unreadCount", { count: unreadCount })}
           </p>
         </div>
-        {initialUnread > 0 ? (
+        {unreadCount > 0 || initialUnread > 0 ? (
           <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={pending} onClick={markAll}>
             {t("markAllRead")}
           </Button>
@@ -84,9 +97,9 @@ export function NotificationFeedPanel({
 
       <div className="grid gap-3 rounded-lg border p-4 sm:grid-cols-3">
         <div className="space-y-1.5">
-          <Label>{t("filterRead")}</Label>
+          <Label id="feed-filterRead">{t("filterRead")}</Label>
           <Select value={unreadOnly ? "unread" : "all"} onValueChange={(v) => setUnreadOnly(v === "unread")}>
-            <SelectTrigger className="min-h-11 cursor-pointer">
+            <SelectTrigger aria-labelledby="feed-filterRead" className="min-h-11 cursor-pointer">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -96,9 +109,9 @@ export function NotificationFeedPanel({
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label>{t("filterEvent")}</Label>
+          <Label id="feed-filterEvent">{t("filterEvent")}</Label>
           <Select value={eventFilter} onValueChange={(v) => setEventFilter(v as typeof eventFilter)}>
-            <SelectTrigger className="min-h-11 cursor-pointer">
+            <SelectTrigger aria-labelledby="feed-filterEvent" className="min-h-11 cursor-pointer">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -112,9 +125,9 @@ export function NotificationFeedPanel({
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label>{t("filterSeverity")}</Label>
+          <Label id="feed-filterSeverity">{t("filterSeverity")}</Label>
           <Select value={severityFilter} onValueChange={(v) => setSeverityFilter(v as typeof severityFilter)}>
-            <SelectTrigger className="min-h-11 cursor-pointer">
+            <SelectTrigger aria-labelledby="feed-filterSeverity" className="min-h-11 cursor-pointer">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

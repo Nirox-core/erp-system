@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 
 import { withTenant, type DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
+import { can } from "@/lib/auth/rbac";
 import { toNotificationDTO, type NotificationDTO } from "@/lib/notifications/dto";
 import { NOTIFICATION_EVENT_TYPES, type NotificationEventType } from "@/lib/notifications/events";
 import { isMembershipRole, type MembershipRole } from "@/types";
@@ -88,7 +89,7 @@ export async function selectAfter(tx: DbTx, afterSeq: number, limit: number): Pr
     from public.notifications n
     where n.seq > ${afterSeq} and ${FEED_VISIBLE}
     order by n.seq asc
-    limit ${Math.min(Math.max(Math.trunc(limit), 1), 50)}`);
+    limit ${Math.min(Math.max(Math.trunc(limit), 1), 200)}`);
   return mapRows(rows, role);
 }
 
@@ -314,5 +315,27 @@ export async function getMyPushSetup(): Promise<{ publicKey: string | null; subs
       publicKey: key[0]?.k ?? null,
       subscriptions: subs.map((s) => ({ id: s.id, endpointHost: s.endpoint_host, label: s.label, lastUsedAt: toIso(s.last_used_at), createdAt: toIso(s.created_at) })),
     };
+  });
+}
+
+export type MeteredQuota = { used: number; limit: number | null };
+
+/**
+ * WhatsApp + SMS share usage_counters.metered_messages for the current period. Managers only
+ * (`alerts.manage`, role re-read from Postgres in the same transaction); other roles get null.
+ * RLS on usage_counters scopes the row to the verified tenant.
+ */
+export async function getMeteredMessagingQuota(): Promise<MeteredQuota | null> {
+  return withTenant(async (tx) => {
+    const role = await currentDbRole(tx);
+    if (!role || !can(role, "alerts.manage")) return null;
+    const rows = await tx.execute<{ used_value: number | string; limit_value: number | string | null }>(sql`
+      select u.used_value, u.limit_value
+      from public.usage_counters u
+      where u.metric_key = 'metered_messages'
+        and u.period_start <= now() and u.period_end > now()
+      limit 1`);
+    const row = rows[0];
+    return { used: Number(row?.used_value ?? 0), limit: row?.limit_value === null || row?.limit_value === undefined ? null : Number(row.limit_value) };
   });
 }

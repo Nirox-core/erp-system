@@ -184,6 +184,28 @@ DO $$ BEGIN
     RAISE EXCEPTION 'FAIL: SLA warning missing';
   END IF;
 END $$;
+
+-- A tenant with in-app off must not fill the global scan batch and starve other tenants.
+INSERT INTO public.notification_rules (tenant_id, event_type, in_app) VALUES
+  ('17000000-0000-4000-8000-00000000000a', 'crm.followup_due', false);
+INSERT INTO public.crm_leads (id, tenant_id, title, assigned_user_id) VALUES
+  ('f7000000-0000-4000-8000-000000000011', '17000000-0000-4000-8000-00000000000b', 'Lead B', '27000000-0000-4000-8000-000000000006');
+INSERT INTO public.crm_activities (id, tenant_id, lead_id, activity_type, subject, due_at) VALUES
+  ('f7000000-0000-4000-8000-000000000012', '17000000-0000-4000-8000-00000000000a', 'f7000000-0000-4000-8000-000000000001', 'call', 'Muted', now() - interval '2 hours'),
+  ('f7000000-0000-4000-8000-000000000013', '17000000-0000-4000-8000-00000000000b', 'f7000000-0000-4000-8000-000000000011', 'call', 'Other tenant', now() - interval '30 minutes');
+SELECT public.t7_none();
+SET LOCAL ROLE sync_worker;
+DO $$
+BEGIN
+  IF (app.notify_scan_due(1)->>'followups')::int <> 1 THEN RAISE EXCEPTION 'FAIL: scan batch'; END IF;
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.notifications WHERE tenant_id = '17000000-0000-4000-8000-00000000000b' AND event_type = 'crm.followup_due') THEN
+    RAISE EXCEPTION 'FAIL: muted tenant starves the scan';
+  END IF;
+END $$;
+DELETE FROM public.notification_rules WHERE tenant_id = '17000000-0000-4000-8000-00000000000a' AND event_type = 'crm.followup_due';
 SELECT set_config('t7.quote', public.t7_emit('17000000-0000-4000-8000-00000000000a', 'quote.accepted', 'quote.accept:t7:v1')::text, true);
 SELECT set_config('t7.order', (SELECT id::text FROM public.notifications WHERE tenant_id = '17000000-0000-4000-8000-00000000000a'
   AND dedupe_key = 'order.created:amazon:403-1111111-2222222'), true);

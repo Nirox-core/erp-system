@@ -6,7 +6,7 @@ import { useTransition } from "react";
 import { simulateNotificationAction } from "@/app/(dashboard)/settings/notifications/actions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { useActionErrorToast } from "@/components/ui/toaster";
+import { toastSuccess, useActionErrorToast } from "@/components/ui/toaster";
 
 type Scenario = "order_drop" | "order_burst" | "sla_warning" | "low_stock" | "quote_accepted";
 
@@ -27,7 +27,7 @@ export function SandboxSimulatorPanel() {
     startTransition(async () => {
       const result = await simulateNotificationAction({ scenario, channel: "amazon", count });
       if (result.ok) {
-        window.dispatchEvent(new CustomEvent("oms:toast", { detail: t("simulatorSuccess", { count: result.data.emitted }) }));
+        toastSuccess(t("simulatorSuccess", { count: result.data.emitted }));
       } else reportError(result);
     });
   }

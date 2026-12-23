@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import postgres from "postgres";
 
-import { expect, screenCheck, signIn, test } from "./fixtures";
+import { expect, screenCheck, signIn, test, waitForNetworkQuiet } from "./fixtures";
 
 /**
  * Phase 5A: Order Hub, B2C POS, B2B billing, Invoice Vault, sandbox fetch, exports, RBAC.
@@ -34,7 +34,7 @@ async function runSandboxSync(page: Page): Promise<void> {
   const button = page.getByRole("button", { name: "Run sandbox sync" });
   await button.click();
   await expect(button).toBeEnabled({ timeout: 60_000 });
-  await page.waitForLoadState("networkidle");
+  await waitForNetworkQuiet(page);
 }
 
 test.describe("unauthenticated", () => {
@@ -205,7 +205,7 @@ test.describe("operations flow (tenant admin)", () => {
     await expect(account.getByLabel("Unit price")).toHaveValue("", { timeout: 30_000 });
     await account.getByLabel("Currency", { exact: true }).fill("");
     await account.getByRole("button", { name: "Save changes" }).click();
-    await page.waitForLoadState("networkidle");
+    await waitForNetworkQuiet(page);
     await account.getByLabel("Unit price").fill("100");
 
     await account.getByLabel("Document", { exact: true }).selectOption("tax_invoice");
@@ -224,7 +224,7 @@ test.describe("operations flow (tenant admin)", () => {
     const mode = connect.getByLabel("Connection mode");
     if ((await mode.count()) > 0) await mode.selectOption("sandbox");
     await connect.getByRole("button", { name: "Connect channel" }).click();
-    await page.waitForLoadState("networkidle");
+    await waitForNetworkQuiet(page);
 
     await page.goto("/orders");
     const connection = page.getByLabel("Sandbox connection");

@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, it, mock } from "node:test";
 
-import { sql } from "drizzle-orm";
 import postgres from "postgres";
 
 import { createAuthUser, RedirectSignal, requestState, signInJar } from "./helpers.mts";
@@ -36,9 +35,8 @@ mock.module("next/navigation", {
 
 const TENANT_ONE = "b0000000-0000-4000-8000-000000000001";
 
-const { withVerifiedTenant, getClient } = await import("@/lib/db/pool");
+const { getClient } = await import("@/lib/db/pool");
 const { closeAnonymousPools } = await import("@/lib/db");
-const { getServerSessionContext } = await import("@/lib/auth/server");
 const logistics = await import("@/app/(dashboard)/logistics/actions");
 const orders = await import("@/app/(dashboard)/orders/actions");
 const catalog = await import("@/app/(dashboard)/catalog/actions");
@@ -75,12 +73,6 @@ async function as(key: string): Promise<void> {
     jars.set(key, jar);
   }
   requestState.jar = jar;
-}
-
-async function inTenant<T>(fn: Parameters<typeof withVerifiedTenant<T>>[2]): Promise<T> {
-  const session = await getServerSessionContext();
-  assert.ok(session.accessToken);
-  return withVerifiedTenant(session.accessToken, TENANT_ONE, fn);
 }
 
 const RUN = Date.now().toString(36).toUpperCase();

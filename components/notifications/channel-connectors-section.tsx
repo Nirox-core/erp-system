@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Progress } from "@/components/ui/progress";
 import { StatusBadge } from "@/components/status-badge";
 import type { ChannelConfigDTO } from "@/lib/notifications/queries";
+import { CHANNEL_LABEL_KEY, isNotificationProvider } from "@/lib/notifications/client-display";
 import { isMeteredChannel, isNotificationChannel } from "@/lib/notifications/events";
 
 export type MeteredQuotaView = { used: number; limit: number | null };
@@ -23,8 +24,11 @@ export function ChannelConnectorsSection({
 }) {
   const t = useTranslations("alerts");
   const tCommon = useTranslations("common");
+  const channelName = (c: string) => (isNotificationChannel(c) ? t(CHANNEL_LABEL_KEY[c]) : c);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [edit, setEdit] = useState<ChannelConfigDTO | null>(null);
+  const [editId, setEditId] = useState<string | null>(null);
+  // Derived, so a server refresh (status change, stale token) reaches the open drawer.
+  const edit = channels.find((c) => c.id === editId) ?? null;
 
   const meterPct =
     meteredQuota.limit && meteredQuota.limit > 0
@@ -44,7 +48,7 @@ export function ChannelConnectorsSection({
             variant="outline"
             className="min-h-11 cursor-pointer"
             onClick={() => {
-              setEdit(null);
+              setEditId(null);
               setDrawerOpen(true);
             }}
           >
@@ -66,9 +70,9 @@ export function ChannelConnectorsSection({
               <li key={ch.id} className="flex flex-col rounded-lg border p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="font-medium">{ch.displayName ?? ch.channel}</p>
+                    <p className="font-medium">{ch.displayName ?? channelName(ch.channel)}</p>
                     <p className="text-xs text-muted-foreground">
-                      {ch.provider} · {ch.sandbox ? t("modeSandbox") : t("modeLive")}
+                      {isNotificationProvider(ch.provider) ? t(`providers.${ch.provider}`) : ch.provider} · {ch.sandbox ? t("modeSandbox") : t("modeLive")}
                     </p>
                   </div>
                   <StatusBadge tone={ch.status === "active" ? "success" : "neutral"}>
@@ -99,7 +103,7 @@ export function ChannelConnectorsSection({
                   size="sm"
                   className="mt-3 min-h-10 w-full cursor-pointer"
                   onClick={() => {
-                    setEdit(ch);
+                    setEditId(ch.id);
                     setDrawerOpen(true);
                   }}
                 >

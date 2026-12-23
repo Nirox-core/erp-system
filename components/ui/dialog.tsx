@@ -3,6 +3,7 @@
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 
+import { isFromToast } from "@/components/ui/keep-open-on-toast";
 import { cn } from "@/lib/utils";
 
 const Dialog = DialogPrimitive.Root;
@@ -12,7 +13,7 @@ const DialogDescription = DialogPrimitive.Description;
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, onInteractOutside, ...props }, ref) => (
   <DialogPrimitive.Portal>
     <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
     <DialogPrimitive.Content
@@ -22,6 +23,10 @@ const DialogContent = React.forwardRef<
         className
       )}
       {...props}
+      onInteractOutside={(event) => {
+        if (isFromToast(event)) event.preventDefault();
+        onInteractOutside?.(event);
+      }}
     >
       {children}
     </DialogPrimitive.Content>

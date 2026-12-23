@@ -1,7 +1,6 @@
 import { forbidden } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 
-import { getMeteredMessagingQuota } from "@/app/(dashboard)/settings/notifications/_lib/metered-quota";
 import { AlertRulesSection } from "@/components/notifications/alert-rules-section";
 import { AlertSettingsForm } from "@/components/notifications/alert-settings-form";
 import { ChannelConnectorsSection } from "@/components/notifications/channel-connectors-section";
@@ -10,7 +9,7 @@ import { WebhookSecretCard } from "@/components/notifications/webhook-secret-car
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import { listChannelConnections } from "@/lib/marketplace/queries";
-import { getAlertAdminView } from "@/lib/notifications/queries";
+import { getAlertAdminView, getMeteredMessagingQuota } from "@/lib/notifications/queries";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +23,10 @@ export default async function NotificationRulesPage() {
     getAlertAdminView(),
     getMeteredMessagingQuota(),
     getShellData(),
-    listChannelConnections().catch(() => []),
+    listChannelConnections().catch((err: unknown) => {
+      console.error("[alert-rules] channel connections unavailable", err instanceof Error ? err.name : typeof err);
+      return [];
+    }),
   ]);
 
   const webhookConnections = connections.map((c) => ({
@@ -41,7 +43,7 @@ export default async function NotificationRulesPage() {
       </header>
       <AlertSettingsForm key={admin.settings.updatedAt ?? "new"} settings={admin.settings} />
       <AlertRulesSection rules={admin.rules} />
-      <ChannelConnectorsSection channels={admin.channels} meteredQuota={meteredQuota} />
+      <ChannelConnectorsSection channels={admin.channels} meteredQuota={meteredQuota ?? { used: 0, limit: null }} />
       <WebhookSecretCard connections={webhookConnections} />
       {shell.tenant.sandboxMode && can(session.role, "alerts.sandbox") ? <SandboxSimulatorPanel /> : null}
     </div>

@@ -33,6 +33,12 @@ const PING_MS = 25_000;
 const MAX_LIFETIME_MS = 15 * 60_000;
 const MAX_STREAMS_PER_USER = 4;
 const MAX_CONSECUTIVE_ERRORS = 3;
+/**
+ * `seq` is assigned at insert but transactions commit out of order, so every poll re-reads this many
+ * sequence numbers behind the cursor and sends what it has not sent yet.
+ */
+const OVERLAP = 100;
+const POLL_LIMIT = 150;
 
 const NO_STORE = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const openStreams = new Map<string, number>();
@@ -56,10 +62,18 @@ export async function GET(request: Request): Promise<Response> {
   const key = `${tenantId}:${userId}`;
   const open = openStreams.get(key) ?? 0;
   if (open >= MAX_STREAMS_PER_USER) return NextResponse.json({ error: "rate_limited" }, { status: 429, headers: { ...NO_STORE, "retry-after": "30" } });
+  // Reserve before the first await: parallel requests must not all see the same count.
+  openStreams.set(key, open + 1);
+  const releaseSlot = () => {
+    const n = (openStreams.get(key) ?? 1) - 1;
+    if (n <= 0) openStreams.delete(key);
+    else openStreams.set(key, n);
+  };
 
   // Initial cursor: the caller's resume point, or "now" (no backlog replay on a fresh connect).
   let cursor: number;
   let unread: number;
+  const sent = new Map<string, number>();
   try {
     const init = await withVerifiedTenant(accessToken, tenantId, async (tx) => ({
       latest: await selectLatestSeq(tx),
@@ -67,14 +81,18 @@ export async function GET(request: Request): Promise<Response> {
     }));
     cursor = query.data.after !== undefined ? Math.min(query.data.after, init.latest) : init.latest;
     unread = init.unread;
+    // What the client already has (at or below its cursor) is not sent again.
+    const seenFrom = Math.max(0, cursor - OVERLAP);
+    const seen = await withVerifiedTenant(accessToken, tenantId, (tx) => selectAfter(tx, seenFrom, POLL_LIMIT));
+    for (const item of seen) if (item.seq <= cursor) sent.set(`${item.id}:${item.seq}`, item.seq);
   } catch (err) {
+    releaseSlot();
     const code = mapDbError(err);
     if (code === "session_invalid" || code === "forbidden") return NextResponse.json({ error: code }, { status: code === "forbidden" ? 403 : 401, headers: NO_STORE });
     console.error("[notifications-stream] initial read failed", err instanceof Error ? err.name : typeof err);
     return NextResponse.json({ error: "unexpected" }, { status: 503, headers: NO_STORE });
   }
 
-  openStreams.set(key, open + 1);
   const encoder = new TextEncoder();
   const startedAt = Date.now();
   let finished = false;
@@ -87,9 +105,7 @@ export async function GET(request: Request): Promise<Response> {
     finished = true;
     if (pollTimer) clearTimeout(pollTimer);
     if (pingTimer) clearInterval(pingTimer);
-    const n = (openStreams.get(key) ?? 1) - 1;
-    if (n <= 0) openStreams.delete(key);
-    else openStreams.set(key, n);
+    releaseSlot();
   };
 
   const send = (chunk: string) => {
@@ -111,15 +127,18 @@ export async function GET(request: Request): Promise<Response> {
     if (Date.now() - startedAt > MAX_LIFETIME_MS) return end("error", "max_lifetime");
     try {
       const result = await withVerifiedTenant(accessToken, tenantId, async (tx) => {
-        const items = await selectAfter(tx, cursor, 50);
+        const rows = await selectAfter(tx, Math.max(0, cursor - OVERLAP), POLL_LIMIT);
+        const items = rows.filter((item) => !sent.has(`${item.id}:${item.seq}`));
         return { items, unread: items.length > 0 ? await selectUnreadCount(tx) : null };
       });
       errors = 0;
       if (finished) return;
       for (const item of result.items) {
         cursor = Math.max(cursor, item.seq);
-        send(frame("notification", item, item.seq));
+        sent.set(`${item.id}:${item.seq}`, item.seq);
+        send(frame("notification", item, cursor));
       }
+      for (const [k, seq] of sent) if (seq <= cursor - OVERLAP) sent.delete(k);
       if (result.unread !== null && result.unread !== unread) {
         unread = result.unread;
         send(frame("unread", { count: unread }));
@@ -134,6 +153,11 @@ export async function GET(request: Request): Promise<Response> {
     if (!finished) pollTimer = setTimeout(() => void poll(), POLL_MS * (errors > 0 ? 2 ** errors : 1));
   };
 
+  // Gone during the initial read: the abort event has already fired and would never release.
+  if (request.signal.aborted) {
+    release();
+    return new Response(null, { status: 204, headers: NO_STORE });
+  }
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       controllerRef = controller;

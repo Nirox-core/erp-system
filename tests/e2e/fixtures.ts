@@ -1,4 +1,4 @@
-import { test as base, expect, type Page } from "@playwright/test";
+import { test as base, expect, type Page, type Request } from "@playwright/test";
 
 export type UserKey = "admin" | "ops" | "sales" | "viewer" | "warehouse" | "newbie";
 
@@ -16,6 +16,38 @@ type ConsoleGuard = {
   allow: (pattern: RegExp) => void;
 };
 
+// The signed-in shell keeps one live alert stream open, so Playwright's "networkidle" never fires.
+const LIVE_STREAM = "/api/notifications/stream";
+const inFlight = new WeakMap<Page, Set<Request>>();
+
+function trackRequests(page: Page): void {
+  const pending = new Set<Request>();
+  inFlight.set(page, pending);
+  page.on("request", (r) => {
+    if (!r.url().includes(LIVE_STREAM)) pending.add(r);
+  });
+  page.on("requestfinished", (r) => pending.delete(r));
+  page.on("requestfailed", (r) => pending.delete(r));
+}
+
+/** "networkidle" for the fixture page, ignoring the live stream: 500 ms with nothing in flight. */
+export async function waitForNetworkQuiet(page: Page): Promise<void> {
+  const pending = inFlight.get(page);
+  // Other tabs / contexts (public buyer pages) have no live stream, so "networkidle" works there.
+  if (!pending) return page.waitForLoadState("networkidle");
+  await page.waitForLoadState("load");
+  let quietSince = Date.now();
+  await expect
+    .poll(
+      () => {
+        if (pending.size > 0) quietSince = Date.now();
+        return Date.now() - quietSince >= 500;
+      },
+      { timeout: 30_000, intervals: [100] }
+    )
+    .toBe(true);
+}
+
 /**
  * Every test fails on browser console errors, uncaught page errors, or React hydration
  * warnings (dev server, so React reports them verbosely).
@@ -32,6 +64,7 @@ export const test = base.extend<{ consoleGuard: ConsoleGuard }>({
           problems.push(`[console.${msg.type()}] ${text}`);
         }
       });
+      trackRequests(page);
       page.on("pageerror", (err) => problems.push(`[pageerror] ${err.message}`));
       await use({ allow: (re) => allowed.push(re) });
       expect(problems, problems.join("\n")).toEqual([]);
@@ -60,6 +93,6 @@ export async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 }
 
 export async function screenCheck(page: Page): Promise<void> {
-  await page.waitForLoadState("networkidle");
+  await waitForNetworkQuiet(page);
   await expectNoHorizontalOverflow(page);
 }

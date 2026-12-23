@@ -1,3 +1,1 @@
-import NotificationsLoading from "../loading";
-
-export default NotificationsLoading;
+export { default } from "@/components/notifications/notifications-skeleton";

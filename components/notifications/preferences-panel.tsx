@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useActionErrorToast } from "@/components/ui/toaster";
+import { toastSuccess, useActionErrorToast } from "@/components/ui/toaster";
 import type { MyNotificationPreferences } from "@/lib/notifications/queries";
 import {
   NOTIFICATION_CHANNELS,
@@ -50,7 +50,7 @@ export function PreferencesPanel({
   const [chimeEnabled, setChimeEnabled] = useState(prefs.chimeEnabled);
   const [toastEnabled, setToastEnabled] = useState(prefs.toastEnabled);
   const [phone, setPhone] = useState(prefs.phoneE164 ?? "");
-  const [updatedAt, setUpdatedAt] = useState(prefs.updatedAt);
+  const updatedAt = prefs.updatedAt;
 
   const eventTypes = useMemo(
     () =>
@@ -99,8 +99,11 @@ export function PreferencesPanel({
       });
       if (result.ok) {
         router.refresh();
-        window.dispatchEvent(new CustomEvent("oms:toast", { detail: tCommon("saved") }));
-      } else reportError(result);
+        toastSuccess(tCommon("saved"));
+      } else {
+        if (result.error === "stale") router.refresh();
+        reportError(result);
+      }
     });
   }
 
@@ -151,7 +154,7 @@ export function PreferencesPanel({
                     <td key={ch} className="px-2 py-3 align-top">
                       <input
                         type="checkbox"
-                        className="size-5 cursor-pointer accent-[hsl(var(--tenant-accent))]"
+                        className="size-6 cursor-pointer accent-[hsl(var(--tenant-accent))]"
                         checked={isChannelOn(ev, ch)}
                         onChange={(e) => toggleChannel(ev, ch, e.target.checked)}
                         aria-label={t("matrixToggle", { event: t(`eventTypes.${ev}` as "eventTypes.order.created"), channel: t(CHANNEL_LABEL[ch] as "channelEmail") })}

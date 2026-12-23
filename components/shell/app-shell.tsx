@@ -165,11 +165,11 @@ export function AppShell(props: ShellProps) {
 
   return (
     <NotificationStreamProvider
+      key={props.workspace.tenantId}
       initialItems={props.notificationItems}
       initialUnread={props.unreadCount}
       initialLatestSeq={props.latestSeq}
       chimeEnabled={props.alertChimeEnabled}
-      toastEnabled={props.alertToastEnabled}
     >
     <div className="tenant-theme flex min-h-screen bg-background" style={props.accentVars as React.CSSProperties}>
       <a

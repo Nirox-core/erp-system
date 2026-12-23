@@ -20,7 +20,6 @@ const jobMessage = z.object({
 
 /** Strips control characters so a title can never inject markup / extra lines into a provider payload. */
 export function plainText(value: string, max: number): string {
-  // eslint-disable-next-line no-control-regex
   return value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 

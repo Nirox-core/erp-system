@@ -112,7 +112,7 @@ export async function runNotificationWorker(opts: { limit?: number; tenantId: st
   if (opts.scanDue && !opts.tenantId) summary.dueRaised = await scanDueNotifications(200);
   const origin = configuredAppOrigin(process.env.NEXT_PUBLIC_APP_URL, process.env.APP_PUBLIC_URL);
   const limit = Math.min(Math.max(opts.limit ?? 25, 1), 25);
-  const jobs = await claimNotificationJobs({ limit, leaseSeconds: 60, tenantId: opts.tenantId, sandboxOnly: opts.sandboxOnly });
+  const jobs = await claimNotificationJobs({ limit, leaseSeconds: 300, tenantId: opts.tenantId, sandboxOnly: opts.sandboxOnly });
   summary.claimed = jobs.length;
 
   for (const job of jobs) {

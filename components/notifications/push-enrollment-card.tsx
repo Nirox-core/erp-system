@@ -104,7 +104,7 @@ export function PushEnrollmentCard({
             {subscriptions.map((s) => (
               <li key={s.id} className="flex items-center justify-between gap-2 px-3 py-2">
                 <span className="min-w-0 truncate tabular-nums text-muted-foreground">{s.label ?? s.endpointHost}</span>
-                <Button type="button" size="sm" variant="ghost" className="min-h-9 cursor-pointer" disabled={pending} onClick={() => unsubscribe(s.id)}>
+                <Button type="button" size="sm" variant="ghost" className="min-h-11 cursor-pointer" disabled={pending} onClick={() => unsubscribe(s.id)}>
                   {t("pushRemove")}
                 </Button>
               </li>

@@ -2099,6 +2099,7 @@
     "muteChime": "Mute chime in this tab",
     "unmuteChime": "Unmute chime in this tab",
     "livePaused": "Live paused — too many open tabs",
+    "liveDisconnected": "Live updates paused — connection lost",
     "reconnect": "Reconnect",
     "dismissToast": "Dismiss alert",
     "batchPill": "{count, plural, one {# alert} other {# alerts}}",
@@ -2108,17 +2109,31 @@
       "critical": "Critical"
     },
     "eventTypes": {
-      "order.created": "New order",
-      "order.cancelled": "Order cancelled",
-      "order.sla_warning": "SLA due soon",
-      "return.created": "Return / RTO",
-      "inventory.low_stock": "Low stock",
-      "sync.failed": "Sync failed",
-      "quote.accepted": "Quote accepted",
-      "quote.revision_requested": "Quote revision requested",
-      "quote.margin_approval_needed": "Margin approval needed",
-      "crm.followup_due": "CRM follow-up due",
-      "ndr.action_needed": "NDR action needed"
+      "order": {
+        "created": "New order",
+        "cancelled": "Order cancelled",
+        "sla_warning": "SLA due soon"
+      },
+      "return": {
+        "created": "Return / RTO"
+      },
+      "inventory": {
+        "low_stock": "Low stock"
+      },
+      "sync": {
+        "failed": "Sync failed"
+      },
+      "quote": {
+        "accepted": "Quote accepted",
+        "revision_requested": "Quote revision requested",
+        "margin_approval_needed": "Margin approval needed"
+      },
+      "crm": {
+        "followup_due": "CRM follow-up due"
+      },
+      "ndr": {
+        "action_needed": "NDR action needed"
+      }
     },
     "preferencesTitle": "My notification preferences",
     "preferencesSubtitle": "Choose how you want to be notified. In-app alerts always respect your workspace routing rules.",
@@ -2236,7 +2251,47 @@
       "suppressed_quiet_hours": "Quiet hours",
       "quota_exceeded": "Quota exceeded",
       "failed": "Failed",
-      "not_supported": "Not supported"
+      "not_supported": "Not supported",
+      "retry": "Retrying",
+      "dead": "Gave up",
+      "skipped": "Skipped"
+    },
+    "liveSignedOut": "Live alerts stopped: your session ended. Reload the page to sign in again.",
+    "ruleInAppHint": "Turning In-app off also stops external sends for that event.",
+    "channelRemoveConfirm": "Click again to remove this channel and its secrets",
+    "webhookPasteLabel": "Signing key from Shopify admin",
+    "copyFailed": "Could not copy. Select the text and copy it manually.",
+    "providers": {
+      "smtp": "SMTP",
+      "slack_webhook": "Slack incoming webhook",
+      "telegram_bot": "Telegram bot",
+      "vapid": "Web Push (VAPID)",
+      "whatsapp_cloud": "WhatsApp Cloud API",
+      "twilio": "Twilio",
+      "msg91": "MSG91"
+    },
+    "fields": {
+      "host": "SMTP host",
+      "port": "Port (465 or 587)",
+      "username": "Username",
+      "from_address": "From address",
+      "password": "Password",
+      "webhook_url": "Webhook URL",
+      "chat_id": "Chat ID",
+      "bot_token": "Bot token",
+      "public_key": "Public key",
+      "subject": "Subject (mailto: or https)",
+      "private_key": "Private key",
+      "phone_number_id": "Phone number ID",
+      "template_name": "Template name",
+      "language": "Template language",
+      "access_token": "Access token",
+      "account_sid": "Account SID",
+      "from": "Sender number",
+      "auth_token": "Auth token",
+      "sender_id": "Sender ID",
+      "template_id": "DLT template ID",
+      "auth_key": "Auth key"
     }
   },
   "help": {

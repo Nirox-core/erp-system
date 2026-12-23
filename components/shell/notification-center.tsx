@@ -2,28 +2,37 @@
 
 import { Bell, Volume2, VolumeX, WifiOff } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useEffect, useState, useTransition } from "react";
 
 import { markNotificationsReadAction } from "@/app/(dashboard)/actions";
 import { useNotificationStream } from "@/components/notifications/notification-stream-provider";
 import { NotificationListItem } from "@/components/notifications/notification-list-item";
+import { useNow } from "@/components/notifications/use-now";
 import { Button } from "@/components/ui/button";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { isTabChimeMuted, setTabChimeMuted } from "@/lib/notifications/chime";
 import { cn } from "@/lib/utils";
 
-export function NotificationCenter({ nowMs }: { nowMs: number }) {
+export function NotificationCenter({ nowMs: serverNowMs }: { nowMs: number }) {
   const t = useTranslations("shell");
   const tAlerts = useTranslations("alerts");
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [markOnePending, startMarkOne] = useTransition();
   const reportError = useActionErrorToast();
-  const { items, unreadCount, latestSeq, streamState, reconnect, markItemReadLocal } = useNotificationStream();
+  const { items, unreadCount, latestSeq, streamState, pauseReason, reconnect, markItemReadLocal } = useNotificationStream();
   const [chimeMuted, setChimeMuted] = useState(false);
+  const [open, setOpen] = useState(false);
+  const nowMs = useNow(serverNowMs);
+  const pathname = usePathname();
+
+  // The shell persists across navigation, so close the popover when the route changes.
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
 
   useEffect(() => {
     setChimeMuted(isTabChimeMuted());
@@ -54,7 +63,7 @@ export function NotificationCenter({ nowMs }: { nowMs: number }) {
   }
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         className="relative inline-flex size-11 lg:size-9 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         aria-label={`${t("notifications")} — ${t("notificationsUnread", { count: unreadCount })}`}
@@ -83,14 +92,14 @@ export function NotificationCenter({ nowMs }: { nowMs: number }) {
               type="button"
               variant="ghost"
               size="icon"
-              className="size-10 shrink-0 cursor-pointer"
+              className="size-11 shrink-0 cursor-pointer"
               aria-label={chimeMuted ? tAlerts("unmuteChime") : tAlerts("muteChime")}
               onClick={toggleChime}
             >
               {chimeMuted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
             </Button>
             {unreadCount > 0 ? (
-              <Button variant="outline" size="sm" className="min-h-9 cursor-pointer" onClick={markAllRead} disabled={pending}>
+              <Button variant="outline" size="sm" className="min-h-11 cursor-pointer" onClick={markAllRead} disabled={pending}>
                 {t("markAllRead")}
               </Button>
             ) : null}
@@ -99,11 +108,16 @@ export function NotificationCenter({ nowMs }: { nowMs: number }) {
         {streamState === "paused" ? (
           <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
             <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="flex-1">{tAlerts("livePaused")}</span>
-            <Button type="button" variant="outline" size="sm" className="h-8 cursor-pointer tabular-nums" onClick={reconnect}>
+            <span className="flex-1">{pauseReason === "rate_limited" ? tAlerts("livePaused") : tAlerts("liveDisconnected")}</span>
+            <Button type="button" variant="outline" size="sm" className="h-11 cursor-pointer" onClick={reconnect}>
               {tAlerts("reconnect")}
             </Button>
           </div>
+        ) : null}
+        {streamState === "stopped" ? (
+          <p className="border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground" role="status">
+            {tAlerts("liveSignedOut")}
+          </p>
         ) : null}
         {items.length === 0 ? (
           <p className="px-4 py-6 text-center text-sm text-muted-foreground">{t("noNotifications")}</p>
@@ -117,13 +131,14 @@ export function NotificationCenter({ nowMs }: { nowMs: number }) {
                   compact
                   onMarkRead={markOne}
                   markReadPending={markOnePending}
+                  onNavigate={() => setOpen(false)}
                 />
               </li>
             ))}
           </ul>
         )}
         <div className="border-t px-4 py-2.5">
-          <Link href="/settings/notifications" className={cn("text-xs font-medium text-muted-foreground hover:text-foreground")}>
+          <Link href="/settings/notifications" onClick={() => setOpen(false)} className={cn("flex min-h-11 items-center text-xs font-medium text-muted-foreground hover:text-foreground")}>
             {tAlerts("openFeed")}
           </Link>
         </div>

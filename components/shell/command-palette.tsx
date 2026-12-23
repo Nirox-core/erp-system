@@ -31,6 +31,7 @@ import { useTheme } from "next-themes";
 import { useEffect, useState, useSyncExternalStore, useTransition } from "react";
 
 import { signOutAction } from "@/app/(auth)/actions";
+import { unsubscribeBrowserPush } from "@/lib/notifications/push-client";
 import { switchWorkspaceAction } from "@/app/(dashboard)/actions";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useActionErrorToast } from "@/components/ui/toaster";
@@ -196,7 +197,10 @@ export function CommandPalette({
                 <Command.Item
                   value={tAuth("signOut")}
                   className={itemClass}
-                  onSelect={() => run(() => startTransition(() => signOutAction()))}
+                  onSelect={() => run(() => startTransition(async () => {
+              await unsubscribeBrowserPush();
+              await signOutAction();
+            }))}
                 >
                   <LogOut aria-hidden="true" />
                   <span className="text-foreground">{tAuth("signOut")}</span>

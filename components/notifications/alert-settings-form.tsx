@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useActionErrorToast } from "@/components/ui/toaster";
+import { toastSuccess, useActionErrorToast } from "@/components/ui/toaster";
 import type { AlertSettingsDTO } from "@/lib/notifications/queries";
 
 export function AlertSettingsForm({ settings }: { settings: AlertSettingsDTO }) {
@@ -34,8 +34,11 @@ export function AlertSettingsForm({ settings }: { settings: AlertSettingsDTO }) 
       });
       if (result.ok) {
         router.refresh();
-        window.dispatchEvent(new CustomEvent("oms:toast", { detail: tCommon("saved") }));
-      } else reportError(result);
+        toastSuccess(tCommon("saved"));
+      } else {
+        if (result.error === "stale") router.refresh();
+        reportError(result);
+      }
     });
   }
 
