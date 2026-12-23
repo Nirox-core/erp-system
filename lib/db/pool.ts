@@ -85,6 +85,19 @@ export type DbTx = Parameters<Parameters<DbClient["transaction"]>[0]>[0];
 export type LoginTx = DbTx;
 
 /**
+ * Bound waits on row / advisory locks so one stuck transaction cannot exhaust the 10-connection
+ * pool; 55P03 / 57014 map to the retryable "conflict" error.
+ */
+async function setTimeouts(tx: DbTx): Promise<void> {
+  await tx.execute(sql`select set_config('lock_timeout', '10s', true), set_config('statement_timeout', '30s', true)`);
+}
+
+async function enterRuntimeRole(tx: DbTx): Promise<void> {
+  await tx.execute(sql`set local role app_runtime`);
+  await setTimeouts(tx);
+}
+
+/**
  * Enter a verified tenant context inside an open transaction. One-shot per transaction
  * (enforced in the DB). Throws 28000 for an invalid/revoked token, 42501 for non-members.
  */
@@ -96,10 +109,7 @@ export async function enterTenantContext(
   const rows = await tx.execute<{ role: string }>(
     sql`select app.set_request_context_jwt(${accessToken}, ${tenantId}::uuid) as role`
   );
-  await tx.execute(sql`set local role app_runtime`);
-  // Bound waits on row / advisory locks so one stuck transaction cannot exhaust the 10-connection
-  // pool; 55P03 / 57014 map to the retryable "conflict" error.
-  await tx.execute(sql`select set_config('lock_timeout', '10s', true), set_config('statement_timeout', '30s', true)`);
+  await enterRuntimeRole(tx);
   const role = rows[0]?.role;
   if (!role) throw new Error("Tenant context did not resolve a role");
   return role;
@@ -118,6 +128,39 @@ export async function withVerifiedTenant<T>(
   await assertSafePoolRole();
   return getDb().transaction(async (tx) => {
     await enterTenantContext(tx, accessToken, tenantId);
+    return fn(tx);
+  });
+}
+
+/** What a tenant transaction needs from the verified session. `impersonationHash` is server-only. */
+export type TenantTxSession = { accessToken: string; tenantId: string; impersonationHash: string | null };
+
+/**
+ * Tenant transaction for a resolved session. While a platform admin impersonates, Postgres
+ * re-validates the impersonation session (live, same login, same target) instead of a membership
+ * and stamps every audit row. Throws OM083 once it is stopped or expired.
+ */
+export async function withSessionTenant<T>(session: TenantTxSession, fn: (tx: DbTx) => Promise<T>): Promise<T> {
+  const { accessToken, tenantId, impersonationHash } = session;
+  if (!impersonationHash) return withVerifiedTenant(accessToken, tenantId, fn);
+  await assertSafePoolRole();
+  return getDb().transaction(async (tx) => {
+    await tx.execute(sql`select app.set_impersonation_context_jwt(${accessToken}, ${tenantId}::uuid, ${impersonationHash})`);
+    await enterRuntimeRole(tx);
+    return fn(tx);
+  });
+}
+
+/**
+ * Super-admin control plane. Postgres verifies the token and `platform_admins` before anything
+ * runs; the role stays `app_login`, which can only call the guarded app.rpc_admin_* functions.
+ * Throws 42501 for everyone else.
+ */
+export async function withPlatformTransaction<T>(accessToken: string, fn: (tx: DbTx) => Promise<T>): Promise<T> {
+  await assertSafePoolRole();
+  return getDb().transaction(async (tx) => {
+    await tx.execute(sql`select app.set_platform_context_jwt(${accessToken})`);
+    await setTimeouts(tx);
     return fn(tx);
   });
 }
@@ -142,7 +185,25 @@ export type BootstrapRow = {
   tenant_slug: string | null;
   role: string | null;
   onboarding_completed: boolean | null;
+  tenant_suspended: boolean | null;
 };
+
+export type ImpersonationRow = {
+  session_id: string;
+  tenant_id: string;
+  tenant_name: string;
+  tenant_slug: string;
+  onboarding_completed: boolean;
+  expires_at: Date | string;
+};
+
+/** The live impersonation session behind a token hash for this exact login, or null. */
+export async function resolveImpersonation(accessToken: string, sessionHash: string): Promise<ImpersonationRow | null> {
+  await assertSafePoolRole();
+  const rows = await getClient()<ImpersonationRow[]>`
+    select * from app.session_impersonation(${accessToken}, ${sessionHash})`;
+  return rows[0] ?? null;
+}
 
 /** Memberships for the token's DB-verified user. Throws 28000 if the token is not valid. */
 export async function bootstrapSession(accessToken: string): Promise<BootstrapRow[]> {

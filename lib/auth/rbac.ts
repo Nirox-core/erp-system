@@ -82,6 +82,18 @@ export const PERMISSIONS = {
   "alerts.manage": ["tenant_admin", "operations_manager"],
   "alerts.sandbox": ["tenant_admin", "operations_manager"],
   "alerts.delivery_logs": ["tenant_admin", "operations_manager"],
+  // Phase 8 procurement / reconciliation. Warehouse staff only receive goods, through cost-blind
+  // DTOs; supplier prices, PO totals, payables, valuation and settlements are managers only.
+  "procurement.view": ["tenant_admin", "operations_manager"],
+  "procurement.manage": ["tenant_admin", "operations_manager"],
+  "procurement.receive": ["tenant_admin", "operations_manager", "warehouse_staff"],
+  "procurement.pay": ["tenant_admin", "operations_manager"],
+  "procurement.void_payment": ["tenant_admin"],
+  "valuation.view": ["tenant_admin", "operations_manager"],
+  "reconciliation.view": ["tenant_admin", "operations_manager"],
+  "reconciliation.manage": ["tenant_admin", "operations_manager"],
+  "risk.view": ["tenant_admin", "operations_manager"],
+  "risk.manage": ["tenant_admin", "operations_manager"],
 } as const satisfies Record<string, readonly MembershipRole[]>;
 
 export type Permission = keyof typeof PERMISSIONS;

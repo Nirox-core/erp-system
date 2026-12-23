@@ -82,6 +82,15 @@ only a leased job reads it, through `app.sync_job_credentials`. Server env:
 | `CREDENTIALS_ENCRYPTION_PREVIOUS_KEYS` | `"<version>:<key>,..."` retired keys kept for decrypt during rotation |
 | `MARKETPLACE_LIVE_ENABLED` | must be `true` for non-sandbox jobs; otherwise they fail with `live_not_enabled` |
 
+**Phase 8 control plane and support access** (migration 025): `/admin` runs as `app_login` through
+`withPlatformTransaction()`. `app.set_platform_context_jwt()` verifies the token and `platform_admins`; the
+`app.rpc_admin_*` functions are the only cross-tenant access, each checks `app.require_super_admin()` first and
+writes its own audit row. Support sessions live in `impersonation_sessions` (token hash only, max 60 minutes);
+`app.set_impersonation_context_jwt()` re-checks expiry, revocation, login and target in every transaction, and
+`audit_logs` stamps `actor_type = 'impersonated_admin'`. The support cookie is signed with a key derived from
+`CREDENTIALS_ENCRYPTION_KEY`; without that key support access cannot be started. Grant platform access with
+`INSERT INTO public.platform_admins (user_id)` as the owner; no application path can.
+
 **Local workflow** (loopback stack only — the scripts refuse any other host):
 
 ```bash

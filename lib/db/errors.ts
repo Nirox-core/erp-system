@@ -59,7 +59,16 @@ export type AppErrorCode =
   | "notification_channel_inactive"
   | "messaging_quota"
   | "sandbox_only"
-  | "notification_config";
+  | "notification_config"
+  | "purchase_order_state"
+  | "over_receive"
+  | "workspace_suspended"
+  | "impersonation_expired"
+  | "impersonation_active"
+  | "impersonation_restricted"
+  | "supplier_in_use"
+  | "reconciliation_state"
+  | "platform_target";
 
 const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   "42501": "forbidden",
@@ -114,6 +123,15 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM071: "messaging_quota",
   OM072: "sandbox_only",
   OM073: "notification_config",
+  OM080: "purchase_order_state",
+  OM081: "over_receive",
+  OM082: "workspace_suspended",
+  OM083: "impersonation_expired",
+  OM084: "impersonation_active",
+  OM085: "impersonation_restricted",
+  OM086: "supplier_in_use",
+  OM087: "reconciliation_state",
+  OM088: "platform_target",
   "23505": "duplicate",
   "40001": "conflict",
   "40P01": "conflict",

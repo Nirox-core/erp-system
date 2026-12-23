@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
-import { withVerifiedTenant } from "@/lib/db/pool";
+import { withSessionTenant } from "@/lib/db/pool";
 import { loadCreditNoteLines, loadZipCandidates, loadTenantTimeZone } from "@/lib/documents/queries";
 import { creditNoteDocument, documentFileName, invoiceDocument, renderA4 } from "@/lib/documents/render";
 import { binaryResponse, guardRoute, textResponse } from "@/lib/documents/route-helpers";
@@ -27,7 +27,7 @@ export async function GET(request: Request): Promise<Response> {
   const v = parsed.data;
   const { session } = guard;
 
-  const result = await withVerifiedTenant(session.accessToken, session.tenantId, async (tx) => {
+  const result = await withSessionTenant(session, async (tx) => {
     const candidates = await loadZipCandidates(tx, v.from, v.to, v.source, PDF_ZIP_MAX);
     if (candidates.length > PDF_ZIP_MAX) return { tooLarge: true as const };
     const entries: ZipEntry[] = [];

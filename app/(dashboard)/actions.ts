@@ -27,6 +27,7 @@ export async function switchWorkspaceAction(input: { tenantId: string }): Promis
   const parsed = switchSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "invalid_input" };
   const target = parsed.data.tenantId;
+  if (session.impersonation) return { ok: false, error: "impersonation_active" };
   if (target === session.tenantId) return { ok: true };
 
   if (!session.memberships.some((m) => m.tenantId === target)) {

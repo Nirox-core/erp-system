@@ -1,6 +1,6 @@
 /**
  * Phase 7 event catalog (pure). Mirrors the SQL helpers in
- * supabase/migrations/20251225000023_phase7_realtime_alerts.sql (app.notify_event_roles,
+ * supabase/migrations/20251225000023_phase7_realtime_alerts.sql and 20251226000025 (risk.*) (app.notify_event_roles,
  * app.notify_event_severity, app.notify_list_link). The database is the source of truth for who
  * sees a row (RLS on audience_roles / audience_user_ids); these helpers keep UI and tests in step.
  */
@@ -18,6 +18,11 @@ export const NOTIFICATION_EVENT_TYPES = [
   "quote.margin_approval_needed",
   "crm.followup_due",
   "ndr.action_needed",
+  "risk.dead_stock",
+  "risk.single_supplier",
+  "risk.overdue_receivable",
+  "risk.weight_discrepancy",
+  "risk.sync_failures",
 ] as const;
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
 
@@ -62,6 +67,11 @@ export function eventRoles(event: NotificationEventType): readonly MembershipRol
     case "quote.accepted":
     case "quote.revision_requested":
     case "quote.margin_approval_needed":
+    case "risk.dead_stock":
+    case "risk.single_supplier":
+    case "risk.overdue_receivable":
+    case "risk.weight_discrepancy":
+    case "risk.sync_failures":
       return MANAGERS;
     case "crm.followup_due":
       return [];
@@ -125,6 +135,16 @@ export function listLink(event: NotificationEventType, channel?: string | null):
       return "/crm";
     case "ndr.action_needed":
       return "/logistics/ndr";
+    case "risk.dead_stock":
+      return "/inventory";
+    case "risk.single_supplier":
+      return "/procurement/suppliers";
+    case "risk.overdue_receivable":
+      return "/b2b";
+    case "risk.weight_discrepancy":
+      return "/reconciliation/freight";
+    case "risk.sync_failures":
+      return "/integrations/sync";
   }
 }
 

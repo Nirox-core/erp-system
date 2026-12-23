@@ -5,7 +5,7 @@ import { buyerViewOfQuote } from "@/lib/crm/dto";
 import { loadQuotation, loadQuoteDocumentContext } from "@/lib/crm/queries";
 import { quotationDocument } from "@/lib/crm/quote-document";
 import { loadQuoteThumbnails } from "@/lib/crm/quote-images";
-import { withVerifiedTenant } from "@/lib/db/pool";
+import { withSessionTenant } from "@/lib/db/pool";
 import { documentFileName, renderA4 } from "@/lib/documents/render";
 import { binaryResponse, guardRoute, textResponse } from "@/lib/documents/route-helpers";
 
@@ -22,7 +22,7 @@ export async function GET(_request: Request, ctx: { params: Promise<{ quotationI
   const id = z.string().uuid().safeParse((await ctx.params).quotationId);
   if (!id.success) return textResponse(400, "Bad request");
   const { session } = guard;
-  const loaded = await withVerifiedTenant(session.accessToken, session.tenantId, async (tx) => {
+  const loaded = await withSessionTenant(session, async (tx) => {
     const quote = await loadQuotation(tx, id.data, session.role);
     return quote && { quote, context: await loadQuoteDocumentContext(tx, quote) };
   });

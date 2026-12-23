@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { withVerifiedTenant } from "@/lib/db/pool";
+import { withSessionTenant } from "@/lib/db/pool";
 import { binaryResponse, guardRoute, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
 import { renderPackingSlip, renderShippingLabel } from "@/lib/logistics/label";
 import { loadShipmentDocument } from "@/lib/logistics/queries";
@@ -23,7 +23,7 @@ export async function GET(_request: Request, ctx: { params: Promise<{ shipmentId
   if (!params.success) return textResponse(404, "Not found");
   const { session } = guard;
   const { shipmentId, document } = params.data;
-  const doc = await withVerifiedTenant(session.accessToken, session.tenantId, (tx) => loadShipmentDocument(tx, shipmentId));
+  const doc = await withSessionTenant(session, (tx) => loadShipmentDocument(tx, shipmentId));
   if (!doc) return textResponse(404, "Not found");
   const name = doc.shipment.awb ?? shipmentId;
 

@@ -253,6 +253,16 @@ export async function scanDueNotifications(limit: number): Promise<number> {
   return (r?.sla_warnings ?? 0) + (r?.followups ?? 0);
 }
 
+export type RiskScanCounts = { scanned: number; raised: number; failed: number };
+
+/** Cron only: daily risk checks for workspaces not scanned in the last 20 hours (deduplicated digests). */
+export async function scanRiskDue(limit: number): Promise<RiskScanCounts> {
+  const c = getClient();
+  await assertRole(c);
+  const rows = await c<{ r: RiskScanCounts | null }[]>`select app.risk_scan_due(${limit}::int) as r`;
+  return rows[0]?.r ?? { scanned: 0, raised: 0, failed: 0 };
+}
+
 export type MarketplaceWebhookTarget = {
   tenant_id: string;
   channel: string;

@@ -4,17 +4,20 @@ import postgres from "postgres";
 
 import { getServerSessionContext } from "@/lib/auth/server";
 
-import { withVerifiedTenant, type DbTx } from "./pool";
+import { withSessionTenant, type DbTx } from "./pool";
 
 export {
   UnsafePoolRoleError,
   enterTenantContext,
   withLoginTransaction,
+  withPlatformTransaction,
+  withSessionTenant,
   withVerifiedTenant,
   schema,
   type DbClient,
   type DbTx,
   type LoginTx,
+  type TenantTxSession,
 } from "./pool";
 
 export class NoTenantSessionError extends Error {
@@ -31,10 +34,11 @@ export class NoTenantSessionError extends Error {
  */
 export async function withTenant<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
   const session = await getServerSessionContext();
-  if (!session.userId || !session.tenantId || !session.accessToken) {
+  const { userId, tenantId, accessToken, impersonationHash } = session;
+  if (!userId || !tenantId || !accessToken) {
     throw new NoTenantSessionError();
   }
-  return withVerifiedTenant(session.accessToken, session.tenantId, fn);
+  return withSessionTenant({ accessToken, tenantId, impersonationHash }, fn);
 }
 
 /**

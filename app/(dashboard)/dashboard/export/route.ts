@@ -3,7 +3,7 @@ import { csvCell } from "@/lib/audit/csv";
 import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction } from "@/lib/auth/guards";
 import { loadDashboardExport } from "@/lib/dashboard/queries";
-import { withVerifiedTenant } from "@/lib/db/pool";
+import { withSessionTenant } from "@/lib/db/pool";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +26,7 @@ export async function GET(): Promise<Response> {
   const { session } = guard;
 
   // Read + export.csv action log in one transaction: no export without its audit row.
-  const csv = await withVerifiedTenant(session.accessToken, session.tenantId, async (tx) => {
+  const csv = await withSessionTenant(session, async (tx) => {
     const data = await loadDashboardExport(tx);
     const currency = csvCell(data.currency ?? "");
     const lines = ["section,key,revenue,orders,currency"];

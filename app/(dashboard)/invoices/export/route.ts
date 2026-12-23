@@ -1,6 +1,6 @@
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
-import { withVerifiedTenant } from "@/lib/db/pool";
+import { withSessionTenant } from "@/lib/db/pool";
 import { ExportTooLargeError, loadExportDocuments } from "@/lib/documents/queries";
 import { guardRoute, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
 import { buildAccountingExport } from "@/lib/exports/accounting";
@@ -22,7 +22,7 @@ export async function GET(request: Request): Promise<Response> {
   const { session } = guard;
 
   try {
-    const csv = await withVerifiedTenant(session.accessToken, session.tenantId, async (tx) => {
+    const csv = await withSessionTenant(session, async (tx) => {
       const docs = await loadExportDocuments(tx, v.from, v.to);
       const body = buildAccountingExport(v.kind, v.format, docs);
       await logAction(tx, {

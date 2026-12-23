@@ -7,7 +7,7 @@ import { signOutAction } from "@/app/(auth)/actions";
 import { InvitationList } from "@/components/onboarding/invitation-list";
 import { OnboardingWizard } from "@/components/onboarding/onboarding-wizard";
 import { Button } from "@/components/ui/button";
-import { getServerSessionContext } from "@/lib/auth/server";
+import { getServerSessionContext, IMPERSONATION_ENDED_PATH } from "@/lib/auth/server";
 import { listSessionInvitations } from "@/lib/db/pool";
 import { toIso } from "@/lib/db/timestamps";
 import { formatDate } from "@/lib/format";
@@ -28,6 +28,8 @@ function countryFromAcceptLanguage(header: string | null): CountryCode {
 export default async function OnboardingPage() {
   const session = await getServerSessionContext();
   if (!session.userId || !session.accessToken) redirect("/sign-in?next=/onboarding");
+  if (session.impersonationEnded) redirect(IMPERSONATION_ENDED_PATH);
+  if (session.impersonation) redirect("/dashboard");
 
   const [locale, t, tCommon, tRoles, headerStore, invitationRows] = await Promise.all([
     getLocale(),

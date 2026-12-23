@@ -6,7 +6,7 @@ import { getTranslations } from "next-intl/server";
 import { AppShell, SIDEBAR_COOKIE } from "@/components/shell/app-shell";
 import { NAV_ITEMS } from "@/components/shell/nav-config";
 import { can } from "@/lib/auth/rbac";
-import { getServerSessionContext, hasTenantSession } from "@/lib/auth/server";
+import { getServerSessionContext, hasTenantSession, noWorkspacePath } from "@/lib/auth/server";
 import { accentStyle } from "@/lib/color";
 import { signBrandingUrl } from "@/lib/supabase/storage";
 import { MarketplaceForbiddenError, getSyncHealth } from "@/lib/marketplace/queries";
@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const session = await getServerSessionContext();
   if (!session.userId) redirect("/sign-in");
-  if (!hasTenantSession(session)) redirect("/onboarding");
+  if (!hasTenantSession(session)) redirect(noWorkspacePath(session));
 
   const alertsEnabled = can(session.role, "alerts.view");
   const [shell, cookieStore, tRoles, alertPrefs] = await Promise.all([

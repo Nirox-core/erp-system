@@ -404,8 +404,13 @@ export async function getBillingOverview(): Promise<BillingOverview> {
       current_period_end: DbTimestamp | null;
       trial_ends_at: DbTimestamp | null;
     }>(sql`
-      select p.code, p.name, p.is_internal, p.tier_rank, p.max_skus, p.max_monthly_orders, p.max_warehouses,
-             p.max_channels, p.max_staff_seats, p.max_pos_registers, p.prices_minor,
+      select p.code, p.name, p.is_internal, p.tier_rank, p.prices_minor, p.max_pos_registers,
+             -- Platform quota overrides win over the plan (same function as the quota trigger).
+             app.effective_limit(s.tenant_id, 'skus', p.max_skus)::float8 as max_skus,
+             app.effective_limit(s.tenant_id, 'monthly_orders', p.max_monthly_orders)::float8 as max_monthly_orders,
+             app.effective_limit(s.tenant_id, 'warehouses', p.max_warehouses)::float8 as max_warehouses,
+             app.effective_limit(s.tenant_id, 'channels', p.max_channels)::float8 as max_channels,
+             app.effective_limit(s.tenant_id, 'seats', p.max_staff_seats)::float8 as max_staff_seats,
              s.status, s.billing_provider, s.current_period_end, s.trial_ends_at
       from public.subscriptions s
       join public.plans p on p.id = s.plan_id

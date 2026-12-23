@@ -1,4 +1,4 @@
-import { bigint, boolean, char, integer, jsonb, numeric, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { date, bigint, boolean, char, integer, jsonb, numeric, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 /**
  * Phase 6 Drizzle mirror of supabase/migrations/20251222000020 (SQL is the source of truth: RLS,
@@ -183,6 +183,20 @@ export const freightReconciliation = pgTable("freight_reconciliation", {
   codExpectedAmount: money("cod_expected_amount").notNull(),
   codRemittedAmount: money("cod_remitted_amount"),
   status: text("status").notNull(),
+  /** Generated: billed - quoted weight. */
+  weightVarianceKg: weight("weight_variance_kg"),
+  billReference: text("bill_reference"),
+  billSource: text("bill_source"),
+  billedAt: ts("billed_at"),
+  codRemittanceStatus: text("cod_remittance_status").notNull(),
+  codRemittedAt: date("cod_remitted_at"),
+  disputeReason: text("dispute_reason"),
+  disputedAt: ts("disputed_at"),
+  resolvedAt: ts("resolved_at"),
+  resolution: text("resolution"),
+  resolutionNote: text("resolution_note"),
+  creditAmount: money("credit_amount"),
+  reviewedBy: uuid("reviewed_by"),
   createdAt: ts("created_at").notNull(),
   updatedAt: ts("updated_at").notNull(),
 });

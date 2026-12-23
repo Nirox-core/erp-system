@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { withVerifiedTenant } from "@/lib/db/pool";
+import { withSessionTenant } from "@/lib/db/pool";
 import { loadCreditNoteLines, loadTenantTimeZone } from "@/lib/documents/queries";
 import { creditNoteDocument, documentFileName, renderDocument } from "@/lib/documents/render";
 import { binaryResponse, guardRoute, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
@@ -21,7 +21,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ creditNoteI
   if (!id.success || !query.success) return textResponse(400, "Bad request");
   const { session } = guard;
 
-  const result = await withVerifiedTenant(session.accessToken, session.tenantId, async (tx) => {
+  const result = await withSessionTenant(session, async (tx) => {
     const stored = await tx.execute<{ source: string; pdf_storage_path: string | null; credit_number: string }>(sql`
       select source, pdf_storage_path, credit_number from public.credit_notes where id = ${id.data}::uuid
     `);

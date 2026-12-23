@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { withVerifiedTenant } from "@/lib/db/pool";
+import { withSessionTenant } from "@/lib/db/pool";
 import { loadTenantTimeZone } from "@/lib/documents/queries";
 import { documentFileName, invoiceDocument, renderDocument } from "@/lib/documents/render";
 import { binaryResponse, guardRoute, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
@@ -25,7 +25,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ invoiceId: 
   if (!id.success || !query.success) return textResponse(400, "Bad request");
   const { session } = guard;
 
-  const result = await withVerifiedTenant(session.accessToken, session.tenantId, async (tx) => {
+  const result = await withSessionTenant(session, async (tx) => {
     const stored = await tx.execute<{ source: string; pdf_storage_path: string | null; invoice_number: string }>(sql`
       select source, pdf_storage_path, invoice_number from public.invoices
       where id = ${id.data}::uuid and deleted_at is null

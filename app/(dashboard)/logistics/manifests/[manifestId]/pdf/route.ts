@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { withVerifiedTenant } from "@/lib/db/pool";
+import { withSessionTenant } from "@/lib/db/pool";
 import { binaryResponse, guardRoute, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
 import { renderManifest } from "@/lib/logistics/label";
 import { loadManifestDocument } from "@/lib/logistics/queries";
@@ -15,7 +15,7 @@ export async function GET(_request: Request, ctx: { params: Promise<{ manifestId
   const id = z.string().uuid().safeParse((await ctx.params).manifestId);
   if (!id.success) return textResponse(404, "Not found");
   const { session } = guard;
-  const doc = await withVerifiedTenant(session.accessToken, session.tenantId, (tx) => loadManifestDocument(tx, id.data));
+  const doc = await withSessionTenant(session, (tx) => loadManifestDocument(tx, id.data));
   if (!doc) return textResponse(404, "Not found");
   const url = doc.storagePath ? await signShippingDocumentUrl(session.tenantId, doc.storagePath) : null;
   if (url) return new Response(null, { status: 302, headers: { ...NO_STORE, location: url } });

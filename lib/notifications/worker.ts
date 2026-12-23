@@ -12,6 +12,7 @@ import {
   loadNotificationJobCredentials,
   loadNotificationPushSubscription,
   scanDueNotifications,
+  scanRiskDue,
   type ClaimedNotificationJob,
 } from "@/lib/db/sync-worker";
 import { configuredAppOrigin } from "@/lib/logistics/routing";
@@ -109,7 +110,17 @@ async function dispatch(job: ClaimedNotificationJob, origin: string | undefined)
 
 export async function runNotificationWorker(opts: { limit?: number; tenantId: string | null; sandboxOnly: boolean; scanDue?: boolean }): Promise<NotificationRunSummary> {
   const summary: NotificationRunSummary = { dueRaised: 0, claimed: 0, sent: 0, failed: 0, retried: 0, leaseLost: 0 };
-  if (opts.scanDue && !opts.tenantId) summary.dueRaised = await scanDueNotifications(200);
+  if (opts.scanDue && !opts.tenantId) {
+    summary.dueRaised = await scanDueNotifications(200);
+    try {
+      const risk = await scanRiskDue(20);
+      summary.dueRaised += risk.raised;
+      if (risk.failed > 0) console.error(`[notify-worker] risk scan failed for ${risk.failed} workspace(s); see Postgres warnings`);
+    } catch (err) {
+      // A failed risk scan must not hold back message delivery; it is due again on the next run.
+      console.error("[notify-worker] risk scan failed", err instanceof Error ? err.message : typeof err);
+    }
+  }
   const origin = configuredAppOrigin(process.env.NEXT_PUBLIC_APP_URL, process.env.APP_PUBLIC_URL);
   const limit = Math.min(Math.max(opts.limit ?? 25, 1), 25);
   const jobs = await claimNotificationJobs({ limit, leaseSeconds: 300, tenantId: opts.tenantId, sandboxOnly: opts.sandboxOnly });

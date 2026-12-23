@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { withVerifiedTenant } from "@/lib/db/pool";
+import { withSessionTenant } from "@/lib/db/pool";
 import { loadSellerHeader } from "@/lib/documents/queries";
 import { documentFileName, packingSlipDocument, picklistDocument, renderDocument } from "@/lib/documents/render";
 import { binaryResponse, guardRoute, textResponse } from "@/lib/documents/route-helpers";
@@ -24,7 +24,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ orderId: st
   if (!id.success || !kind.success || !query.success) return textResponse(400, "Bad request");
   const { session } = guard;
 
-  const data = await withVerifiedTenant(session.accessToken, session.tenantId, async (tx) => {
+  const data = await withSessionTenant(session, async (tx) => {
     // Documents never need money: force the no-money projection regardless of role.
     const order = await loadOrderDetail(tx, id.data, { role: session.role, canViewMoney: false });
     if (!order) return null;

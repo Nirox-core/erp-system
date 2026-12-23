@@ -9,14 +9,19 @@ import { can, type Permission } from "@/lib/auth/rbac";
 import {
   getServerSessionContext,
   hasTenantSession,
+  noWorkspacePath,
+  type SessionContext,
   type TenantSession,
 } from "@/lib/auth/server";
-import { withVerifiedTenant } from "@/lib/db/pool";
+import { withSessionTenant } from "@/lib/db/pool";
 import { mapDbError, dbErrorDetail, type ActionFailure } from "@/lib/db/errors";
 
 type GuardResult =
   | { ok: true; session: TenantSession }
   | { ok: false; failure: ActionFailure };
+
+/** People, roles and billing belong to the customer. Postgres refuses these writes as well (OM085). */
+const IMPERSONATION_BLOCKED: ReadonlySet<Permission> = new Set<Permission>(["members.manage", "billing.manage"]);
 
 /**
  * Entry guard for every tenant server action / route handler:
@@ -30,7 +35,12 @@ export async function guardTenantAction(
   const session = await getServerSessionContext();
   if (!hasTenantSession(session)) {
     await logAnonymousDenial(target, session.userId ? "no_workspace" : "unauthenticated");
-    return { ok: false, failure: { ok: false, error: "session_invalid" } };
+    const error = session.impersonationEnded ? "impersonation_expired" : session.workspaceSuspended ? "workspace_suspended" : "session_invalid";
+    return { ok: false, failure: { ok: false, error } };
+  }
+  if (permission && session.impersonation && IMPERSONATION_BLOCKED.has(permission)) {
+    await recordDenied(session, permission, target);
+    return { ok: false, failure: { ok: false, error: "impersonation_restricted" } };
   }
   if (permission && !can(session.role, permission)) {
     await recordDenied(session, permission, target);
@@ -67,7 +77,7 @@ export async function recordDenied(
   permission: Permission,
   target: string
 ): Promise<void> {
-  await withVerifiedTenant(session.accessToken, session.tenantId, (tx) =>
+  await withSessionTenant(session, (tx) =>
     logAction(tx, {
       action: AUDIT_ACTIONS.authAccessDenied,
       entityType: "route",
@@ -99,10 +109,52 @@ export async function requirePagePermission(
 ): Promise<TenantSession> {
   const session = await getServerSessionContext();
   if (!session.userId) redirect(`/sign-in?next=${encodeURIComponent(target)}`);
-  if (!hasTenantSession(session)) redirect("/onboarding");
+  if (!hasTenantSession(session)) redirect(noWorkspacePath(session));
   if (!can(session.role, permission)) {
     await recordDenied(session, permission, target);
     forbidden();
   }
   return session;
+}
+
+export type PlatformSession = SessionContext & { userId: string; accessToken: string };
+
+async function recordPlatformDenial(session: SessionContext, target: string): Promise<void> {
+  if (!hasTenantSession(session)) {
+    await logAnonymousDenial(target, session.userId ? "no_workspace" : "unauthenticated");
+    return;
+  }
+  await withSessionTenant(session, (tx) =>
+    logAction(tx, {
+      action: AUDIT_ACTIONS.authAccessDenied,
+      entityType: "route",
+      entityId: target,
+      summary: "Denied platform administration",
+      status: "denied",
+      metadata: { permission: "super_admin", role: session.role },
+    })
+  );
+}
+
+/**
+ * Entry guard for every control-plane action and read. `isPlatformAdmin` comes from Postgres
+ * (platform_admins, resolved from the verified token); each RPC checks it again under lock.
+ */
+export async function guardPlatformAdmin(
+  target: string
+): Promise<{ ok: true; session: PlatformSession } | { ok: false; failure: ActionFailure }> {
+  const session = await getServerSessionContext();
+  if (session.userId && session.accessToken && session.isPlatformAdmin) {
+    return { ok: true, session: session as PlatformSession };
+  }
+  await recordPlatformDenial(session, target);
+  return { ok: false, failure: { ok: false, error: session.userId ? "forbidden" : "session_invalid" } };
+}
+
+/** Page guard for /admin: anonymous -> /sign-in, everyone who is not a super admin -> HTTP 403. */
+export async function requirePlatformAdmin(target: string): Promise<PlatformSession> {
+  const guard = await guardPlatformAdmin(target);
+  if (guard.ok) return guard.session;
+  if (guard.failure.error === "session_invalid") redirect(`/sign-in?next=${encodeURIComponent(target)}`);
+  forbidden();
 }

@@ -6,10 +6,10 @@
  */
 import { z } from "zod";
 
-import { BARCODE_TYPES, isValidGtin } from "./barcode";
-import { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS } from "./bundle-limits";
-import { CATEGORY_MAX_LENGTH, normalizeCategory } from "./category";
-import { DIMENSION_UNITS, WEIGHT_UNITS } from "./units";
+import { BARCODE_TYPES, isValidGtin } from "./barcode.ts";
+import { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS } from "./bundle-limits.ts";
+import { CATEGORY_MAX_LENGTH, normalizeCategory } from "./category.ts";
+import { DIMENSION_UNITS, WEIGHT_UNITS } from "./units.ts";
 
 const decimal = (pattern: RegExp) =>
   z

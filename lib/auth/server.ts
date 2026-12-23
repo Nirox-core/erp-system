@@ -3,7 +3,10 @@ import "server-only";
 import { cookies } from "next/headers";
 import { cache } from "react";
 
-import { bootstrapSession, type BootstrapRow } from "@/lib/db/pool";
+import { bootstrapSession, resolveImpersonation, type BootstrapRow } from "@/lib/db/pool";
+import { toIso } from "@/lib/db/timestamps";
+import { IMPERSONATION_COOKIE, loadImpersonationKeys } from "@/lib/platform/impersonation-cookie";
+import { readImpersonationCookie } from "@/lib/platform/impersonation-token";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isMembershipRole, type MembershipRole } from "@/types";
 
@@ -18,6 +21,16 @@ export type Membership = {
   onboardingCompleted: boolean;
 };
 
+/** Safe to pass to the shell: no token, no hash. */
+export type ImpersonationState = {
+  active: true;
+  sessionId: string;
+  targetTenantId: string;
+  targetTenantName: string;
+  expiresAt: string;
+  actorEmail: string;
+};
+
 export type SessionContext = {
   /** public.users.id, resolved by Postgres from the verified access token. */
   userId: string | null;
@@ -29,6 +42,17 @@ export type SessionContext = {
   memberships: Membership[];
   /** Server-only. Re-verified by Postgres in every transaction; never sent to the client. */
   accessToken: string | null;
+  /** Set while a platform admin works inside a customer workspace (drives the banner). */
+  impersonation: ImpersonationState | null;
+  /**
+   * The impersonation cookie is present but its session is stopped, expired or invalid. The session
+   * then has no workspace at all: support must never fall back silently into another one.
+   */
+  impersonationEnded: boolean;
+  /** Signed in, but every workspace the user belongs to is suspended. */
+  workspaceSuspended: boolean;
+  /** Server-only lookup hash for `withSessionTenant()`; never sent to the client. */
+  impersonationHash: string | null;
 };
 
 const ANONYMOUS: SessionContext = {
@@ -40,6 +64,10 @@ const ANONYMOUS: SessionContext = {
   isPlatformAdmin: false,
   memberships: [],
   accessToken: null,
+  impersonation: null,
+  impersonationEnded: false,
+  workspaceSuspended: false,
+  impersonationHash: null,
 };
 
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
@@ -62,10 +90,11 @@ function isInvalidTokenError(err: unknown): boolean {
   );
 }
 
+/** Workspaces the user can enter. Suspended ones are left out (Postgres refuses them with OM082). */
 export function membershipsFromRows(rows: BootstrapRow[]): Membership[] {
   const out: Membership[] = [];
   for (const row of rows) {
-    if (!row.tenant_id || !row.tenant_name || !row.tenant_slug || !isMembershipRole(row.role)) continue;
+    if (!row.tenant_id || !row.tenant_name || !row.tenant_slug || !isMembershipRole(row.role) || row.tenant_suspended) continue;
     out.push({
       tenantId: row.tenant_id,
       tenantName: row.tenant_name,
@@ -121,17 +150,55 @@ export const getServerSessionContext = cache(async (): Promise<SessionContext> =
 
   const memberships = membershipsFromRows(rows);
   const cookieStore = await cookies();
-  const active = pickActiveMembership(memberships, cookieStore.get(ACTIVE_TENANT_COOKIE)?.value);
-
-  return {
+  const isPlatformAdmin = first.is_platform_admin === true;
+  const base: SessionContext = {
+    ...ANONYMOUS,
     userId: first.user_id,
-    tenantId: active?.tenantId ?? null,
-    role: active?.role ?? null,
     email: first.email,
     fullName: first.full_name,
-    isPlatformAdmin: first.is_platform_admin === true,
-    memberships,
+    isPlatformAdmin,
     accessToken,
+  };
+
+  // Only a platform admin's cookie means anything; for anyone else it is a leftover from another login.
+  const supportCookie = cookieStore.get(IMPERSONATION_COOKIE)?.value;
+  if (isPlatformAdmin && supportCookie) {
+    const keys = loadImpersonationKeys();
+    const hash = keys ? readImpersonationCookie(supportCookie, first.user_id, keys) : null;
+    const live = hash ? await resolveImpersonation(accessToken, hash) : null;
+    if (!hash || !live) return { ...base, impersonationEnded: true };
+    return {
+      ...base,
+      tenantId: live.tenant_id,
+      role: "tenant_admin",
+      memberships: [
+        {
+          tenantId: live.tenant_id,
+          tenantName: live.tenant_name,
+          tenantSlug: live.tenant_slug,
+          role: "tenant_admin",
+          onboardingCompleted: live.onboarding_completed,
+        },
+      ],
+      impersonation: {
+        active: true,
+        sessionId: live.session_id,
+        targetTenantId: live.tenant_id,
+        targetTenantName: live.tenant_name,
+        expiresAt: toIso(live.expires_at),
+        actorEmail: first.email,
+      },
+      impersonationHash: hash,
+    };
+  }
+
+  const active = pickActiveMembership(memberships, cookieStore.get(ACTIVE_TENANT_COOKIE)?.value);
+  return {
+    ...base,
+    tenantId: active?.tenantId ?? null,
+    role: active?.role ?? null,
+    memberships,
+    workspaceSuspended: memberships.length === 0 && rows.some((r) => r.tenant_suspended === true),
   };
 });
 
@@ -144,6 +211,14 @@ export type TenantSession = SessionContext & {
 
 export function hasTenantSession(session: SessionContext): session is TenantSession {
   return Boolean(session.userId && session.tenantId && session.role && session.accessToken);
+}
+
+/** Clears a dead impersonation cookie, closes its database session and returns to the admin's own workspace. */
+export const IMPERSONATION_ENDED_PATH = "/api/admin/impersonation/ended";
+
+/** Where a signed-in page request without an enterable workspace goes. */
+export function noWorkspacePath(session: SessionContext): string {
+  return session.impersonationEnded ? IMPERSONATION_ENDED_PATH : "/onboarding";
 }
 
 export const activeTenantCookieOptions = {

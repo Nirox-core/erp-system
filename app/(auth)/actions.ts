@@ -18,6 +18,8 @@ import {
 } from "@/lib/auth/server";
 import { bootstrapSession, withVerifiedTenant } from "@/lib/db/pool";
 import { withTenant } from "@/lib/db";
+import { IMPERSONATION_COOKIE } from "@/lib/platform/impersonation-cookie";
+import { endImpersonation } from "@/lib/platform/impersonation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export type AuthFormState = {
@@ -188,8 +190,12 @@ export async function signUpAction(_prev: AuthFormState, formData: FormData): Pr
 
 export async function signOutAction(): Promise<void> {
   const session = await getServerSessionContext();
+  const supported = Boolean(session.impersonation || session.impersonationEnded);
   try {
-    if (session.tenantId && session.accessToken) {
+    if (supported && session.accessToken) {
+      await endImpersonation(session.accessToken, "signed_out");
+    }
+    if (!supported && session.tenantId && session.accessToken) {
       await withTenant((tx) =>
         logAction(tx, {
           action: AUDIT_ACTIONS.authLogout,
@@ -215,5 +221,6 @@ export async function signOutAction(): Promise<void> {
   if (error) console.error("[auth] sign-out failed", error.message);
   const cookieStore = await cookies();
   cookieStore.delete(ACTIVE_TENANT_COOKIE);
+  cookieStore.delete(IMPERSONATION_COOKIE);
   redirect("/sign-in");
 }
