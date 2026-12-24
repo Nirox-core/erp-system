@@ -5,6 +5,7 @@ import type { z } from "zod";
 
 import type { DbTx } from "@/lib/db";
 import { rpcDto } from "@/lib/db/json";
+import type { FilterInput } from "@/lib/filter-input";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { withOrdersRead } from "@/lib/orders/queries";
 
@@ -140,7 +141,7 @@ const toPo = (r: PoRow): PurchaseOrderListItem => ({
   createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at),
 });
 
-export async function listPurchaseOrders(filters: z.input<typeof purchaseOrderFiltersSchema> = {}): Promise<Page<PurchaseOrderListItem>> {
+export async function listPurchaseOrders(filters: FilterInput<typeof purchaseOrderFiltersSchema> = {}): Promise<Page<PurchaseOrderListItem>> {
   const f = purchaseOrderFiltersSchema.parse(filters);
   return withOrdersRead("procurement.view", async (tx) => {
     const rows = await tx.execute<PoRow & { total_rows: string }>(sql`

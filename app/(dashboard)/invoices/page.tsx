@@ -59,7 +59,7 @@ export default async function InvoicesPage({
   }
 
   const invoiceId = one(raw.invoiceId);
-  if (invoiceId && !z.string().uuid().safeParse(invoiceId).success) {
+  if (invoiceId && !z.guid().safeParse(invoiceId).success) {
     return <Alert variant="destructive">{t("notFound")}</Alert>;
   }
   const invoice = invoiceId ? await getInvoice(invoiceId) : null;

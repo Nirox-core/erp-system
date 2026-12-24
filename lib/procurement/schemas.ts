@@ -7,7 +7,7 @@ export const PO_STATUSES = ["draft", "sent", "partially_received", "completed", 
 export type PurchaseOrderStatus = (typeof PO_STATUSES)[number];
 export const PAYMENT_METHODS = ["bank_transfer", "upi", "card", "cash", "cheque", "other"] as const;
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const isoTime = z.string().datetime({ offset: true });
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((v) => {
   const d = new Date(`${v}T00:00:00Z`);
@@ -37,7 +37,7 @@ export const supplierSaveSchema = z
     expectedUpdatedAt: isoTime.nullish(),
     name: z.string().trim().min(1).max(160),
     currency,
-    contact: supplierContactSchema.default({}),
+    contact: supplierContactSchema.prefault({}),
     taxId: z.union([z.literal(""), z.string().trim().regex(/^[A-Za-z0-9 ./-]{2,40}$/, "invalid_tax_id")]).nullish().transform((v) => v || null),
     paymentTermsDays: days.default(30),
     leadTimeDays: days.default(7),
@@ -130,7 +130,7 @@ export const supplierPaymentSchema = z
 
 export const supplierPaymentVoidSchema = z.object({ paymentId: uuid, reason: z.string().trim().min(3).max(300) }).strict();
 
-const page = { page: z.coerce.number().int().min(1).max(10_000).catch(1), pageSize: z.coerce.number().int().min(1).max(100).catch(25) };
+const page = { page: z.coerce.number().int().min(1).max(10_000).default(1).catch(1), pageSize: z.coerce.number().int().min(1).max(100).default(25).catch(25) };
 const q = z.string().trim().max(120).optional().catch(undefined);
 export const supplierFiltersSchema = z.object({ q, ...page });
 export const purchaseOrderFiltersSchema = z.object({

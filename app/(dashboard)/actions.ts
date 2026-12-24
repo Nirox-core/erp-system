@@ -12,7 +12,7 @@ import { ACTIVE_TENANT_COOKIE, activeTenantCookieOptions } from "@/lib/auth/serv
 import { withTenant, withVerifiedTenant } from "@/lib/db";
 import type { ActionResult } from "@/lib/db/errors";
 
-const switchSchema = z.object({ tenantId: z.string().uuid() });
+const switchSchema = z.object({ tenantId: z.guid() });
 
 /**
  * Switches the active workspace. The target must be one of the caller's DB-verified
@@ -58,7 +58,7 @@ export async function switchWorkspaceAction(input: { tenantId: string }): Promis
 
 const markReadSchema = z
   .object({
-    ids: z.array(z.string().uuid()).min(1).max(100).optional(),
+    ids: z.array(z.guid()).min(1).max(100).optional(),
     upToSeq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   })
   .strict()

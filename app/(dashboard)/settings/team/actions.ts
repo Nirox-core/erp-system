@@ -47,7 +47,7 @@ export async function inviteMemberAction(input: z.input<typeof inviteSchema>): P
   return { ok: true };
 }
 
-const idSchema = z.object({ id: z.string().uuid() });
+const idSchema = z.object({ id: z.guid() });
 
 export async function revokeInvitationAction(input: { id: string }): Promise<ActionResult> {
   const guard = await guardTenantAction("members.manage", "team.revoke_invitation");
@@ -75,7 +75,7 @@ export async function revokeInvitationAction(input: { id: string }): Promise<Act
   return { ok: true };
 }
 
-const roleChangeSchema = z.object({ membershipId: z.string().uuid(), role: roleSchema });
+const roleChangeSchema = z.object({ membershipId: z.guid(), role: roleSchema });
 
 export async function changeMemberRoleAction(input: z.input<typeof roleChangeSchema>): Promise<ActionResult> {
   const guard = await guardTenantAction("members.manage", "team.change_role");
@@ -105,7 +105,7 @@ export async function changeMemberRoleAction(input: z.input<typeof roleChangeSch
   return { ok: true };
 }
 
-const removeSchema = z.object({ membershipId: z.string().uuid() });
+const removeSchema = z.object({ membershipId: z.guid() });
 
 export async function removeMemberAction(input: z.input<typeof removeSchema>): Promise<ActionResult> {
   const guard = await guardTenantAction("members.manage", "team.remove");

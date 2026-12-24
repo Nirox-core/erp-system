@@ -17,10 +17,10 @@ const logSchema = z.object({
   entityType: entityTypeSchema,
   entityId: entityIdSchema,
   summary: z.string().trim().max(500).optional(),
-  before: z.record(z.unknown()).nullable().optional(),
-  after: z.record(z.unknown()).nullable().optional(),
+  before: z.record(z.string(), z.unknown()).nullable().optional(),
+  after: z.record(z.string(), z.unknown()).nullable().optional(),
   status: statusSchema.optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 export type LogActionInput = z.input<typeof logSchema>;
@@ -29,8 +29,8 @@ export type NonSessionActorType = "system" | "webhook" | "public_link";
 
 const nonSessionSchema = logSchema.extend({
   actorType: z.enum(["system", "webhook", "public_link"]),
-  tenantId: z.string().uuid().nullable().optional(),
-  actorUserId: z.string().uuid().nullable().optional(),
+  tenantId: z.guid().nullable().optional(),
+  actorUserId: z.guid().nullable().optional(),
 });
 
 type RequestMeta = {

@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export async function GET(_request: Request, { params }: { params: Promise<{ settlementId: string }> }): Promise<Response> {
   const guard = await guardRoute("reconciliation.view", "reconciliation.settlement.export");
   if (!guard.ok) return guard.response;
-  const id = z.string().uuid().safeParse((await params).settlementId);
+  const id = z.guid().safeParse((await params).settlementId);
   if (!id.success) return textResponse(404, "Not found");
   const out = await withSessionTenant(guard.session, async (tx) => {
     const head = await loadSettlement(tx, id.data);

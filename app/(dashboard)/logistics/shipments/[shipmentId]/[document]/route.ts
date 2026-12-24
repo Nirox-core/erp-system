@@ -8,7 +8,7 @@ import { signShippingDocumentUrl } from "@/lib/supabase/storage";
 
 export const dynamic = "force-dynamic";
 
-const paramsSchema = z.object({ shipmentId: z.string().uuid(), document: z.enum(["label", "packing-slip"]) });
+const paramsSchema = z.object({ shipmentId: z.guid(), document: z.enum(["label", "packing-slip"]) });
 
 /**
  * GET /logistics/shipments/{id}/label        carrier label: redirect to a 120 s signed URL

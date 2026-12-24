@@ -40,7 +40,7 @@ export default async function SettlementsPage({
   }
 
   const settlementId = one(raw.settlementId);
-  if (settlementId && !z.string().uuid().safeParse(settlementId).success) {
+  if (settlementId && !z.guid().safeParse(settlementId).success) {
     return <Alert variant="destructive">{t("notFound")}</Alert>;
   }
   const settlement = settlementId ? await getSettlement(settlementId, { page: Number(one(raw.linePage)) || 1, flaggedOnly: one(raw.flagged) === "1" }) : null;

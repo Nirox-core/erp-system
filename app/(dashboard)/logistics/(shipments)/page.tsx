@@ -39,10 +39,10 @@ export default async function LogisticsShipmentsPage({
   const raw = await searchParams;
   const orderId = optional(raw.orderId);
   const shipmentId = optional(raw.shipmentId);
-  if (orderId && !z.string().uuid().safeParse(orderId).success) {
+  if (orderId && !z.guid().safeParse(orderId).success) {
     return <Alert variant="destructive">{t("emptyShipments")}</Alert>;
   }
-  if (shipmentId && !z.string().uuid().safeParse(shipmentId).success) {
+  if (shipmentId && !z.guid().safeParse(shipmentId).success) {
     return <Alert variant="destructive">{t("emptyShipments")}</Alert>;
   }
 

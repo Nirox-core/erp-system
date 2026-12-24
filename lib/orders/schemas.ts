@@ -57,14 +57,14 @@ export const DOCUMENT_SERIES = [
 ] as const;
 export const TAX_ID_TYPES = ["gstin", "vat", "trn", "ein", "abn", "gst_hst", "other"] as const;
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const iso = z.string().datetime({ offset: true });
 const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, "invalid_currency");
 const regionCode = z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{1,10}$/, "invalid_region");
 const countryCode = z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "invalid_country");
 
 const nullable = <T extends z.ZodTypeAny>(schema: T) =>
-  z.preprocess((v) => (v === "" || v === undefined ? null : v), schema.nullable());
+  z.preprocess((v) => (v === "" || v === undefined ? null : v), schema.nullable()).prefault(null);
 
 const optionalText = (max: number) =>
   z
@@ -86,7 +86,7 @@ export const addressSchema = z
     postalCode: optionalText(20),
     countryCode: nullable(countryCode),
   })
-  .default({});
+  .prefault({});
 
 export const customerSchema = z
   .object({
@@ -95,7 +95,7 @@ export const customerSchema = z
     email: nullable(z.string().trim().toLowerCase().email().max(254)),
     taxId: nullable(z.string().trim().toUpperCase().regex(/^[A-Z0-9 -]{2,32}$/, "invalid_tax_id")),
   })
-  .default({});
+  .prefault({});
 
 /** A document line as entered. Unit price is optional: the catalog price is used when omitted. */
 export const documentLineSchema = z
@@ -374,7 +374,7 @@ export const accountingExportSchema = z
   })
   .superRefine((v, ctx) => {
     const r = dateRangeSchema.safeParse({ from: v.from, to: v.to });
-    if (!r.success) for (const issue of r.error.issues) ctx.addIssue(issue);
+    if (!r.success) for (const issue of r.error.issues) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
   });
 
 export const PDF_ZIP_MAX = 200;
@@ -386,7 +386,7 @@ export const pdfZipSchema = z
   })
   .superRefine((v, ctx) => {
     const r = dateRangeSchema.safeParse({ from: v.from, to: v.to });
-    if (!r.success) for (const issue of r.error.issues) ctx.addIssue(issue);
+    if (!r.success) for (const issue of r.error.issues) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
   });
 
 export const documentRenderSchema = z.object({

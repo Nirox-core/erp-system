@@ -36,7 +36,7 @@ const PARSERS: Record<WebhookChannel, (input: { secret: string; headers: Record<
 export async function POST(request: Request, ctx: { params: Promise<{ channel: string; connectionId: string }> }): Promise<Response> {
   const { channel, connectionId } = await ctx.params;
   const ch = z.enum(CHANNELS).safeParse(channel);
-  if (!ch.success || !z.string().uuid().safeParse(connectionId).success) return reply(404, { error: "not_found" });
+  if (!ch.success || !z.guid().safeParse(connectionId).success) return reply(404, { error: "not_found" });
   const rawBody = await readBoundedBody(request, MAX_MARKETPLACE_WEBHOOK_BYTES);
   if (rawBody === null) return reply(413, { error: "too_large" });
   try {

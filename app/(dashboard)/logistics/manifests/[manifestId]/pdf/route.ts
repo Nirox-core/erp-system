@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 export async function GET(_request: Request, ctx: { params: Promise<{ manifestId: string }> }): Promise<Response> {
   const guard = await guardRoute("logistics.dispatch", "logistics.documents");
   if (!guard.ok) return guard.response;
-  const id = z.string().uuid().safeParse((await ctx.params).manifestId);
+  const id = z.guid().safeParse((await ctx.params).manifestId);
   if (!id.success) return textResponse(404, "Not found");
   const { session } = guard;
   const doc = await withSessionTenant(session, (tx) => loadManifestDocument(tx, id.data));

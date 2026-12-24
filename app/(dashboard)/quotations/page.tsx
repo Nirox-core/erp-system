@@ -42,7 +42,7 @@ export default async function QuotationsPage({
   const raw = await searchParams;
   const openNew = optional(raw.new) === "1";
   const quotationId = openNew ? undefined : optional(raw.quotationId);
-  if (quotationId && !z.string().uuid().safeParse(quotationId).success) return <Alert variant="destructive">{t("notFound")}</Alert>;
+  if (quotationId && !z.guid().safeParse(quotationId).success) return <Alert variant="destructive">{t("notFound")}</Alert>;
   let filters;
   try {
     filters = filtersSchema.parse({
@@ -98,9 +98,9 @@ export default async function QuotationsPage({
   const accountId = optional(raw.accountId);
   const dealId = optional(raw.dealId);
   const preset = {
-    ...(leadId && z.string().uuid().safeParse(leadId).success ? { leadId } : {}),
-    ...(accountId && z.string().uuid().safeParse(accountId).success ? { accountId } : {}),
-    ...(dealId && z.string().uuid().safeParse(dealId).success ? { dealId } : {}),
+    ...(leadId && z.guid().safeParse(leadId).success ? { leadId } : {}),
+    ...(accountId && z.guid().safeParse(accountId).success ? { accountId } : {}),
+    ...(dealId && z.guid().safeParse(dealId).success ? { dealId } : {}),
   };
 
   const history = quote ? (

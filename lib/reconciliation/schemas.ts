@@ -10,7 +10,7 @@ export const FREIGHT_STATUSES = ["quoted", "open", "disputed", "resolved"] as co
 export const COD_STATUSES = ["pending", "partial", "remitted"] as const;
 export const FREIGHT_RESOLUTIONS = ["accepted", "credited", "rejected"] as const;
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const isoTime = z.string().datetime({ offset: true });
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((v) => {
   const d = new Date(`${v}T00:00:00Z`);
@@ -69,7 +69,7 @@ export const freightReviewSchema = z
   .refine((v) => (v.resolution === "credited") === Boolean(v.creditAmount), { path: ["creditAmount"], message: "credit_amount" });
 export const csvImportKeySchema = z.object({ idempotencyKey: documentKeySchema }).strict();
 
-const page = { page: z.coerce.number().int().min(1).max(10_000).catch(1), pageSize: z.coerce.number().int().min(1).max(100).catch(25) };
+const page = { page: z.coerce.number().int().min(1).max(10_000).default(1).catch(1), pageSize: z.coerce.number().int().min(1).max(100).default(25).catch(25) };
 export const settlementFiltersSchema = z.object({
   status: z.enum(SETTLEMENT_STATUSES).optional().catch(undefined),
   channel: z.string().regex(/^[a-z0-9_]{1,40}$/).optional().catch(undefined),

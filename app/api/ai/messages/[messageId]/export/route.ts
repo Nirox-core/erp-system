@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 export async function GET(_request: Request, { params }: { params: Promise<{ messageId: string }> }): Promise<Response> {
   const guard = await guardRoute("ai.copilot", "ai.message.export");
   if (!guard.ok) return guard.response;
-  const id = z.string().uuid().safeParse((await params).messageId);
+  const id = z.guid().safeParse((await params).messageId);
   if (!id.success) return textResponse(404, "Not found");
   const csv = await withSessionTenant(guard.session, async (tx) => {
     const rows = await tx.execute<{ result: AiResult; views: string[] }>(sql`

@@ -21,7 +21,7 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const auditLogFiltersSchema = z.object({
   from: day.optional(),
   to: day.optional(),
-  actor: z.string().uuid().optional(),
+  actor: z.guid().optional(),
   action: z.string().trim().max(80).optional(),
   entityId: z.string().trim().max(120).optional(),
   status: z.enum(["success", "denied", "failed"]).optional(),

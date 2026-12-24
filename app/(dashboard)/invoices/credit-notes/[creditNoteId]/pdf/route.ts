@@ -16,7 +16,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ creditNoteI
   const guard = await guardRoute("invoices.view", "invoices.credit_note.pdf");
   if (!guard.ok) return guard.response;
   const { creditNoteId } = await ctx.params;
-  const id = z.string().uuid().safeParse(creditNoteId);
+  const id = z.guid().safeParse(creditNoteId);
   const query = documentRenderSchema.safeParse(Object.fromEntries(new URL(request.url).searchParams));
   if (!id.success || !query.success) return textResponse(400, "Bad request");
   const { session } = guard;

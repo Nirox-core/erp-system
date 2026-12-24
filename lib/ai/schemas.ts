@@ -4,7 +4,7 @@ import { z } from "zod";
 import { moneySchema, quantitySchema } from "../catalog/schemas.ts";
 import { documentKeySchema } from "../procurement/schemas.ts";
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 export const COPILOT_QUESTION_MAX = 1000;
 export const LISTING_MARKETPLACES = ["amazon", "flipkart", "shopify", "woocommerce"] as const;
 export type ListingMarketplace = (typeof LISTING_MARKETPLACES)[number];

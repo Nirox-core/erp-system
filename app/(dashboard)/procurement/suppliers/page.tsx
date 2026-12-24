@@ -41,7 +41,7 @@ export default async function SuppliersPage({
   }
 
   const supplierId = one(raw.supplierId);
-  if (supplierId && !z.string().uuid().safeParse(supplierId).success) {
+  if (supplierId && !z.guid().safeParse(supplierId).success) {
     return <Alert variant="destructive">{t("notFound")}</Alert>;
   }
   const supplier = supplierId ? await getSupplier(supplierId) : null;

@@ -46,9 +46,9 @@ export default async function DealsPage({
   const raw = await searchParams;
   const dealId = optional(raw.deal);
   const openNew = optional(raw.new) === "1";
-  if (dealId && !z.string().uuid().safeParse(dealId).success) return <Alert variant="destructive">{t("notFound")}</Alert>;
+  if (dealId && !z.guid().safeParse(dealId).success) return <Alert variant="destructive">{t("notFound")}</Alert>;
   const assignee = optional(raw.assignee);
-  if (assignee && !z.string().uuid().safeParse(assignee).success) return <Alert variant="destructive">{t("invalidFilters")}</Alert>;
+  if (assignee && !z.guid().safeParse(assignee).success) return <Alert variant="destructive">{t("invalidFilters")}</Alert>;
   const view = optional(raw.view) === "table" ? "table" : "board";
   const q = optional(raw.q)?.slice(0, 200);
 

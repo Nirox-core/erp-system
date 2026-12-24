@@ -69,7 +69,7 @@ async function readBody(request: Request): Promise<string | null> {
  */
 export async function POST(request: Request, ctx: { params: Promise<{ connectionId: string }> }): Promise<Response> {
   const { connectionId } = await ctx.params;
-  if (!z.string().uuid().safeParse(connectionId).success) return reply(404, { error: "not_found" });
+  if (!z.guid().safeParse(connectionId).success) return reply(404, { error: "not_found" });
   const rawBody = await readBody(request);
   if (rawBody === null) return reply(413, { error: "too_large" });
   try {

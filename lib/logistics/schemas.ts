@@ -14,11 +14,11 @@ import { ruleConditionsSchema } from "./rules";
 
 /** Document operations store keys up to 100 characters. */
 const key = idempotencyKeySchema.refine((v) => v.length <= 100, "key_too_long");
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const isoTime = z.string().datetime({ offset: true });
 const printable = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\u0000-\u001f\u007f]+$/, "invalid_text");
 const positive = measurementSchema.refine((v) => !/^0+(\.0+)?$/.test(v), "zero");
-const optional = <T extends z.ZodTypeAny>(schema: T) => z.preprocess((v) => (v === "" || v === undefined ? null : v), schema.nullable());
+const optional = <T extends z.ZodTypeAny>(schema: T) => z.preprocess((v) => (v === "" || v === undefined ? null : v), schema.nullable()).prefault(null);
 
 export const SHIPMENT_STATUSES = [
   "pending", "created", "pickup_scheduled", "picked_up", "in_transit", "out_for_delivery", "delivered", "ndr",
@@ -224,7 +224,7 @@ export const rtoReceiveSchema = z
   .refine((v) => !v.closeShort || v.reason !== null, { path: ["reason"], message: "required" });
 
 // --- list filters (URL params) ------------------------------------------------------
-const page = { page: z.coerce.number().int().min(1).max(10_000).catch(1), pageSize: z.coerce.number().int().min(1).max(100).catch(25) };
+const page = { page: z.coerce.number().int().min(1).max(10_000).default(1).catch(1), pageSize: z.coerce.number().int().min(1).max(100).default(25).catch(25) };
 export const shipmentFiltersSchema = z.object({
   ...page,
   status: z.enum(SHIPMENT_STATUSES).optional().catch(undefined),
@@ -237,4 +237,4 @@ export const ndrFiltersSchema = z.object({
   status: z.enum(["open", "action_requested", "action_submitted", "resolved", "rto"]).optional().catch(undefined),
 });
 export const pageSchema = z.object(page);
-export const awbSchema = rtoReceiveSchema.innerType().shape.awb;
+export const awbSchema = rtoReceiveSchema.shape.awb;

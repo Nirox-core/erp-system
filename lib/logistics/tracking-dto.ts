@@ -34,7 +34,7 @@ const payloadSchema = z.object({
     support_phone: z.string().nullable(),
   }),
   events: z.array(z.object({ status, at: z.string(), location: z.string().nullable() })).max(100),
-  server: z.object({ tenant_id: z.string().uuid(), logo_path: z.string().nullable(), timezone: z.string().nullable() }),
+  server: z.object({ tenant_id: z.guid(), logo_path: z.string().nullable(), timezone: z.string().nullable() }),
 });
 
 export type PublicTrackingDto = {

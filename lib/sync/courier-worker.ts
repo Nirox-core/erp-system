@@ -45,7 +45,7 @@ const contextSchema = z.object({
   job_type: z.string(),
   shipment: z
     .object({
-      id: z.string().uuid(),
+      id: z.guid(),
       status: z.string(),
       awb: text,
       carrier: text,
@@ -59,8 +59,8 @@ const contextSchema = z.object({
       pickup_at: text,
       eway_bill_number: text,
       order: z.object({ number: text, external_order_id: text }),
-      ship_to: z.object({ name: text, phone: text, address: z.unknown() }),
-      ship_from: z.object({ name: z.string(), location: text, address: z.unknown() }),
+      ship_to: z.object({ name: text, phone: text, address: z.unknown().optional() }),
+      ship_from: z.object({ name: z.string(), location: text, address: z.unknown().optional() }),
       boxes: z.array(
         z.object({
           number: z.number().int(),
@@ -73,7 +73,7 @@ const contextSchema = z.object({
       ),
       ndr: z
         .object({
-          id: z.string().uuid(),
+          id: z.guid(),
           action: z.enum(NDR_ACTIONS).nullable(),
           payload: z.object({ phone: z.string().optional(), address_line: z.string().optional(), note: z.string().optional() }),
         })

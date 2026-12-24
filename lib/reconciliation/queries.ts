@@ -1,7 +1,6 @@
 import "server-only";
 
 import { sql, type SQL } from "drizzle-orm";
-import type { z } from "zod";
 
 import type { DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
@@ -17,6 +16,7 @@ import type {
   SettlementLineDto,
   SettlementListItem,
 } from "./dto";
+import type { FilterInput } from "@/lib/filter-input";
 import { freightFiltersSchema, settlementFiltersSchema } from "./schemas";
 import type { SettlementLineType } from "./settlement-math";
 
@@ -45,7 +45,7 @@ const toSettlement = (r: SettlementRow): SettlementListItem => ({
   reviewNote: r.review_note, createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at),
 });
 
-export async function listSettlements(filters: z.input<typeof settlementFiltersSchema> = {}): Promise<Page<SettlementListItem>> {
+export async function listSettlements(filters: FilterInput<typeof settlementFiltersSchema> = {}): Promise<Page<SettlementListItem>> {
   const f = settlementFiltersSchema.parse(filters);
   return withOrdersRead("reconciliation.view", async (tx) => {
     const rows = await tx.execute<SettlementRow & { total_rows: string }>(sql`
@@ -108,7 +108,7 @@ type FreightDbRow = {
   updated_at: DbTimestamp; total_rows: string;
 };
 
-export async function getFreightReport(filters: z.input<typeof freightFiltersSchema> = {}): Promise<FreightReport> {
+export async function getFreightReport(filters: FilterInput<typeof freightFiltersSchema> = {}): Promise<FreightReport> {
   const f = freightFiltersSchema.parse(filters);
   const like = f.q ? `%${f.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
   return withOrdersRead("reconciliation.view", async (tx) => {

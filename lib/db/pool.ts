@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 
+import { unwrapQueryError } from "./query-error";
 import * as schema from "./schema";
 
 /**
@@ -81,6 +82,15 @@ export function assertSafePoolRole(): Promise<void> {
 export type DbClient = PostgresJsDatabase<typeof schema>;
 export type DbTx = Parameters<Parameters<DbClient["transaction"]>[0]>[0];
 
+/** The only way into Drizzle here: failures leave as the driver error, never with SQL or parameters attached. */
+async function runTransaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
+  try {
+    return await getDb().transaction(fn);
+  } catch (err) {
+    throw unwrapQueryError(err);
+  }
+}
+
 /** A transaction that has not entered a tenant context yet (still `app_login`). */
 export type LoginTx = DbTx;
 
@@ -126,7 +136,7 @@ export async function withVerifiedTenant<T>(
   fn: (tx: DbTx) => Promise<T>
 ): Promise<T> {
   await assertSafePoolRole();
-  return getDb().transaction(async (tx) => {
+  return runTransaction(async (tx) => {
     await enterTenantContext(tx, accessToken, tenantId);
     return fn(tx);
   });
@@ -144,7 +154,7 @@ export async function withSessionTenant<T>(session: TenantTxSession, fn: (tx: Db
   const { accessToken, tenantId, impersonationHash } = session;
   if (!impersonationHash) return withVerifiedTenant(accessToken, tenantId, fn);
   await assertSafePoolRole();
-  return getDb().transaction(async (tx) => {
+  return runTransaction(async (tx) => {
     await tx.execute(sql`select app.set_impersonation_context_jwt(${accessToken}, ${tenantId}::uuid, ${impersonationHash})`);
     await enterRuntimeRole(tx);
     return fn(tx);
@@ -158,7 +168,7 @@ export async function withSessionTenant<T>(session: TenantTxSession, fn: (tx: Db
  */
 export async function withPlatformTransaction<T>(accessToken: string, fn: (tx: DbTx) => Promise<T>): Promise<T> {
   await assertSafePoolRole();
-  return getDb().transaction(async (tx) => {
+  return runTransaction(async (tx) => {
     await tx.execute(sql`select app.set_platform_context_jwt(${accessToken})`);
     await setTimeouts(tx);
     return fn(tx);
@@ -172,7 +182,7 @@ export async function withPlatformTransaction<T>(accessToken: string, fn: (tx: D
  */
 export async function withLoginTransaction<T>(fn: (tx: LoginTx) => Promise<T>): Promise<T> {
   await assertSafePoolRole();
-  return getDb().transaction(async (tx) => fn(tx as LoginTx));
+  return runTransaction(async (tx) => fn(tx as LoginTx));
 }
 
 export type BootstrapRow = {

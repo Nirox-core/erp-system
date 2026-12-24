@@ -44,7 +44,7 @@ const optionalText = (max: number) =>
     .transform((v) => (v ? v : null));
 
 const emptyToNull = <T extends z.ZodTypeAny>(schema: T) =>
-  z.preprocess((v) => (v === "" || v === undefined ? null : v), schema.nullable());
+  z.preprocess((v) => (v === "" || v === undefined ? null : v), schema.nullable()).prefault(null);
 
 export const skuSchema = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/, "invalid_sku");
 
@@ -62,7 +62,7 @@ const bundleQuantitySchema = z
   .refine((v) => Number(v) >= 1 && Number(v) <= BUNDLE_MAX_COMPONENT_QTY, "bundle_quantity");
 
 const bundleItemSchema = z.object({
-  componentProductId: z.string().uuid(),
+  componentProductId: z.guid(),
   quantity: bundleQuantitySchema,
 });
 
@@ -87,9 +87,9 @@ const productFields = {
   dimensionUnit: z.enum(DIMENSION_UNITS).default("cm"),
   hsnSac: emptyToNull(z.string().trim().regex(/^[0-9]{2,8}$/, "invalid_hsn_sac")),
   taxCode: emptyToNull(z.string().trim().regex(/^[A-Za-z0-9._ -]{1,40}$/)),
-  taxProfileId: emptyToNull(z.string().uuid()),
+  taxProfileId: emptyToNull(z.guid()),
   reorderPoint: z.coerce.number().int().min(0).max(1_000_000_000).default(0),
-  variantOf: emptyToNull(z.string().uuid()),
+  variantOf: emptyToNull(z.guid()),
   variantAttributes: variantAttributesSchema,
   trackInventory: z.boolean().default(true),
 };
@@ -132,7 +132,7 @@ export const productCreateSchema = z
 
 export const productUpdateSchema = z
   .object({
-    productId: z.string().uuid(),
+    productId: z.guid(),
     /** updated_at the form was loaded with (required); a mismatch returns `stale` instead of overwriting. */
     expectedUpdatedAt: z.string().datetime({ offset: true }),
     ...productFields,
@@ -140,13 +140,13 @@ export const productUpdateSchema = z
   .superRefine(checkBarcode);
 
 export const productDeleteSchema = z.object({
-  productId: z.string().uuid(),
+  productId: z.guid(),
   expectedUpdatedAt: z.string().datetime({ offset: true }),
 });
 
 export const bundleItemsSchema = z
   .object({
-    bundleProductId: z.string().uuid(),
+    bundleProductId: z.guid(),
     items: z.array(bundleItemSchema).min(1).max(BUNDLE_MAX_COMPONENTS),
   })
   .superRefine((value, ctx) => {
@@ -160,13 +160,13 @@ export const bundleItemsSchema = z
   });
 
 export const productImageRemoveSchema = z.object({
-  productId: z.string().uuid(),
-  imageId: z.string().uuid(),
+  productId: z.guid(),
+  imageId: z.guid(),
 });
 
 export const productImageOrderSchema = z.object({
-  productId: z.string().uuid(),
-  imageIds: z.array(z.string().uuid()).min(1).max(8),
+  productId: z.guid(),
+  imageIds: z.array(z.guid()).min(1).max(8),
 });
 
 // ---------------------------------------------------------------------------
@@ -180,7 +180,7 @@ const addressSchema = z
     postalCode: optionalText(20),
     countryCode: emptyToNull(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/)),
   })
-  .default({});
+  .prefault({});
 
 export const warehouseCreateSchema = z.object({
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9-]{1,19}$/),
@@ -190,20 +190,20 @@ export const warehouseCreateSchema = z.object({
 });
 
 export const warehouseUpdateSchema = z.object({
-  warehouseId: z.string().uuid(),
+  warehouseId: z.guid(),
   name: z.string().trim().min(2).max(80),
   isRetailStore: z.boolean(),
   address: addressSchema,
 });
 
 export const binCreateSchema = z.object({
-  warehouseId: z.string().uuid(),
+  warehouseId: z.guid(),
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9._-]{0,31}$/),
   name: optionalText(80),
 });
 
 export const binUpdateSchema = z.object({
-  binId: z.string().uuid(),
+  binId: z.guid(),
   name: optionalText(80),
   isActive: z.boolean(),
 });
@@ -216,8 +216,8 @@ const notesSchema = optionalText(1000);
 
 export const stockAdjustSchema = z
   .object({
-    warehouseId: z.string().uuid(),
-    productId: z.string().uuid(),
+    warehouseId: z.guid(),
+    productId: z.guid(),
     bucket: z.enum(["available", "damaged"]).default("available"),
     movementType: z.enum(["opening", "receipt", "adjustment"]),
     quantityDelta: quantityDeltaSchema,
@@ -240,8 +240,8 @@ export const stockAdjustSchema = z
 
 export const stockMoveBucketSchema = z
   .object({
-    warehouseId: z.string().uuid(),
-    productId: z.string().uuid(),
+    warehouseId: z.guid(),
+    productId: z.guid(),
     fromBucket: z.enum(["available", "damaged"]),
     toBucket: z.enum(["available", "damaged"]),
     quantity: quantitySchema,
@@ -253,9 +253,9 @@ export const stockMoveBucketSchema = z
 
 export const stockTransferDispatchSchema = z
   .object({
-    fromWarehouseId: z.string().uuid(),
-    toWarehouseId: z.string().uuid(),
-    productId: z.string().uuid(),
+    fromWarehouseId: z.guid(),
+    toWarehouseId: z.guid(),
+    productId: z.guid(),
     quantity: quantitySchema,
     notes: notesSchema,
     idempotencyKey: idempotencyKeySchema,
@@ -264,7 +264,7 @@ export const stockTransferDispatchSchema = z
 
 export const stockTransferReceiveSchema = z
   .object({
-    transferId: z.string().uuid(),
+    transferId: z.guid(),
     damagedQuantity: nonNegativeQuantitySchema.default("0"),
     /** Units that never arrived (written off; booked nowhere). A note is required. */
     lostQuantity: nonNegativeQuantitySchema.default("0"),
@@ -278,7 +278,7 @@ export const stockTransferReceiveSchema = z
   });
 
 export const stockTransferCancelSchema = z.object({
-  transferId: z.string().uuid(),
+  transferId: z.guid(),
   reason: reasonSchema,
   idempotencyKey: idempotencyKeySchema,
 });
@@ -291,8 +291,8 @@ export const RETURN_REFERENCE_TYPES = ["order", "rma", "manual"] as const;
  */
 export const stockReturnSchema = z
   .object({
-    warehouseId: z.string().uuid(),
-    productId: z.string().uuid(),
+    warehouseId: z.guid(),
+    productId: z.guid(),
     quantity: quantitySchema,
     condition: z.enum(["resellable", "damaged"]),
     referenceType: emptyToNull(z.enum(RETURN_REFERENCE_TYPES)),
@@ -315,12 +315,12 @@ export const stockReturnSchema = z
   });
 
 export const stockReorderSchema = z.object({
-  warehouseId: z.string().uuid(),
-  productId: z.string().uuid(),
+  warehouseId: z.guid(),
+  productId: z.guid(),
   /** null = fall back to the product's default reorder point. */
   reorderPoint: emptyToNull(nonNegativeQuantitySchema),
   reorderQty: emptyToNull(quantitySchema),
-  binId: emptyToNull(z.string().uuid()),
+  binId: emptyToNull(z.guid()),
 });
 
 // ---------------------------------------------------------------------------
@@ -345,16 +345,16 @@ export const productListFiltersSchema = z.object({
 
 export const stockLevelFiltersSchema = z.object({
   q: z.string().trim().max(200).optional(),
-  warehouseId: z.string().uuid().optional(),
+  warehouseId: z.guid().optional(),
   lowStockOnly: flagSchema,
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
 });
 
 export const ledgerFiltersSchema = z.object({
-  productId: z.string().uuid().optional(),
-  warehouseId: z.string().uuid().optional(),
-  transferId: z.string().uuid().optional(),
+  productId: z.guid().optional(),
+  warehouseId: z.guid().optional(),
+  transferId: z.guid().optional(),
   /** Keyset cursor: ledger seq of the last row on the previous page. */
   beforeSeq: z.string().regex(/^\d{1,18}$/).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
@@ -362,13 +362,13 @@ export const ledgerFiltersSchema = z.object({
 
 export const transferListFiltersSchema = z.object({
   status: z.enum(["in_transit", "received", "cancelled"]).optional(),
-  warehouseId: z.string().uuid().optional(),
+  warehouseId: z.guid().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
 export const alertListFiltersSchema = z.object({
   status: z.enum(["open", "resolved"]).default("open"),
-  warehouseId: z.string().uuid().optional(),
+  warehouseId: z.guid().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(100),
 });
 

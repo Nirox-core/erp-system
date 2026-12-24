@@ -21,7 +21,7 @@ const uniqueList = <T extends z.ZodTypeAny>(item: T, max: number) =>
 
 export const preferencesSchema = z
   .object({
-    mutedChannels: z.record(eventType, uniqueList(channel, NOTIFICATION_CHANNELS.length)).default({}),
+    mutedChannels: z.partialRecord(eventType, uniqueList(channel, NOTIFICATION_CHANNELS.length)).default({}),
     chimeEnabled: z.boolean(),
     toastEnabled: z.boolean(),
     phoneE164: z.string().trim().regex(/^\+[1-9]\d{6,14}$/, "Use international format, e.g. +919876543210.").nullable(),
@@ -64,15 +64,15 @@ export const settingsSchema = z
 export const channelSaveSchema = z
   .object({
     /** Omitted = add a channel; present = edit that config (stale tabs refused). */
-    configId: z.string().uuid().optional(),
+    configId: z.guid().optional(),
     expectedUpdatedAt: isoTimestamp.optional(),
     channel,
     provider: z.enum(allProviders),
     mode: z.enum(["sandbox", "live"]),
     displayName: z.string().trim().min(1).max(80).regex(/^[\x20-\x7e]+$/).nullable().default(null),
-    target: z.record(z.union([z.string().max(500), z.number()])).default({}),
+    target: z.record(z.string(), z.union([z.string().max(500), z.number()])).default({}),
     /** Live only. Omitted on edit = keep the stored (encrypted) secret. */
-    secrets: z.record(z.string().max(1024)).optional(),
+    secrets: z.record(z.string(), z.string().max(1024)).optional(),
   })
   .strict()
   .superRefine((v, ctx) => {
@@ -86,7 +86,7 @@ export const channelSaveSchema = z
     if (v.mode === "live" && !v.configId && !v.secrets) ctx.addIssue({ code: "custom", path: ["secrets"], message: "Required." });
   });
 
-export const channelRefSchema = z.object({ configId: z.string().uuid(), expectedUpdatedAt: isoTimestamp }).strict();
+export const channelRefSchema = z.object({ configId: z.guid(), expectedUpdatedAt: isoTimestamp }).strict();
 
 export const channelStatusSchema = channelRefSchema.extend({ status: z.enum(["active", "disabled"]) }).strict();
 
@@ -103,11 +103,11 @@ export const pushSubscribeSchema = z
   })
   .strict();
 
-export const pushUnsubscribeSchema = z.object({ subscriptionId: z.string().uuid() }).strict();
+export const pushUnsubscribeSchema = z.object({ subscriptionId: z.guid() }).strict();
 
 export const webhookSecretSchema = z
   .object({
-    connectionId: z.string().uuid(),
+    connectionId: z.guid(),
     /** Shopify signs with the key shown in its admin: paste it. Omitted = generate one (Flipkart / WooCommerce). */
     secret: z.string().trim().min(32).max(200).regex(/^[\x21-\x7e]+$/, "Invalid secret format.").optional(),
   })

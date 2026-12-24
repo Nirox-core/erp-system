@@ -20,7 +20,7 @@ export default async function ForecastPage({ searchParams }: { searchParams: Pro
   const t = await getTranslations("ai");
   const { run: raw } = await searchParams;
   const requested = (Array.isArray(raw) ? raw[0] : raw) || undefined;
-  if (requested && !z.string().uuid().safeParse(requested).success) return <Alert variant="destructive">{t("forecast.runNotFound")}</Alert>;
+  if (requested && !z.guid().safeParse(requested).success) return <Alert variant="destructive">{t("forecast.runNotFound")}</Alert>;
 
   const canCreatePo = can(session.role, "procurement.manage");
   try {

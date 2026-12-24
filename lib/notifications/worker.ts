@@ -32,7 +32,7 @@ import { checkPushEndpoint } from "@/lib/notifications/ssrf";
 const SEND_TIMEOUT_MS = 10_000;
 
 const recipientSchema = z
-  .object({ user_id: z.string().uuid().optional(), email: z.string().email().max(320).nullish(), phone: z.string().regex(/^\+[1-9]\d{6,14}$/).nullish() })
+  .object({ user_id: z.guid().optional(), email: z.string().email().max(320).nullish(), phone: z.string().regex(/^\+[1-9]\d{6,14}$/).nullish() })
   .passthrough();
 
 type FinishOutcome = { ok: boolean; sandbox?: boolean; retryable?: boolean; error_code?: string; response?: Record<string, unknown>; duration_ms?: number };

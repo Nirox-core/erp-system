@@ -53,7 +53,6 @@
 - [Due: Launch] [From: Phase 4 Part 1] Per-tenant fairness in `app.sync_claim_jobs` (round-robin / per-tenant cap) and channel rate-limit budgets.
 - [Due: Launch] [From: Phase 4 Part 1] Retention/partitioning for `sync_logs` and terminal `sync_jobs` rows.
 - [Due: Launch] [From: Phase 4 Part 1] Background re-wrap of `credentials_ciphertext` to the current key version after `CREDENTIALS_ENCRYPTION_KEY` rotation.
-- [Due: Launch] [From: Pre-launch A] `.env.example` still holds the old Phase 1 list because a permission rule (`Read(./.env*)`) keeps the agent from writing it: copy `docs/env-example.txt` over it and delete the copy.
 - [Due: Launch] [From: Phase 4 Part 1] Schedule the cron that calls `POST /api/sync/worker`.
 - [Due: Launch] [From: Phase 4 Part 3] KNOWN BOUNDARY: client-bundle secret scan of `.next/static` was not run (reading `.next/**` is denied in this environment); only the source boundary was checked (no `NEXT_PUBLIC_` secrets, `server-only` on credential/worker/DB modules). Run `grep` for env names / `aes-256-gcm` in the built client chunks in CI.
 - [Due: Launch] [From: Phase 4 Part 3] Live adapters: make `createListing` idempotent by `externalSku` (a job retried after a lost lease must not create a second listing).
@@ -159,7 +158,10 @@
 - [Due: Launch] [From: Phase 9 Part 1] Live AI sends SKU, customer and quote names from query results to the chosen provider; name it in the privacy policy / DPA and add a per-workspace opt-out.
 - [Due: Launch] [From: Phase 9 Part 1] AI wording is English only; pass the user's locale to the prompts and the computed texts.
 - [Due: Launch] [From: Phase 9 Part 1] Scheduled digests are daily and computed only; add a weekly schedule and per-workspace opt-in for AI wording if merchants want it.
-- [Due: Launch] [From: Phase 9 Part 1] `npm audit` reports 3 high findings in existing dependencies (`drizzle-orm` <0.45.2 identifier escaping, `zod` <4.6.6 memory use on oversized collections, `postcss` inside `next` 15); each fix is a breaking upgrade, so do them as their own task.
+- [Due: Launch] [From: Dependency upgrade] `npm audit` still lists 4 moderate, dev-only findings (`drizzle-kit` -> `@esbuild-kit/*` -> `esbuild` <=0.24.2, dev-server only, never deployed); no stable `drizzle-kit` drops that chain yet, so recheck on its next release.
+- [Due: Launch] [From: Dependency upgrade] Rename `middleware.ts` to `proxy.ts`: Next 16 still runs it but prints a deprecation notice. The proxy runs on Node.js instead of Edge, so re-test session refresh and redirects.
+- [Due: Launch] [From: Dependency upgrade] Fix the 43 React Compiler lint warnings from `eslint-config-next` 16 (`set-state-in-effect`, `error-boundaries`, `purity`, `preserve-manual-memoization`), then remove the `warn` overrides in `eslint.config.mjs`.
+- [Due: Launch] [From: Dependency upgrade] In one 208-test Playwright run on Next 16 with under 200 MB free RAM, 4 tests stalled or timed out (2 on page load / sign-in for 60-90 s); all passed on rerun and the cause was not found. Repeat the full suite on a machine with more memory and investigate if it recurs.
 - [Due: Launch] [From: Phase 9 Part 1] The older integration suites do not call `wakeDatabase` before warming their pools, so they can still fail with CONNECT_TIMEOUT on Windows Docker when memory is short.
 - [Due: Launch] [From: Phase 9] Listings have no fields for the AI bullets, description and search terms, so the wizard only offers to copy them; store them with the listing draft and send them on publish.
 - [Due: Launch] [From: Phase 9] A forecast, listing draft or bill scan whose reply is lost is charged but cannot be shown again by its request key (only Copilot answers replay; a forecast is still in "Past forecasts"). Add a re-fetch by request key.

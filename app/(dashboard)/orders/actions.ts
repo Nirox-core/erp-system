@@ -253,10 +253,10 @@ const emptyToNull = (value: unknown) => (value === "" || value === undefined ? n
 const previewSchema = z
   .object({
     surface: z.enum(["pos", "order"]),
-    registerId: z.preprocess(emptyToNull, z.string().uuid().nullable()),
+    registerId: z.preprocess(emptyToNull, z.guid().nullable()),
     currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/).optional(),
-    taxProfileId: z.preprocess(emptyToNull, z.string().uuid().nullable()),
-    b2bAccountId: z.preprocess(emptyToNull, z.string().uuid().nullable()),
+    taxProfileId: z.preprocess(emptyToNull, z.guid().nullable()),
+    b2bAccountId: z.preprocess(emptyToNull, z.guid().nullable()),
     placeOfSupply: z.preprocess(
       emptyToNull,
       z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{1,10}$/).nullable()

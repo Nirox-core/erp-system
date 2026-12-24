@@ -30,7 +30,7 @@ export default async function AdminTenantsPage({
   const [list, plans] = await Promise.all([listPlatformTenants(filters), listPlatformPlans()]);
 
   const tenantId = one(raw.tenantId);
-  if (tenantId && !z.string().uuid().safeParse(tenantId).success) {
+  if (tenantId && !z.guid().safeParse(tenantId).success) {
     return <Alert variant="destructive">{t("notFound")}</Alert>;
   }
   const tenant = tenantId

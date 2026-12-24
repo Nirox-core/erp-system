@@ -29,7 +29,7 @@ export type QuoteStatus = (typeof QUOTE_STATUSES)[number];
 export type QuoteConvertTarget = (typeof QUOTE_CONVERT_TARGETS)[number];
 export type QuoteTransition = (typeof QUOTE_TRANSITIONS)[number];
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const iso = z.string().datetime({ offset: true });
 const date = z
   .string()
@@ -40,7 +40,7 @@ const date = z
   }, "invalid_date");
 const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, "invalid_currency");
 const nullable = <T extends z.ZodTypeAny>(schema: T) =>
-  z.preprocess((v) => (v === "" || v === undefined ? null : v), schema.nullable());
+  z.preprocess((v) => (v === "" || v === undefined ? null : v), schema.nullable()).prefault(null);
 const optionalText = (max: number) =>
   z
     .string()

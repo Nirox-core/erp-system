@@ -27,7 +27,7 @@ export default async function PriceListsPage({
   const raw = await searchParams;
   const listId = optional(raw.list);
   const openNew = optional(raw.new) === "1";
-  if (listId && !z.string().uuid().safeParse(listId).success) return <Alert variant="destructive">{t("notFound")}</Alert>;
+  if (listId && !z.guid().safeParse(listId).success) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
   let catalog;
   try {

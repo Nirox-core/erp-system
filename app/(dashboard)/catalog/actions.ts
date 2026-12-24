@@ -340,7 +340,7 @@ export async function uploadProductImageAction(
   if (!guard.ok) return guard.failure;
   const { session } = guard;
 
-  const productId = z.string().uuid().safeParse(formData.get("productId"));
+  const productId = z.guid().safeParse(formData.get("productId"));
   if (!productId.success) return invalidInput(productId.error);
   const file = formData.get("image");
   if (!(file instanceof File) || file.size === 0) {
@@ -688,7 +688,7 @@ const productSearchSchema = z.object({
   q: z.string().trim().min(1).max(80),
   warehouseId: z.preprocess(
     (value) => (value === "" || value === undefined ? undefined : value),
-    z.string().uuid().optional()
+    z.guid().optional()
   ),
 });
 
@@ -741,7 +741,7 @@ const lookupSchema = z.object({
   code: z.string().trim().min(1).max(128),
   warehouseId: z.preprocess(
     (value) => (value === "" || value === undefined ? undefined : value),
-    z.string().uuid().optional()
+    z.guid().optional()
   ),
 });
 

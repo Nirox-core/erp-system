@@ -18,7 +18,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ orderId: st
   const guard = await guardRoute("orders.documents", "orders.documents");
   if (!guard.ok) return guard.response;
   const params = await ctx.params;
-  const id = z.string().uuid().safeParse(params.orderId);
+  const id = z.guid().safeParse(params.orderId);
   const kind = orderDocumentSchema.safeParse({ kind: params.kind });
   const query = documentRenderSchema.safeParse(Object.fromEntries(new URL(request.url).searchParams));
   if (!id.success || !kind.success || !query.success) return textResponse(400, "Bad request");

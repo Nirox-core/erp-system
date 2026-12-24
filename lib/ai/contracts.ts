@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import type { AiJsonSchema } from "../../adapters/ai/types.ts";
 
-export type AiContract<T> = { name: string; schema: AiJsonSchema; parse: z.ZodType<T, z.ZodTypeDef, unknown> };
+export type AiContract<T> = { name: string; schema: AiJsonSchema; parse: z.ZodType<T, unknown> };
 
 const S = { type: "string" };
 const SN = { type: ["string", "null"] };

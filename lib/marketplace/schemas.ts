@@ -15,14 +15,14 @@ export { idempotencyKeySchema };
 
 export const connectorIdSchema = z.enum(CONNECTOR_IDS as [ConnectorId, ...ConnectorId[]]);
 export const regionSchema = z.enum(MARKETPLACE_REGIONS);
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const channelQty = z.coerce.number().int().min(0).max(1_000_000);
 const channelCap = z.coerce.number().int().min(1).max(1_000_000);
 const displayName = z.string().trim().min(1).max(80).regex(/^[\x20-\x7e\u00a0-\uffff]+$/, "invalid_text");
 const optionalIso = z.string().datetime({ offset: true }).optional();
 
 /** Raw credential values; validated per connector in `parseConnectorCredentials`. */
-export const credentialValuesSchema = z.record(z.string().max(4096)).refine((v) => Object.keys(v).length <= 10, "too_many_fields");
+export const credentialValuesSchema = z.record(z.string(), z.string().max(4096)).refine((v) => Object.keys(v).length <= 10, "too_many_fields");
 
 export function parseConnectorCredentials(
   connectorId: ConnectorId,
@@ -111,7 +111,7 @@ export const skuMappingDeleteSchema = z.object({ mappingId: uuid });
 
 /** Channel-specific compliance attributes (shape only; per-connector rules in compliance.ts). */
 export const listingAttributesSchema = z
-  .record(z.union([z.string().max(500), z.number().finite(), z.boolean(), z.null()]))
+  .record(z.string(), z.union([z.string().max(500), z.number().finite(), z.boolean(), z.null()]))
   .refine((v) => Object.keys(v).length <= 40, "too_many_attributes")
   .refine((v) => Object.keys(v).every((k) => /^[A-Za-z][A-Za-z0-9_]{0,59}$/.test(k)), "invalid_attribute_key")
   .default({});

@@ -44,7 +44,7 @@ const dec = z.string().regex(/^-?\d+(\.\d+)?$/);
 const nullableDec = dec.nullable();
 
 const productSchema = z.object({
-  id: z.string().uuid(),
+  id: z.guid(),
   sku: z.string(),
   name: z.string(),
   description: z.string().nullable(),
@@ -67,9 +67,9 @@ const productSchema = z.object({
 });
 
 const contextSchema = z.object({
-  job: z.object({ id: z.string().uuid(), tenant_id: z.string().uuid(), job_type: z.string() }),
+  job: z.object({ id: z.guid(), tenant_id: z.guid(), job_type: z.string() }),
   connection: z.object({
-    id: z.string().uuid(),
+    id: z.guid(),
     channel: z.string(),
     region: z.string(),
     sandbox: z.boolean(),
@@ -81,7 +81,7 @@ const contextSchema = z.object({
   }),
   order: z
     .object({
-      id: z.string().uuid(),
+      id: z.guid(),
       external_order_id: z.string().nullable(),
       status: z.string(),
       external_status: z.string().nullable(),
@@ -99,13 +99,13 @@ const contextSchema = z.object({
     .optional(),
   listing: z
     .object({
-      id: z.string().uuid(),
+      id: z.guid(),
       status: z.string(),
       title: z.string().nullable(),
       selling_price: nullableDec,
       mrp: nullableDec,
       currency: z.string().nullable(),
-      attributes: z.record(z.unknown()),
+      attributes: z.record(z.string(), z.unknown()),
       external_listing_id: z.string().nullable(),
       external_sku: z.string(),
       buffer_stock: z.number().int().min(0),

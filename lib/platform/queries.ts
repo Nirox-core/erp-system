@@ -6,6 +6,7 @@ import type { z } from "zod";
 
 import { requirePlatformAdmin } from "@/lib/auth/guards";
 import { rpcDto } from "@/lib/db/json";
+import type { FilterInput } from "@/lib/filter-input";
 import { withPlatformTransaction } from "@/lib/db/pool";
 
 import type {
@@ -39,7 +40,7 @@ const offset = (p: { page: number; pageSize: number }) => (p.page - 1) * p.pageS
 
 export const getPlatformKpis = cache((): Promise<PlatformKpis> => platformRead("admin.kpis", sql`app.rpc_admin_kpis()`));
 
-export async function listPlatformTenants(filters: z.input<typeof tenantFiltersSchema> = {}): Promise<Paged<PlatformTenantRow>> {
+export async function listPlatformTenants(filters: FilterInput<typeof tenantFiltersSchema> = {}): Promise<Paged<PlatformTenantRow>> {
   const f = tenantFiltersSchema.parse(filters);
   return platformRead("admin.tenants", sql`app.rpc_admin_tenants(${f.q ?? null}, ${f.state ?? null}, ${f.plan ?? null}, ${f.pageSize}::int, ${offset(f)}::int)`);
 }

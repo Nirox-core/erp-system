@@ -58,7 +58,7 @@ export default async function ProcurementPage({
   }
 
   const poId = one(raw.poId);
-  if (poId && !z.string().uuid().safeParse(poId).success) {
+  if (poId && !z.guid().safeParse(poId).success) {
     return <Alert variant="destructive">{t("notFound")}</Alert>;
   }
 

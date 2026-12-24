@@ -1,7 +1,7 @@
 /** Super-admin control plane inputs. Client-safe. Every mutation needs a reason (audited). */
 import { z } from "zod";
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 export const reasonSchema = z.string().trim().min(5, "reason_required").max(500);
 export const QUOTA_METRICS = ["skus", "monthly_orders", "warehouses", "channels", "pos_registers", "seats", "metered_messages", "ai_credits"] as const;
 export const TENANT_STATES = ["active", "past_due", "trialing", "trial_expired", "suspended", "canceled", "none"] as const;
@@ -38,14 +38,14 @@ export const featureFlagSchema = z
 export const requeueSchema = z.object({ kind: z.enum(["sync_job", "notification"]), id: uuid, reason: reasonSchema }).strict();
 export const impersonationStartSchema = z.object({ tenantId: uuid, reason: reasonSchema }).strict();
 
-const page = { page: z.coerce.number().int().min(1).max(10_000).catch(1), pageSize: z.coerce.number().int().min(1).max(100).catch(25) };
+const page = { page: z.coerce.number().int().min(1).max(10_000).default(1).catch(1), pageSize: z.coerce.number().int().min(1).max(100).default(25).catch(25) };
 export const tenantFiltersSchema = z.object({
   q: z.string().trim().max(120).optional().catch(undefined),
   state: z.enum(TENANT_STATES).optional().catch(undefined),
   plan: z.string().regex(/^[a-z0-9_-]{1,60}$/).optional().catch(undefined),
   ...page,
 });
-export const failureFiltersSchema = z.object({ kind: z.enum(FAILURE_KINDS).catch("sync_job"), tenantId: uuid.optional().catch(undefined), ...page });
+export const failureFiltersSchema = z.object({ kind: z.enum(FAILURE_KINDS).default("sync_job").catch("sync_job"), tenantId: uuid.optional().catch(undefined), ...page });
 export const platformAuditFiltersSchema = z.object({
   tenantId: uuid.optional().catch(undefined),
   actionPrefix: z.string().regex(/^[a-z_.]{1,60}$/).optional().catch(undefined),

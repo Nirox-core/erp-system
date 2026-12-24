@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 export async function GET(_request: Request, ctx: { params: Promise<{ quotationId: string }> }): Promise<Response> {
   const guard = await guardRoute("quotes.view", "quotes.pdf");
   if (!guard.ok) return guard.response;
-  const id = z.string().uuid().safeParse((await ctx.params).quotationId);
+  const id = z.guid().safeParse((await ctx.params).quotationId);
   if (!id.success) return textResponse(400, "Bad request");
   const { session } = guard;
   const loaded = await withSessionTenant(session, async (tx) => {

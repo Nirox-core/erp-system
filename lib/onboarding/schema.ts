@@ -54,7 +54,7 @@ export const TAX_REGIMES = [
 const optionalText = (max: number) => z.string().trim().max(max).optional().or(z.literal(""));
 
 export const onboardingSchema = z.object({
-  idempotencyKey: z.string().uuid(),
+  idempotencyKey: z.guid(),
   // Step 1 — business profile & country
   businessName: z.string().trim().min(2).max(120),
   legalName: optionalText(200),

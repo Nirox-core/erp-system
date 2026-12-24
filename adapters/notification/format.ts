@@ -9,7 +9,7 @@ import { NOTIFICATION_EVENT_TYPES, NOTIFICATION_SEVERITIES, isSafeDeepLink } fro
 import type { OutboundMessage } from "./types.ts";
 
 const jobMessage = z.object({
-  notification_id: z.string().uuid(),
+  notification_id: z.guid(),
   event_type: z.enum(NOTIFICATION_EVENT_TYPES),
   severity: z.enum(NOTIFICATION_SEVERITIES),
   title: z.string().min(1).max(200),

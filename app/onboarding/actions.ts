@@ -101,7 +101,7 @@ export async function completeOnboardingAction(input: OnboardingInput): Promise<
   redirect("/dashboard");
 }
 
-const acceptSchema = z.object({ invitationId: z.string().uuid() });
+const acceptSchema = z.object({ invitationId: z.guid() });
 
 export async function acceptInvitationAction(input: { invitationId: string }): Promise<ActionFailure> {
   const auth = await requireSignedIn("/onboarding#invitations");

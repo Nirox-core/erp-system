@@ -42,7 +42,7 @@ export default async function FreightPage({
   }
 
   const freightId = one(raw.freightId);
-  if (freightId && !z.string().uuid().safeParse(freightId).success) {
+  if (freightId && !z.guid().safeParse(freightId).success) {
     return <Alert variant="destructive">{t("notFound")}</Alert>;
   }
   const selected = freightId ? report.page.rows.find((r) => r.id === freightId) ?? null : null;
