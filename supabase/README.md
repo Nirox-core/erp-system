@@ -124,13 +124,19 @@ UPDATE app.session_policy SET idle_timeout = interval '3 hours';
 ```
 
 pg_cron calls `/api/sync/worker` and `/api/notifications/worker` every five minutes through `jobs.invoke_worker`, an
-owner-only schema. It does nothing until both values are stored, once, in the SQL editor of the live project:
+owner-only schema. The `http` extension behind it sits in `extensions`, where hosted Supabase always puts it, and may be
+executed by PUBLIC, which only Supabase could change. So 031 takes `USAGE` on `extensions` from `anon`, `authenticated`
+and `service_role`: never grant it back. The worker schedule does nothing until both values are stored, once, in the SQL editor of the live project:
 
 ```sql
 select vault.create_secret('https://<your domain>', 'worker_base_url');  -- no trailing slash
 select vault.create_secret('<SYNC_WORKER_SECRET of the app>', 'worker_bearer');
 select jobname, status, return_message, start_time from cron.job_run_details d join cron.job j using (jobid) order by start_time desc limit 10;
 ```
+
+Use the final public domain (no redirect, no Vercel login in front). To change a value later, never call `create_secret`
+again: it fails, and Postgres logs the failed statement with the secret in it. Use
+`select vault.update_secret((select id from vault.secrets where name = 'worker_bearer'), '<new secret>');`.
 
 **Backups** (`scripts/backup/`): `run.mjs` streams the live database and every uploaded file into one encrypted file,
 reads it back, and copies it to a second place. `restore-local.mjs` checks a backup, or restores it into the local

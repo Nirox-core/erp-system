@@ -7,18 +7,43 @@
 --
 -- Why the `http` extension and not pg_net: pg_net grants every database role full rights on its request queue
 -- (net.http_request_queue), and the owner cannot revoke them. Any app role, the Copilot's included, could then
--- send requests to any address and read this bearer while it is queued. `http` lives in a schema that only the
--- owner can use, and a failed call shows as a failed run.
+-- send requests to any address and read this bearer while it is queued. `http` queues nothing, and a failed call
+-- shows as a failed run.
+--
+-- Hosted Supabase always installs `http` in schema `extensions`, whatever schema is asked for, and its functions belong
+-- to supabase_admin with EXECUTE for PUBLIC. Only that owner can revoke it: REVOKE as `postgres` reports success and
+-- changes nothing. `postgres` does own the schema, so the lock is USAGE on `extensions`, which the API roles had
+-- (and dashboard_user, which cannot log in). Nothing runs as them that needs it: app.verify_access_token calls
+-- extensions.hmac as its owner.
 -- Rollback: select cron.unschedule(jobname) from cron.job where jobname like 'oms-%'; drop schema jobs cascade;
+--   drop extension http; grant usage on schema extensions to anon, authenticated, service_role;
 
 SET lock_timeout = '10s';
 
 CREATE SCHEMA jobs;
 REVOKE ALL ON SCHEMA jobs FROM PUBLIC;
-COMMENT ON SCHEMA jobs IS 'Owner-only: scheduled jobs and the HTTP client they use. Never grant USAGE to an app role.';
+COMMENT ON SCHEMA jobs IS 'Owner-only: what the scheduled jobs call. Never grant USAGE to an app role.';
 
 CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
-CREATE EXTENSION IF NOT EXISTS http WITH SCHEMA jobs;
+CREATE EXTENSION IF NOT EXISTS http WITH SCHEMA extensions;
+
+REVOKE ALL ON SCHEMA extensions FROM PUBLIC, anon, authenticated, service_role;
+COMMENT ON SCHEMA extensions IS 'Holds http, which every role may execute: never grant USAGE to an API or app role.';
+-- Second barrier, where the functions belong to `postgres`. On Supabase they do not, and this changes nothing.
+DO $$
+DECLARE
+  f regprocedure;
+BEGIN
+  FOR f IN
+    SELECT d.objid::regprocedure FROM pg_catalog.pg_depend d
+    JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid AND d.refclassid = 'pg_catalog.pg_extension'::regclass
+    WHERE e.extname = 'http' AND d.deptype = 'e' AND d.classid = 'pg_catalog.pg_proc'::regclass
+  LOOP
+    EXECUTE pg_catalog.format(
+      'REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated, service_role, app_login, app_runtime, audit_writer, sync_worker,
+         sync_runner, ledger_writer, tenant_provisioner, ai_login, ai_readonly, ai_view_owner', f);
+  END LOOP;
+END $$;
 
 -- Calls one worker route and returns the HTTP status, or null while the two secrets are not stored.
 CREATE FUNCTION jobs.invoke_worker(p_path text)
@@ -30,6 +55,7 @@ DECLARE
   v_base text;
   v_bearer text;
   v_status integer;
+  v_type text;
 BEGIN
   IF p_path IS NULL OR p_path NOT IN ('/api/sync/worker', '/api/notifications/worker') THEN
     RAISE EXCEPTION 'unknown worker path' USING ERRCODE = '22023';
@@ -47,17 +73,21 @@ BEGIN
     RAISE EXCEPTION 'worker_bearer is missing or too short';
   END IF;
 
-  PERFORM jobs.http_set_curlopt('CURLOPT_CONNECTTIMEOUT_MS', '10000');
-  PERFORM jobs.http_set_curlopt('CURLOPT_TIMEOUT_MS', '60000');
-  SELECT r.status INTO v_status
-  FROM jobs.http((
+  PERFORM extensions.http_set_curlopt('CURLOPT_CONNECTTIMEOUT_MS', '10000');
+  PERFORM extensions.http_set_curlopt('CURLOPT_TIMEOUT_MS', '60000');
+  SELECT r.status, r.content_type INTO v_status, v_type
+  FROM extensions.http((
     'POST', v_base || p_path,
-    ARRAY[jobs.http_header('authorization', 'Bearer ' || v_bearer)],
+    ARRAY[extensions.http_header('authorization', 'Bearer ' || v_bearer)],
     'application/json', '{}'
-  )::jobs.http_request) r;
+  )::extensions.http_request) r;
   -- Raised so that the run counts as failed in cron.job_run_details.
   IF v_status IS DISTINCT FROM 200 THEN
     RAISE EXCEPTION 'worker % answered with status %', p_path, v_status;
+  END IF;
+  -- Redirects are followed: a login page in front of the app also answers 200, but not with JSON.
+  IF v_type IS NULL OR v_type NOT ILIKE 'application/json%' THEN
+    RAISE EXCEPTION 'worker % did not answer itself: check that worker_base_url is the final public domain', p_path;
   END IF;
   RETURN v_status;
 END;
@@ -74,20 +104,29 @@ SELECT cron.schedule('oms-cron-history-cleanup', '40 20 * * *', $$delete from cr
 DO $$
 DECLARE
   r text;
+  s text;
 BEGIN
-  IF pg_catalog.to_regprocedure('jobs.http(jobs.http_request)') IS NULL THEN
+  IF pg_catalog.to_regprocedure('extensions.http(extensions.http_request)') IS NULL THEN
     RAISE EXCEPTION 'the http extension is installed in another schema: move it first (drop it if nothing uses it)';
   END IF;
-  FOREACH r IN ARRAY ARRAY['anon', 'authenticated', 'service_role', 'app_login', 'app_runtime', 'audit_writer', 'sync_worker',
+  IF NOT has_schema_privilege('postgres', 'extensions', 'USAGE')
+     OR NOT has_function_privilege('postgres', 'extensions.http(extensions.http_request)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'postgres, which runs the jobs, cannot use http';
+  END IF;
+  -- Without USAGE on its schema a role cannot call a function, whatever EXECUTE says.
+  FOREACH r IN ARRAY ARRAY['public', 'anon', 'authenticated', 'service_role', 'app_login', 'app_runtime', 'audit_writer', 'sync_worker',
                            'sync_runner', 'ledger_writer', 'tenant_provisioner', 'ai_login', 'ai_readonly', 'ai_view_owner']
   LOOP
-    IF has_schema_privilege(r, 'jobs', 'USAGE') OR has_schema_privilege(r, 'cron', 'USAGE') THEN
-      RAISE EXCEPTION '% can use jobs or cron', r;
-    END IF;
+    FOREACH s IN ARRAY ARRAY['jobs', 'cron', 'extensions'] LOOP
+      IF has_schema_privilege(r, s, 'USAGE') THEN
+        RAISE EXCEPTION '% can use schema %', r, s;
+      END IF;
+    END LOOP;
   END LOOP;
   -- service_role is missing here on purpose: Supabase itself lets it read Vault. The Data API does not expose that
   -- schema, so the secret key cannot reach it over the web. Never expose `vault` or add a public function that reads it.
-  FOREACH r IN ARRAY ARRAY['app_login', 'app_runtime', 'audit_writer', 'sync_worker', 'ai_login', 'ai_readonly']
+  FOREACH r IN ARRAY ARRAY['app_login', 'app_runtime', 'audit_writer', 'sync_worker', 'sync_runner', 'ledger_writer',
+                           'tenant_provisioner', 'ai_login', 'ai_readonly', 'ai_view_owner']
   LOOP
     IF has_schema_privilege(r, 'vault', 'USAGE') THEN
       RAISE EXCEPTION '% can use vault', r;

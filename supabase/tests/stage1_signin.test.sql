@@ -2,10 +2,11 @@
 -- Same style as the other suites: DO blocks raise on failure, everything is rolled back.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(5);
+SELECT plan(7);
 
 GRANT app_login TO postgres;
 GRANT service_role TO postgres;
+GRANT sync_worker, ai_login TO postgres;
 
 CREATE FUNCTION pg_temp.b64url(p bytea) RETURNS text LANGUAGE sql AS
 $$ SELECT translate(replace(encode(p, 'base64'), E'\n', ''), '+/=', '-_') $$;
@@ -234,6 +235,55 @@ BEGIN
   RESET ROLE;
 END $$;
 SELECT ok(true, 'workers are scheduled and only the owner can call out');
+
+-- `http` sits in `extensions` (as on hosted Supabase) with EXECUTE for PUBLIC. Every role is really tried on every function.
+DO $$
+DECLARE r text; f record; v_tried integer := 0;
+BEGIN
+  IF (SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'http') IS DISTINCT FROM 'extensions' THEN
+    RAISE EXCEPTION 'FAIL: http is not in schema extensions';
+  END IF;
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated', 'service_role', 'app_login', 'app_runtime', 'audit_writer', 'sync_worker',
+                           'sync_runner', 'ledger_writer', 'tenant_provisioner', 'ai_login', 'ai_readonly', 'ai_view_owner']
+  LOOP
+    FOR f IN
+      SELECT format('SELECT %I.%I(%s)', n.nspname, p.proname,
+               (SELECT string_agg(format('NULL::%I.%I', tn.nspname, t.typname), ', ' ORDER BY a.o)
+                FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY a(t, o) JOIN pg_type t ON t.oid = a.t JOIN pg_namespace tn ON tn.oid = t.typnamespace)) AS call
+      FROM pg_depend d
+      JOIN pg_extension e ON e.oid = d.refobjid AND d.refclassid = 'pg_extension'::regclass AND e.extname = 'http'
+      JOIN pg_proc p ON p.oid = d.objid AND d.classid = 'pg_proc'::regclass
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE d.deptype = 'e'
+    LOOP
+      BEGIN
+        EXECUTE format('SET LOCAL ROLE %I', r);
+        EXECUTE f.call;
+        RAISE EXCEPTION 'FAIL: % can run %', r, f.call;
+      EXCEPTION WHEN insufficient_privilege THEN  -- the rollback to here also resets the role
+        -- "permission denied to set role" has the same code, and would prove nothing.
+        IF SQLERRM <> 'permission denied for schema extensions' THEN RAISE; END IF;
+        v_tried := v_tried + 1;
+      END;
+    END LOOP;
+  END LOOP;
+  IF v_tried < 13 * 10 THEN RAISE EXCEPTION 'FAIL: only % calls were tried', v_tried; END IF;
+END $$;
+SELECT ok(true, 'no API or app role can run any http function');
+
+-- The names inside a plpgsql body are only looked up when it runs: go as far as a refused connection on this machine.
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM cron.job j WHERE j.jobname LIKE 'oms-%' AND j.active AND j.username = 'postgres') <> 4 THEN RAISE EXCEPTION 'FAIL: not all four jobs run as postgres'; END IF;
+  PERFORM vault.update_secret((SELECT id FROM vault.secrets WHERE name = 'worker_base_url'), 'https://127.0.0.1');
+  BEGIN
+    PERFORM jobs.invoke_worker('/api/sync/worker');
+    RAISE EXCEPTION 'FAIL: nothing listens there, but the call succeeded';
+  EXCEPTION WHEN internal_error THEN
+    IF SQLERRM NOT ILIKE '%connect%' THEN RAISE; END IF;
+  END;
+END $$;
+SELECT ok(true, 'postgres reaches the network through jobs.invoke_worker');
 
 SELECT * FROM finish();
 ROLLBACK;
