@@ -5,10 +5,13 @@ import { getLocale, getTranslations } from "next-intl/server";
 
 import { signOutAction } from "@/app/(auth)/actions";
 import { InvitationList } from "@/components/onboarding/invitation-list";
-import { OnboardingWizard } from "@/components/onboarding/onboarding-wizard";
+import { CreateWorkspace } from "@/components/onboarding/create-workspace";
+import { IdleSignOut } from "@/components/shell/idle-sign-out";
 import { WorkspaceSuspendedNotice } from "@/components/shell/workspace-suspended-notice";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { getServerSessionContext, IMPERSONATION_ENDED_PATH } from "@/lib/auth/server";
+import { signInPath } from "@/lib/auth/guards";
+import { getServerSessionContext, IMPERSONATION_ENDED_PATH, isEmailConfirmed } from "@/lib/auth/server";
 import { listSessionInvitations } from "@/lib/db/pool";
 import { toIso } from "@/lib/db/timestamps";
 import { formatDate } from "@/lib/format";
@@ -26,22 +29,35 @@ function countryFromAcceptLanguage(header: string | null): CountryCode {
   return "US";
 }
 
-export default async function OnboardingPage() {
+type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+/**
+ * A plain page first: an account without a workspace sees one button, and the four setup steps open only after it.
+ * The workspace switcher links here with `?create=1`, because that click was already made.
+ */
+export default async function OnboardingPage({ searchParams }: Props) {
   const session = await getServerSessionContext();
-  if (!session.userId || !session.accessToken) redirect("/sign-in?next=/onboarding");
+  if (!session.userId || !session.accessToken) redirect(await signInPath(session, "/onboarding"));
   if (session.impersonationEnded) redirect(IMPERSONATION_ENDED_PATH);
   if (session.impersonation) redirect("/dashboard");
   if (session.workspaceSuspended) {
-    return <WorkspaceSuspendedNotice />;
+    return (
+      <>
+        <WorkspaceSuspendedNotice />
+        <IdleSignOut />
+      </>
+    );
   }
 
-  const [locale, t, tCommon, tRoles, headerStore, invitationRows] = await Promise.all([
+  const [locale, t, tCommon, tRoles, headerStore, invitationRows, emailConfirmed, params] = await Promise.all([
     getLocale(),
     getTranslations("onboarding"),
     getTranslations("common"),
     getTranslations("roles"),
     headers(),
     listSessionInvitations(session.accessToken),
+    isEmailConfirmed(),
+    searchParams,
   ]);
 
   const regionNames = new Intl.DisplayNames([locale], { type: "region" });
@@ -62,8 +78,8 @@ export default async function OnboardingPage() {
     <div className="space-y-8">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
-          <h1 className="text-xl font-semibold tracking-tight">{t("title")}</h1>
-          <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
+          <h1 className="text-xl font-semibold tracking-tight">{t("welcomeTitle")}</h1>
+          {session.memberships.length === 0 ? <p className="text-sm text-muted-foreground">{t("welcomeBody")}</p> : null}
           <p className="truncate text-xs text-muted-foreground">{t("signedInAs", { email: session.email ?? "" })}</p>
         </div>
         <div className="flex gap-2">
@@ -93,11 +109,20 @@ export default async function OnboardingPage() {
         </section>
       ) : null}
 
-      <OnboardingWizard
-        countryNames={countryNames}
-        currencyNames={currencyNames}
-        defaultCountry={countryFromAcceptLanguage(headerStore.get("accept-language"))}
-      />
+      {emailConfirmed ? (
+        <CreateWorkspace
+          startOpen={params.create === "1"}
+          countryNames={countryNames}
+          currencyNames={currencyNames}
+          defaultCountry={countryFromAcceptLanguage(headerStore.get("accept-language"))}
+        />
+      ) : (
+        <Alert>
+          <h2 className="text-base font-semibold">{t("confirmEmailTitle")}</h2>
+          <p className="mt-1 text-sm">{t("confirmEmailBody", { email: session.email ?? "" })}</p>
+        </Alert>
+      )}
+      <IdleSignOut />
     </div>
   );
 }

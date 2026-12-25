@@ -19,13 +19,16 @@
 - [Due: Launch] [From: Phase 7] `lib/notifications/{surge,dedupe,quiet-hours}.ts` mirror the SQL but only unit tests import them; delete them or add a parity test against the database functions.
 - [Due: Launch] [From: Phase 7 Part 1] Verify Flipkart Order Notification signing (`X-Flipkart-Signature`, HMAC-SHA256 hex/base64) and payload fields (`eventType`, `attributes.orderId` / `orderItems[].orderId`) against the live Seller API v3 docs (`lib/notifications/marketplace-events.ts`).
 - [Due: Launch] [From: Phase 7 Part 1] Deploy the Amazon SQS relay that POSTs `ORDER_CHANGE` batches to `/api/webhooks/amazon/order-change` with `MARKETPLACE_RELAY_SECRET`, create the SP-API destination + subscription per connection, and confirm `channel_connections.external_account_ref` holds the SellerId used for routing.
-- [Due: Launch] [From: Phase 7 Part 1] Schedule `POST /api/notifications/worker` every minute (`Bearer $SYNC_WORKER_SECRET`); quiet-hours, surge-summary and retry sends only go out when it runs.
-- [Due: Launch] [From: Phase 7 Part 1] SSE per-user stream cap (4) is per server instance and the stream lives 15 min; move the cap to shared storage for multi-instance deploys and set the host's max function duration to at least the stream lifetime (or lower `MAX_LIFETIME_MS`).
+- [Due: Launch] [From: Stage 1] Live setup: store `worker_base_url` and `worker_bearer` in Supabase Vault, then confirm in `cron.job_run_details` that both `oms-*-worker` jobs succeed (migration 031 schedules them; they do nothing until then).
 - [Due: Launch] [From: Phase 7 Part 1] Retention / partitioning for `notifications`, `notification_reads`, `notification_outbox`, `notification_delivery_logs` and `marketplace_webhook_events`; add per-tenant fairness to `app.notify_claim_jobs`.
 
 ## Before / During Phase 8 (Procurement, Reconciliation & `/admin`)
 
 ## Before Public Launch / Multi-Instance Deploy
+- [Due: Launch] [From: Stage 1] KNOWN BOUNDARY: `SUPABASE_SECRET_KEY` no longer reads business tables (migration 030), but it can still administer Supabase Auth (create users, reset passwords). Move Storage to its own S3 access keys and take the secret key out of Vercel.
+- [Due: Launch] [From: Stage 1] Live setup: fill in `~/.oms-backup/backup.env`, run `node scripts/backup/run.mjs` once by hand, then `scripts/backup/register-task.ps1`; run `restore-local.mjs --replace-local` on a real backup every quarter.
+- [Due: Launch] [From: Stage 1] The inactivity limit is one row for the whole platform (`app.session_policy`, 2 hours). Add a per-workspace setting with a screen if a customer asks for another value.
+- [Due: Launch] [From: Stage 1] Signing in on a second device or browser keeps the first one signed in; `Sign out` ends all of them. Add a list of active sessions to My profile.
 - [Due: Launch] [From: Phase 6.5] Catalog import drawer: show errors first / add an errors-only toggle (only the first 50 preview rows render), and use `t.has()` for unknown error codes in import and business-profile forms.
 - [Due: Launch] [From: Phase 6.5] Category combobox a11y: label the trigger (not the hidden search input), add a clear-category option, and remove the button nested in `role=option`.
 - [Due: Launch] [From: Phase 6.5] Product create with image failures reopens in edit mode and drops the queued files; keep the created product id so per-file retry survives, and clear `uploadProgress` on failure.
@@ -53,7 +56,6 @@
 - [Due: Launch] [From: Phase 4 Part 1] Per-tenant fairness in `app.sync_claim_jobs` (round-robin / per-tenant cap) and channel rate-limit budgets.
 - [Due: Launch] [From: Phase 4 Part 1] Retention/partitioning for `sync_logs` and terminal `sync_jobs` rows.
 - [Due: Launch] [From: Phase 4 Part 1] Background re-wrap of `credentials_ciphertext` to the current key version after `CREDENTIALS_ENCRYPTION_KEY` rotation.
-- [Due: Launch] [From: Phase 4 Part 1] Schedule the cron that calls `POST /api/sync/worker`.
 - [Due: Launch] [From: Phase 4 Part 3] KNOWN BOUNDARY: client-bundle secret scan of `.next/static` was not run (reading `.next/**` is denied in this environment); only the source boundary was checked (no `NEXT_PUBLIC_` secrets, `server-only` on credential/worker/DB modules). Run `grep` for env names / `aes-256-gcm` in the built client chunks in CI.
 - [Due: Launch] [From: Phase 4 Part 3] Live adapters: make `createListing` idempotent by `externalSku` (a job retried after a lost lease must not create a second listing).
 - [Due: Launch] [From: Phase 4 Part 3] Allow tenant hard-delete/purge past the `sync_logs` immutability trigger; reject `external_sku` changes while a non-draft listing exists; store the idempotency key on coalesced manual `inventory_push` so double-clicks write one audit row.

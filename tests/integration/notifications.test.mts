@@ -6,7 +6,7 @@
  *   - surge batching, Quiet Hours deferral and metered WhatsApp quota exhaustion,
  *   - signed marketplace webhooks (valid / invalid), the Amazon relay route, SSRF rejection,
  *   - role-scoped visibility (warehouse money-stripped, sales rep assigned-only, viewer / warehouse
- *     refused on the manager surfaces) and the SSE route's auth + per-user stream cap.
+ *     refused on the manager surfaces) and the alert poll route.
  * Mutates Tenant #1 (local only; `npm run test:db` resets) and restores the settings it touches.
  */
 import assert from "node:assert/strict";
@@ -14,6 +14,8 @@ import { randomUUID } from "node:crypto";
 import { after, before, describe, it, mock } from "node:test";
 
 import postgres from "postgres";
+
+import type { AlertPollBody } from "@/lib/notifications/alert-poll";
 
 import { CookieJar, RedirectSignal, requestState, signInJar } from "./helpers.mts";
 
@@ -57,7 +59,7 @@ const catalogQueries = await import("@/lib/catalog/queries");
 const marketplace = await import("@/lib/marketplace/queries");
 const { runNotificationWorker } = await import("@/lib/notifications/worker");
 const { signBase64Hmac } = await import("@/lib/notifications/marketplace-events");
-const streamRoute = await import("@/app/api/notifications/stream/route");
+const pollRoute = await import("@/app/api/notifications/poll/route");
 const flipkartRoute = await import("@/app/api/webhooks/marketplace/[channel]/[connectionId]/route");
 const amazonRoute = await import("@/app/api/webhooks/amazon/order-change/route");
 const workerRoute = await import("@/app/api/notifications/worker/route");
@@ -525,45 +527,36 @@ describe("phase 7 live alerts (real sessions, real DB)", () => {
     assert.ok((await nq.getDeliveryLogs()).length >= 0);
   });
 
-  it("GET /api/notifications/stream: 401 without a session, ready frame with one, 4-stream cap", async () => {
+  it("GET /api/notifications/poll: 401 without a session, then new alerts once, filtered by role", async () => {
+    const poll = (after: string | number) => pollRoute.GET(new Request(`http://localhost/api/notifications/poll?after=${after}`));
     requestState.jar = new CookieJar();
-    const anon = await streamRoute.GET(new Request("http://localhost/api/notifications/stream"));
+    const anon = await poll(0);
     assert.equal(anon.status, 401, "never a redirect to /sign-in");
     assert.equal(anon.headers.get("location"), null);
 
     await as("ops");
-    const controllers: AbortController[] = [];
-    const open = async () => {
-      const c = new AbortController();
-      controllers.push(c);
-      return streamRoute.GET(new Request("http://localhost/api/notifications/stream?after=0", { signal: c.signal }));
-    };
-    try {
-      const first = await open();
-      assert.equal(first.status, 200);
-      assert.match(first.headers.get("content-type") ?? "", /text\/event-stream/);
-      const reader = first.body!.getReader();
-      const chunk = new TextDecoder().decode((await reader.read()).value);
-      assert.match(chunk, /event: ready/);
-      assert.match(chunk, /"latestSeq":\d+/);
-      reader.releaseLock();
-      // Parallel requests must not all read the same count: only three more are admitted.
-      const burst = await Promise.all([open(), open(), open(), open(), open(), open()]);
-      assert.equal(burst.filter((r) => r.status === 200).length, 3);
-      const capped = await open();
-      assert.equal(capped.status, 429, "a fifth stream for the same member is refused");
-      assert.equal(capped.headers.get("retry-after"), "30");
-    } finally {
-      for (const c of controllers) c.abort();
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const reopened = await open();
-    assert.equal(reopened.status, 200, "aborting releases the slots");
-    controllers.at(-1)!.abort();
+    assert.equal((await poll("abc")).status, 400);
+    assert.equal((await poll(-1)).status, 400);
+    const first = await poll(Number.MAX_SAFE_INTEGER - 1);
+    assert.equal(first.status, 200);
+    assert.match(first.headers.get("cache-control") ?? "", /no-store/);
+    const start = (await first.json()) as AlertPollBody;
+    assert.deepEqual(start.items, [], "nothing above the cursor");
+    assert.equal(start.more, false);
+
+    const key = `poll:${randomUUID()}`;
+    const [managers] = await admin<{ id: string }[]>`
+      insert into public.notifications (tenant_id, event_type, entity_type, entity_id, title, dedupe_key, audience_roles, payload)
+      values (${TENANT_ONE}, 'order.created', 'order', ${randomUUID()}, 'Poll test', ${key}, array['tenant_admin', 'operations_manager']::text[], '{}'::jsonb)
+      returning id`;
+    const next = (await (await poll(start.latestSeq)).json()) as AlertPollBody;
+    assert.ok(next.items.some((n) => n.id === managers!.id), "the new alert arrives");
+    assert.ok(next.latestSeq > start.latestSeq);
+    assert.equal(next.unreadCount, start.unreadCount + 1);
 
     await as("warehouse");
-    const w = await open();
-    assert.equal(w.status, 200, "alerts.view members may stream");
-    controllers.at(-1)!.abort();
+    const w = await poll(start.latestSeq);
+    assert.equal(w.status, 200, "alerts.view members may poll");
+    assert.ok(!((await w.json()) as AlertPollBody).items.some((n) => n.id === managers!.id), "an alert for managers is not sent to the warehouse");
   });
 });

@@ -45,7 +45,9 @@ import type { NotificationDTO } from "@/lib/notifications/dto";
 
 import { CommandPalette } from "./command-palette";
 import type { NavItem, NavKey } from "./nav-config";
+import { IdleSignOut } from "./idle-sign-out";
 import { NotificationCenter } from "./notification-center";
+import { RefreshButton } from "./refresh-button";
 import { SyncStatusPill } from "./sync-status-pill";
 import { UserMenu } from "./user-menu";
 import { WorkspaceRequestGuard } from "./workspace-request-guard";
@@ -307,6 +309,7 @@ export function AppShell(props: ShellProps) {
               <span className="hidden md:inline">{tShell("copilot")}</span>
             </button>
           ) : null}
+          <RefreshButton />
           <SyncStatusPill initial={props.channels} initialHealth={props.syncHealth} nowMs={props.nowMs} />
           <Link
             href="/help"
@@ -338,6 +341,7 @@ export function AppShell(props: ShellProps) {
           />
         ) : null}
         {props.isPlatformAdmin ? <SupportSessionSync /> : null}
+        <IdleSignOut />
         <AlertToastHost nowMs={props.nowMs} toastEnabled={props.alertToastEnabled} />
       </div>
     </div>

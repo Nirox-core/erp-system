@@ -4,6 +4,7 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 
 import { getAuthEnv } from "@/lib/env";
+import { authCookieOptions } from "@/lib/supabase/cookies";
 
 /**
  * Per-request Supabase Auth client bound to the request cookies. Used only for auth
@@ -20,7 +21,7 @@ export async function createSupabaseServerClient() {
       setAll(cookiesToSet) {
         try {
           for (const { name, value, options } of cookiesToSet) {
-            cookieStore.set(name, value, options);
+            cookieStore.set(name, value, authCookieOptions(options));
           }
         } catch (err) {
           // Server Components cannot write cookies; middleware refreshes the session instead.

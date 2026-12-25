@@ -23,7 +23,7 @@ function secretMatches(header: string | null): boolean {
 }
 
 /**
- * Cron entry point for alert delivery (every minute): raises due SLA / CRM follow-up alerts, then
+ * Cron entry point for alert delivery (every five minutes, migration 031): raises due SLA / CRM follow-up alerts, then
  * drains the notification outbox (quiet-hours and surge-window sends become due here). Auth is the
  * shared worker secret, never a user session; DB access is the sync_worker login (EXECUTE only).
  */

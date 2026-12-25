@@ -2,8 +2,11 @@ import "server-only";
 
 import { cookies } from "next/headers";
 import { cache } from "react";
+import { z } from "zod";
 
-import { bootstrapSession, resolveImpersonation, type BootstrapRow } from "@/lib/db/pool";
+import { requestMeta } from "@/lib/audit/request-meta";
+import { dbErrorDetail } from "@/lib/db/errors";
+import { bootstrapSession, endIdleSession, resolveImpersonation, type BootstrapRow, type IdleEnd } from "@/lib/db/pool";
 import { toIso } from "@/lib/db/timestamps";
 import { IMPERSONATION_COOKIE, loadImpersonationKeys } from "@/lib/platform/impersonation-cookie";
 import { readImpersonationCookie } from "@/lib/platform/impersonation-token";
@@ -53,6 +56,8 @@ export type SessionContext = {
   workspaceSuspended: boolean;
   /** Server-only lookup hash for `withSessionTenant()`; never sent to the client. */
   impersonationHash: string | null;
+  /** Not signed in any more: this request found the session idle and ended it. */
+  endedByInactivity: boolean;
 };
 
 const ANONYMOUS: SessionContext = {
@@ -68,6 +73,7 @@ const ANONYMOUS: SessionContext = {
   impersonationEnded: false,
   workspaceSuspended: false,
   impersonationHash: null,
+  endedByInactivity: false,
 };
 
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
@@ -88,6 +94,12 @@ function isInvalidTokenError(err: unknown): boolean {
     "code" in err &&
     (err as { code?: unknown }).code === "28000"
   );
+}
+
+/** Ends an idle session in Postgres (which also writes the audit row) for the browser that holds this token. */
+export async function closeIdleSession(accessToken: string): Promise<IdleEnd> {
+  const preferred = z.guid().safeParse((await cookies()).get(ACTIVE_TENANT_COOKIE)?.value);
+  return endIdleSession(accessToken, preferred.success ? preferred.data : null, await requestMeta());
 }
 
 /** Workspaces the user can enter. Suspended ones are left out (Postgres refuses them with OM082). */
@@ -141,9 +153,16 @@ export const getServerSessionContext = cache(async (): Promise<SessionContext> =
   try {
     rows = await bootstrapSession(accessToken);
   } catch (err) {
+    if (!isInvalidTokenError(err)) throw err;
     // Revoked session, banned user, or unprovisioned account: treat as signed out.
-    if (isInvalidTokenError(err)) return ANONYMOUS;
-    throw err;
+    if (dbErrorDetail(err) !== "session_idle") return ANONYMOUS;
+    try {
+      await closeIdleSession(accessToken);
+    } catch (closeErr) {
+      // Postgres refuses the idle session either way; only the clean-up and its log line are retried later.
+      console.error("[auth] idle session could not be closed", closeErr);
+    }
+    return { ...ANONYMOUS, endedByInactivity: true };
   }
   const first = rows[0];
   if (!first) return ANONYMOUS;
@@ -201,6 +220,21 @@ export const getServerSessionContext = cache(async (): Promise<SessionContext> =
     workspaceSuspended: memberships.length === 0 && rows.some((r) => r.tenant_suspended === true),
   };
 });
+
+/**
+ * Asks Supabase Auth, so the page can say it before four steps are filled in. The rule itself is in
+ * app.rpc_onboard_tenant. The token's own `email_verified` claim is not used: people can edit that metadata.
+ */
+export async function isEmailConfirmed(): Promise<boolean> {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.auth.getUser();
+  if (error) {
+    // Unknown is not "no": let them try, Postgres decides.
+    console.error("[auth] email confirmation could not be read", error.message);
+    return true;
+  }
+  return Boolean(data.user.email_confirmed_at);
+}
 
 export type TenantSession = SessionContext & {
   userId: string;

@@ -179,7 +179,13 @@ test.describe("onboarding wizard", () => {
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/onboarding/);
-    await expect(page.getByRole("heading", { level: 1, name: "Set up your workspace" })).toBeVisible();
+    // A plain page first: one button, no form.
+    await expect(page.getByRole("button", { name: "Create workspace" })).toBeVisible();
+    await expect(page.getByLabel("Business name")).toHaveCount(0);
+    await screenCheck(page);
+    await page.getByRole("button", { name: "Create workspace" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Set up your workspace" })).toBeVisible();
+    await expect(page.getByLabel("Business name")).toBeFocused();
     await screenCheck(page);
 
     // Step 1: validation then profile.
@@ -235,6 +241,7 @@ test.describe("onboarding wizard", () => {
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/onboarding/);
+    await page.getByRole("button", { name: "Create workspace" }).click();
     await page.getByLabel("Business name").fill("Later Traders");
     await page.getByLabel("Country of registration").selectOption("IN");
     await page.getByRole("button", { name: "Continue" }).click();

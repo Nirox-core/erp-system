@@ -79,7 +79,7 @@ export async function selectFeed(tx: DbTx, opts: { beforeSeq?: number; limit: nu
 }
 
 /**
- * SSE cursor read: rows (new or re-sequenced surge summaries) with seq > cursor, oldest first.
+ * Cursor read of the alert check: rows (new or re-sequenced surge summaries) with seq > cursor, oldest first.
  * Short single statement; the caller holds no transaction between polls.
  */
 export async function selectAfter(tx: DbTx, afterSeq: number, limit: number): Promise<NotificationDTO[]> {

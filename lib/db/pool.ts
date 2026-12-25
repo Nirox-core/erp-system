@@ -221,6 +221,37 @@ export async function bootstrapSession(accessToken: string): Promise<BootstrapRo
   return getClient()<BootstrapRow[]>`select * from app.session_bootstrap(${accessToken})`;
 }
 
+/**
+ * Records real user activity for this login session and returns the inactivity limit in seconds.
+ * Throws 28000 once the session is idle or gone. Background checks must never call this.
+ */
+export async function touchSession(accessToken: string): Promise<number> {
+  await assertSafePoolRole();
+  const rows = await getClient()<{ idle_seconds: number }[]>`select app.session_touch(${accessToken}) as idle_seconds`;
+  const seconds = rows[0]?.idle_seconds;
+  if (!seconds) throw new Error("session_touch returned no inactivity limit");
+  return seconds;
+}
+
+export type IdleEnd = "ended" | "active" | "gone";
+
+/**
+ * Ends the session if Postgres agrees that it is idle, and records the sign-out in the same
+ * transaction, once. `preferredTenantId` only picks the workspace log and must be one of the user's own.
+ */
+export async function endIdleSession(
+  accessToken: string,
+  preferredTenantId: string | null,
+  request: { requestId: string | null; ip: string | null; userAgent: string | null }
+): Promise<IdleEnd> {
+  await assertSafePoolRole();
+  const sql = getClient();
+  const meta = { request_id: request.requestId, ip: request.ip, user_agent: request.userAgent?.slice(0, 500) ?? null };
+  const rows = await sql<{ result: IdleEnd }[]>`
+    select app.session_end_idle(${accessToken}, ${preferredTenantId}::uuid, ${JSON.stringify(meta)}::text::jsonb) as result`;
+  return rows[0]?.result ?? "gone";
+}
+
 export type PendingInvitationRow = {
   invitation_id: string;
   tenant_name: string;

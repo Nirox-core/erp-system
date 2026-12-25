@@ -1,12 +1,12 @@
 import "server-only";
 
-import { headers } from "next/headers";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { writeNonSessionAudit, type DbTx } from "@/lib/db";
 import { AUDIT_ACTION_VALUES, type AuditAction } from "@/lib/audit/actions";
 import { changedAuditFields, redactAuditValue } from "@/lib/audit/redact";
+import { requestMeta } from "@/lib/audit/request-meta";
 
 const statusSchema = z.enum(["success", "denied", "failed"]);
 const entityTypeSchema = z.string().trim().min(1).max(80).regex(/^[a-z0-9_]+$/);
@@ -32,36 +32,6 @@ const nonSessionSchema = logSchema.extend({
   tenantId: z.guid().nullable().optional(),
   actorUserId: z.guid().nullable().optional(),
 });
-
-type RequestMeta = {
-  requestId: string | null;
-  ip: string | null;
-  userAgent: string | null;
-};
-
-function outsideRequest(err: unknown): boolean {
-  return (
-    err instanceof Error &&
-    /headers|requestAsyncStorage|called outside a request/i.test(err.message)
-  );
-}
-
-async function requestMeta(): Promise<RequestMeta> {
-  try {
-    const h = await headers();
-    const forwarded = h.get("x-forwarded-for");
-    return {
-      requestId: h.get("x-request-id"),
-      ip: forwarded ? forwarded.split(",")[0]?.trim() ?? null : null,
-      userAgent: h.get("user-agent"),
-    };
-  } catch (err) {
-    if (outsideRequest(err)) {
-      return { requestId: null, ip: null, userAgent: null };
-    }
-    throw err;
-  }
-}
 
 function buildSummary(
   action: AuditAction,

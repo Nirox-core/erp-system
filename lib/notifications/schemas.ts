@@ -124,6 +124,6 @@ export const simulateSchema = z
     if (v.scenario === "order_burst" && v.count === undefined) ctx.addIssue({ code: "custom", path: ["count"], message: "Required." });
   });
 
-export const streamQuerySchema = z.object({
-  after: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+export const pollQuerySchema = z.object({
+  after: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
 });

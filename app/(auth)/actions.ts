@@ -20,6 +20,7 @@ import { bootstrapSession, withVerifiedTenant } from "@/lib/db/pool";
 import { withTenant } from "@/lib/db";
 import { IMPERSONATION_COOKIE } from "@/lib/platform/impersonation-cookie";
 import { endImpersonation } from "@/lib/platform/impersonation";
+import { safeNext } from "@/lib/auth/sign-in-url";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export type AuthFormState = {
@@ -52,23 +53,6 @@ const signUpSchema = z.object({
   email: emailSchema,
   password: z.string().min(10).max(128),
 });
-
-/**
- * Same-origin relative paths only. Blocks //evil.test, /\evil, and control characters
- * (browsers strip tab/newline, turning "/\t/evil.test" into "//evil.test"), then confirms
- * the resolved origin is unchanged.
- */
-function safeNext(value: string | undefined): string | null {
-  if (!value || !value.startsWith("/") || /[\x00-\x1f\x7f\\]/.test(value) || value.startsWith("//")) return null;
-  const base = "http://same-origin.invalid";
-  try {
-    const resolved = new URL(value, base);
-    if (resolved.origin !== base) return null;
-    return resolved.pathname + resolved.search + resolved.hash;
-  } catch {
-    return null;
-  }
-}
 
 function emailHash(email: string): string {
   return createHash("sha256").update(email).digest("hex");

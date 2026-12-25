@@ -137,6 +137,8 @@ BEGIN
   SELECT string_agg(c.relname, ',') INTO v FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND c.relkind IN ('r', 'v', 'm', 'p', 'f')
     AND (has_table_privilege('ai_readonly', c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE') OR has_table_privilege('ai_login', c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE,SELECT'))
+    -- pg_cron grants PUBLIC on its tables and only its owner could change that: unreachable without USAGE on the schema.
+    AND (n.nspname <> 'cron' OR has_schema_privilege('ai_readonly', n.oid, 'USAGE') OR has_schema_privilege('ai_login', n.oid, 'USAGE'))
     AND n.nspname <> 'extensions' AND c.relname <> '__tcache__'; -- pgTAP's own temp table
   PERFORM public.t9_is(v, NULL, 'ai roles have table privileges');
   -- No rpc_* (write) function may be executed.

@@ -112,6 +112,31 @@ model call, no credits. Server env:
 `AI_SINGLE_POOL=true npm run dev:local` leaves `AI_READONLY_DATABASE_URL` out and grants `ai_readonly` to `app_login`;
 the next start without it revokes the grant.
 
+**Stage 1 sign-in and jobs** (migrations 030, 031): `service_role` (the secret key) has rights on Storage only.
+`app.rpc_onboard_tenant` needs a confirmed email. Sessions end after two hours without activity: the browser reports
+real activity to `POST /api/session/activity` (`app.session_touch`), `app.verify_access_token` refuses an idle session
+in every request and transaction, and `app.session_end_idle` deletes it and writes `auth.logout` once. Background
+checks never count. To change the limit, run as the owner (15 minutes to 8 hours):
+
+```sql
+UPDATE app.session_policy SET idle_timeout = interval '3 hours';
+```
+
+pg_cron calls `/api/sync/worker` and `/api/notifications/worker` every five minutes through `jobs.invoke_worker`, an
+owner-only schema. It does nothing until both values are stored, once, in the SQL editor of the live project:
+
+```sql
+select vault.create_secret('https://<your domain>', 'worker_base_url');  -- no trailing slash
+select vault.create_secret('<SYNC_WORKER_SECRET of the app>', 'worker_bearer');
+select jobname, status, return_message, start_time from cron.job_run_details d join cron.job j using (jobid) order by start_time desc limit 10;
+```
+
+**Backups** (`scripts/backup/`): `run.mjs` streams the live database and every uploaded file into one encrypted file,
+reads it back, and copies it to a second place. `restore-local.mjs` checks a backup, or restores it into the local
+stack and counts every table. Settings live outside the repository in `~/.oms-backup/backup.env` (see
+`backup.env.example`). Role passwords, Vault secrets and `CREDENTIALS_ENCRYPTION_KEY` are not in a backup: keep them in a
+password manager, or stored marketplace credentials cannot be opened after a restore.
+
 **Local workflow** (loopback stack only — the scripts refuse any other host):
 
 ```bash

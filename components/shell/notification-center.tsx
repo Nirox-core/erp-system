@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { isTabChimeMuted, setTabChimeMuted } from "@/lib/notifications/chime";
+import { requestRefresh } from "@/lib/session/refresh-event";
 import { cn } from "@/lib/utils";
 
 export function NotificationCenter({ nowMs: serverNowMs }: { nowMs: number }) {
@@ -23,7 +24,7 @@ export function NotificationCenter({ nowMs: serverNowMs }: { nowMs: number }) {
   const [pending, startTransition] = useTransition();
   const [markOnePending, startMarkOne] = useTransition();
   const reportError = useActionErrorToast();
-  const { items, unreadCount, latestSeq, streamState, pauseReason, reconnect, markItemReadLocal } = useNotificationStream();
+  const { items, unreadCount, latestSeq, streamState, markItemReadLocal } = useNotificationStream();
   const [chimeMuted, setChimeMuted] = useState(false);
   const [open, setOpen] = useState(false);
   const nowMs = useNow(serverNowMs);
@@ -108,9 +109,9 @@ export function NotificationCenter({ nowMs: serverNowMs }: { nowMs: number }) {
         {streamState === "paused" ? (
           <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
             <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="flex-1">{pauseReason === "rate_limited" ? tAlerts("livePaused") : tAlerts("liveDisconnected")}</span>
-            <Button type="button" variant="outline" size="sm" className="h-11 cursor-pointer" onClick={reconnect}>
-              {tAlerts("reconnect")}
+            <span className="flex-1">{tAlerts("liveDisconnected")}</span>
+            <Button type="button" variant="outline" size="sm" className="h-11 cursor-pointer" onClick={requestRefresh}>
+              {tAlerts("checkNow")}
             </Button>
           </div>
         ) : null}

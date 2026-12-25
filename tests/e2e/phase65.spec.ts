@@ -187,6 +187,7 @@ test.describe("billing downgrade lock + help", () => {
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/onboarding/);
+    await page.getByRole("button", { name: "Create workspace" }).click();
     await page.getByLabel("Business name").fill("P65 Traders");
     await page.getByLabel("Country of registration").selectOption("GB");
     await page.getByRole("button", { name: "Continue" }).click();

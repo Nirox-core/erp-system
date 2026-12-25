@@ -1,7 +1,7 @@
 import { forbidden, redirect } from "next/navigation";
 
 import { ProcurementSubnav } from "@/components/procurement/procurement-subnav";
-import { recordDenied } from "@/lib/auth/guards";
+import { recordDenied, signInPath } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import { getServerSessionContext, hasTenantSession, noWorkspacePath } from "@/lib/auth/server";
 
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export default async function ProcurementLayout({ children }: { children: React.ReactNode }) {
   const session = await getServerSessionContext();
-  if (!session.userId) redirect("/sign-in?next=/procurement");
+  if (!session.userId) redirect(await signInPath(session, "/procurement"));
   if (!hasTenantSession(session)) redirect(noWorkspacePath(session));
   const canViewSuppliers = can(session.role, "procurement.view");
   const canReceive = can(session.role, "procurement.receive");

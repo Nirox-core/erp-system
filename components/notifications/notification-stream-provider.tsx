@@ -13,18 +13,21 @@ import {
 } from "react";
 
 import type { NotificationDTO } from "@/lib/notifications/dto";
-import { classifyStreamStatus, createSseParser, streamEndAction, streamUrl, type SseFrame, type StreamEnd } from "@/lib/notifications/sse-client";
+import { ALERT_POLL_MS, AlertTracker, alertPollUrl, classifyPollStatus, type AlertPollBody } from "@/lib/notifications/alert-poll";
 import { isTabChimeMuted, playNotificationChime } from "@/lib/notifications/chime";
+import { REFRESH_EVENT } from "@/lib/session/refresh-event";
 
-export type StreamState = "connecting" | "live" | "paused" | "stopped";
+/** live: the last check worked. paused: checks are failing and go on. stopped: the session or the role ended. */
+export type StreamState = "live" | "paused" | "stopped";
+
+/** A surge is cut into pages; never more than this many requests for one check. */
+const MAX_PAGES = 5;
 
 type NotificationStreamValue = {
   items: NotificationDTO[];
   unreadCount: number;
   latestSeq: number;
   streamState: StreamState;
-  pauseReason: "rate_limited" | "error" | null;
-  reconnect: () => void;
   prependItems: (next: NotificationDTO[]) => void;
   setUnreadCount: (n: number) => void;
   markItemReadLocal: (id: string) => void;
@@ -79,35 +82,20 @@ export function NotificationStreamProvider({
   const [items, setItems] = useState<NotificationDTO[]>(initialItems);
   const [unreadCount, setUnreadCount] = useState(initialUnread);
   const [latestSeq, setLatestSeq] = useState(initialLatestSeq);
-  const [streamState, setStreamState] = useState<StreamState>("connecting");
-  const cursorRef = useRef(initialLatestSeq);
-  const knownIdsRef = useRef(new Set(initialItems.map((n) => n.id)));
+  const [streamState, setStreamState] = useState<StreamState>("live");
+  const [tracker] = useState(() => new AlertTracker(initialLatestSeq, initialItems));
   const abortRef = useRef<AbortController | null>(null);
-  const shortEndsRef = useRef(0);
-  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [pauseReason, setPauseReason] = useState<"rate_limited" | "error" | null>(null);
   const stoppedRef = useRef(false);
-  const listenersRef = useRef(new Set<(n: NotificationDTO) => void>());
-  const reconnectNonce = useRef(0);
+  const lastCheckRef = useRef(0);
+  const [listeners] = useState(() => new Set<(n: NotificationDTO) => void>());
 
-  // A server refresh (mark read / mark all / feed actions) sends a newer snapshot: adopt it, unless
-  // the stream has already delivered alerts the snapshot does not contain.
-  useEffect(() => {
-    if (initialLatestSeq < cursorRef.current) return;
-    cursorRef.current = initialLatestSeq;
-    setLatestSeq(initialLatestSeq);
-    for (const n of initialItems) knownIdsRef.current.add(n.id);
-    setItems(initialItems);
-    setUnreadCount(initialUnread);
-  }, [initialItems, initialUnread, initialLatestSeq]);
-
-  const readLocallyRef = useRef(new Set<string>());
+  const [readLocally] = useState(() => new Set<string>());
   const markItemReadLocal = useCallback((id: string) => {
     setItems((list) => list.map((n) => (n.id === id ? { ...n, read: true } : n)));
-    if (readLocallyRef.current.has(id)) return; // double click: count it once
-    readLocallyRef.current.add(id);
+    if (readLocally.has(id)) return; // double click: count it once
+    readLocally.add(id);
     setUnreadCount((c) => Math.max(0, c - 1));
-  }, []);
+  }, [readLocally]);
 
   const prependItems = useCallback((next: NotificationDTO[]) => {
     if (next.length === 0) return;
@@ -119,154 +107,92 @@ export function NotificationStreamProvider({
   }, []);
 
   const onLiveNotification = useCallback((cb: (n: NotificationDTO) => void) => {
-    listenersRef.current.add(cb);
-    return () => listenersRef.current.delete(cb);
-  }, []);
+    listeners.add(cb);
+    return () => listeners.delete(cb);
+  }, [listeners]);
 
-  const closeSource = useCallback(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-  }, []);
-
-  const handleFrame = useCallback(
-    (frame: SseFrame) => {
-      let data: unknown;
-      try {
-        data = JSON.parse(frame.data);
-      } catch {
-        return; // ignore malformed frames
-      }
-      if (frame.event === "ready") {
-        const d = data as { latestSeq?: number; unreadCount?: number };
-        if (typeof d.latestSeq === "number") {
-          cursorRef.current = Math.max(cursorRef.current, d.latestSeq);
-          setLatestSeq(cursorRef.current);
-        }
-        if (typeof d.unreadCount === "number") setUnreadCount(d.unreadCount);
-      } else if (frame.event === "notification") {
-        const dto = data as NotificationDTO;
-        if (!dto.id || typeof dto.seq !== "number") return;
-        cursorRef.current = Math.max(cursorRef.current, dto.seq);
-        setLatestSeq(cursorRef.current);
-        // A surge summary is re-sent with the same id and a new seq/title: replace it, count it once.
-        const known = knownIdsRef.current.has(dto.id);
-        knownIdsRef.current.add(dto.id);
-        setItems((list) => [dto, ...list.filter((n) => n.id !== dto.id)].slice(0, 50));
-        if (!known && !dto.read) setUnreadCount((c) => c + 1);
-        for (const cb of listenersRef.current) cb(dto);
-        if (chimeEnabled && !isTabChimeMuted()) playNotificationChime();
-      } else if (frame.event === "unread") {
-        const d = data as { count?: number };
-        if (typeof d.count === "number") setUnreadCount(d.count);
-      }
-      // "ping" only keeps proxies open.
+  /** Oldest first. One sound, however many arrived. */
+  const announce = useCallback(
+    (fresh: readonly NotificationDTO[]) => {
+      if (fresh.length === 0) return;
+      for (const n of fresh) for (const cb of listeners) cb(n);
+      if (chimeEnabled && !isTabChimeMuted()) playNotificationChime();
     },
-    [chimeEnabled]
+    [chimeEnabled, listeners]
   );
 
-  /** One streaming fetch per tab: the same request is the probe and the stream. */
-  const connect = useCallback(() => {
-    closeSource();
-    if (stoppedRef.current) return;
-    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+  // A server refresh (mark read / mark all / feed actions / Refresh) sends a newer snapshot: adopt it, unless a
+  // check has already delivered alerts the snapshot does not contain. What it brings is announced all the same.
+  useEffect(() => {
+    if (initialLatestSeq < tracker.cursor) return;
+    const fresh = tracker.adopt(initialLatestSeq, initialItems);
+    setLatestSeq(initialLatestSeq);
+    setItems(initialItems);
+    setUnreadCount(initialUnread);
+    announce(fresh);
+  }, [announce, initialItems, initialUnread, initialLatestSeq, tracker]);
+
+  const check = useCallback(async () => {
+    if (stoppedRef.current || abortRef.current) return;
     const controller = new AbortController();
     abortRef.current = controller;
-    const nonce = ++reconnectNonce.current;
-    const current = () => nonce === reconnectNonce.current && !controller.signal.aborted;
-    setStreamState("connecting");
-
-    void (async () => {
-      const state: { end: StreamEnd } = { end: "paused" };
-      try {
-        const res = await fetch(streamUrl(cursorRef.current), {
-          method: "GET",
-          headers: { accept: "text/event-stream" },
-          credentials: "same-origin",
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (!current()) return;
-        const outcome = classifyStreamStatus(res.status);
-        if (outcome === "auth") {
+    lastCheckRef.current = Date.now();
+    try {
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const res = await fetch(alertPollUrl(tracker.cursor), { cache: "no-store", signal: controller.signal });
+        const outcome = classifyPollStatus(res.status);
+        if (outcome === "signed_out" || outcome === "stopped") {
           stoppedRef.current = true;
           setStreamState("stopped");
           return;
         }
-        if (outcome !== "ok" || !res.body || !res.headers.get("content-type")?.includes("text/event-stream")) {
-          setStreamState("paused"); // 429 (too many tabs) or transient failure: manual Reconnect
-          setPauseReason(outcome === "rate_limited" ? "rate_limited" : "error");
-          return;
-        }
-        const openedAt = Date.now();
+        if (outcome === "error") throw new Error(`status ${res.status}`);
+        const body = (await res.json()) as AlertPollBody;
+        if (controller.signal.aborted) return;
+        const fresh = tracker.accept(body);
+        setLatestSeq(tracker.cursor);
+        setUnreadCount(body.unreadCount);
         setStreamState("live");
-        setPauseReason(null);
-        state.end = "reconnect";
-        const parser = createSseParser((frame) => {
-          if (frame.event === "session_expired" || frame.event === "error") state.end = streamEndAction(frame);
-          else handleFrame(frame);
-        });
-        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          parser.push(value);
-          if (!current()) return;
+        if (fresh.length > 0) {
+          // A surge summary comes again with the same id: replace it. Newest first.
+          const ids = new Set(fresh.map((n) => n.id));
+          setItems((list) => [...fresh.toReversed(), ...list.filter((n) => !ids.has(n.id))].slice(0, 50));
+          announce(fresh);
         }
-        parser.flush();
-        // A connection that keeps closing right away (broken proxy) must not loop forever.
-        shortEndsRef.current = Date.now() - openedAt < 10_000 ? shortEndsRef.current + 1 : 0;
-        if (shortEndsRef.current >= 3 && state.end === "reconnect") state.end = "paused";
-      } catch {
-        if (!current()) return; // aborted by cleanup / newer connect
-        state.end = "paused";
+        if (!body.more) return;
       }
-      if (!current()) return;
-      const finalEnd: StreamEnd = (state as { end: StreamEnd }).end;
-      if (finalEnd === "stopped") {
-        stoppedRef.current = true;
-        setStreamState("stopped");
-      } else if (finalEnd === "paused") {
-        setStreamState("paused");
-        setPauseReason("error");
-      } else {
-        // Clean end (15-minute max lifetime): resume after the last seen seq.
-        setStreamState("connecting");
-        retryTimerRef.current = setTimeout(() => {
-          if (nonce === reconnectNonce.current && !stoppedRef.current) connect();
-        }, 1_000);
-      }
-    })();
-  }, [closeSource, handleFrame]);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      console.warn("[alerts] check failed", err);
+      setStreamState("paused");
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+    }
+  }, [announce, tracker]);
 
-  const reconnect = useCallback(() => {
-    stoppedRef.current = false;
-    shortEndsRef.current = 0;
-    connect();
-  }, [connect]);
-
+  // Once a minute, and only while the tab is visible: a background tab costs nothing. A tab that is shown again
+  // catches up straight away if its last check is older than that.
   useEffect(() => {
     stoppedRef.current = false;
-    connect();
+    lastCheckRef.current = Date.now(); // the server has just rendered the list
+    const checkIfDue = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastCheckRef.current >= ALERT_POLL_MS) void check();
+    };
+    const timer = window.setInterval(checkIfDue, 5_000);
+    document.addEventListener("visibilitychange", checkIfDue);
+    const checkNow = () => void check();
+    window.addEventListener("online", checkNow);
+    window.addEventListener(REFRESH_EVENT, checkNow);
     return () => {
       stoppedRef.current = true;
-      reconnectNonce.current += 1;
-      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
-      closeSource();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", checkIfDue);
+      window.removeEventListener("online", checkNow);
+      window.removeEventListener(REFRESH_EVENT, checkNow);
+      abortRef.current?.abort();
+      abortRef.current = null;
     };
-  }, [connect, closeSource]);
-
-  // Retry a paused stream when the tab is shown again or the network returns.
-  useEffect(() => {
-    const retry = () => {
-      if (document.visibilityState === "visible" && streamState === "paused" && !stoppedRef.current) reconnect();
-    };
-    document.addEventListener("visibilitychange", retry);
-    window.addEventListener("online", retry);
-    return () => {
-      document.removeEventListener("visibilitychange", retry);
-      window.removeEventListener("online", retry);
-    };
-  }, [reconnect, streamState]);
+  }, [check]);
 
   const value = useMemo(
     () => ({
@@ -274,14 +200,12 @@ export function NotificationStreamProvider({
       unreadCount,
       latestSeq,
       streamState,
-      pauseReason,
-      reconnect,
       prependItems,
       setUnreadCount,
       markItemReadLocal,
       onLiveNotification,
     }),
-    [items, unreadCount, latestSeq, streamState, pauseReason, reconnect, prependItems, markItemReadLocal, onLiveNotification]
+    [items, unreadCount, latestSeq, streamState, prependItems, markItemReadLocal, onLiveNotification]
   );
 
   const [store] = useState(() => createStore(value));

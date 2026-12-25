@@ -1,6 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { REQUEST_PATH_HEADER } from "@/lib/auth/sign-in-url";
+import { authCookieOptions } from "@/lib/supabase/cookies";
+
 /** Signed-in only. Roles are checked on the server: `/admin` answers 403 to everyone but super_admin. */
 const PROTECTED_PREFIXES = ["/dashboard", "/settings", "/onboarding", "/catalog", "/inventory", "/integrations", "/orders", "/pos", "/b2b", "/invoices", "/crm", "/price-lists", "/quotations", "/logistics", "/help", "/procurement", "/reconciliation", "/ai", "/admin"];
 
@@ -18,6 +21,13 @@ export async function middleware(request: NextRequest) {
   if (!requestHeaders.get("x-request-id")) {
     requestHeaders.set("x-request-id", crypto.randomUUID());
   }
+
+  // Always overwritten, so a client cannot choose it. Lets the pages send people back here after signing in.
+  const { pathname } = request.nextUrl;
+  const query = new URLSearchParams(request.nextUrl.search);
+  query.delete("_rsc");
+  const search = query.size > 0 ? `?${query}` : "";
+  requestHeaders.set(REQUEST_PATH_HEADER, pathname + search);
 
   let response = NextResponse.next({ request: { headers: requestHeaders } });
 
@@ -38,7 +48,7 @@ export async function middleware(request: NextRequest) {
         requestHeaders.set("cookie", request.headers.get("cookie") ?? "");
         response = NextResponse.next({ request: { headers: requestHeaders } });
         for (const { name, value, options } of cookiesToSet) {
-          response.cookies.set(name, value, options);
+          response.cookies.set(name, value, authCookieOptions(options));
         }
         for (const [header, value] of Object.entries(headers ?? {})) {
           response.headers.set(header, value);
@@ -49,7 +59,6 @@ export async function middleware(request: NextRequest) {
 
   const { data } = await supabase.auth.getClaims();
   const signedIn = Boolean(data?.claims?.sub);
-  const { pathname, search } = request.nextUrl;
 
   if (!signedIn && matches(pathname, PROTECTED_PREFIXES)) {
     const target = request.nextUrl.clone();

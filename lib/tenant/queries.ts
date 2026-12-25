@@ -56,7 +56,7 @@ export type ShellData = {
   channels: ChannelStatus[];
   notifications: NotificationItem[];
   unreadCount: number;
-  /** SSE cursor: pass as `?after=` to /api/notifications/stream. */
+  /** Alert cursor: `?after=` of /api/notifications/poll. */
   latestSeq: number;
   /** Live products whose tax code has no rate; 0 when not asked for and for roles that cannot fix them. */
   unknownTaxProducts: number;

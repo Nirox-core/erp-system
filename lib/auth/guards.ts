@@ -8,6 +8,7 @@ import { admitAnonymousAudit, clientFingerprint } from "@/lib/audit/anon-limiter
 import { logAction, logNonSessionAction } from "@/lib/audit/log-action";
 import { EXPECTED_TENANT_HEADER } from "@/lib/auth/expected-tenant";
 import { can, type Permission } from "@/lib/auth/rbac";
+import { REQUEST_PATH_HEADER, signInUrl } from "@/lib/auth/sign-in-url";
 import {
   getServerSessionContext,
   hasTenantSession,
@@ -109,6 +110,12 @@ export function toActionFailure(err: unknown, context: string): ActionFailure {
   return { ok: false, error: code, detail: dbErrorDetail(err) };
 }
 
+/** Where a signed-out page request goes: back to the same page after signing in, with the reason when idle. */
+export async function signInPath(session: SessionContext, fallback: string): Promise<string> {
+  const requested = (await headers()).get(REQUEST_PATH_HEADER);
+  return signInUrl(requested ?? fallback, session.endedByInactivity ? "idle" : null);
+}
+
 /**
  * Page guard for server components: unauthenticated → /sign-in, no workspace → /onboarding,
  * missing permission → durable `auth.access_denied` row, then Next's forbidden() (HTTP 403).
@@ -118,7 +125,7 @@ export async function requirePagePermission(
   target: string
 ): Promise<TenantSession> {
   const session = await getServerSessionContext();
-  if (!session.userId) redirect(`/sign-in?next=${encodeURIComponent(target)}`);
+  if (!session.userId) redirect(await signInPath(session, target));
   if (!hasTenantSession(session)) redirect(noWorkspacePath(session));
   if (!can(session.role, permission)) {
     await recordDenied(session, permission, target);
@@ -165,6 +172,6 @@ export async function guardPlatformAdmin(
 export async function requirePlatformAdmin(target: string): Promise<PlatformSession> {
   const guard = await guardPlatformAdmin(target);
   if (guard.ok) return guard.session;
-  if (guard.failure.error === "session_invalid") redirect(`/sign-in?next=${encodeURIComponent(target)}`);
+  if (guard.failure.error === "session_invalid") redirect(await signInPath(await getServerSessionContext(), target));
   forbidden();
 }

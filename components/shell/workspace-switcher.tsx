@@ -99,7 +99,7 @@ export function WorkspaceSwitcher({
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => router.push("/onboarding")}>
+        <DropdownMenuItem onSelect={() => router.push("/onboarding?create=1")}>
           <Plus aria-hidden="true" />
           {t("createWorkspace")}
         </DropdownMenuItem>

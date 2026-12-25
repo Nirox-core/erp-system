@@ -9,8 +9,11 @@ import { channelLabelKey } from "@/lib/marketplace/display";
 import type { SyncHealthDTO } from "@/lib/marketplace/dto";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatRelative } from "@/lib/format";
+import { REFRESH_EVENT } from "@/lib/session/refresh-event";
 import type { ChannelStatus } from "@/lib/tenant/queries";
 import { cn } from "@/lib/utils";
+
+import { leaveForSignIn } from "./idle-sign-out";
 
 const POLL_MS = 60_000;
 const HEALTHY = new Set(["connected", "sandbox"]);
@@ -39,13 +42,13 @@ export function SyncStatusPill({
 
   useEffect(() => {
     let cancelled = false;
-    const timer = window.setInterval(async () => {
+    const load = async () => {
       if (document.visibilityState !== "visible") return;
       try {
         const res = await fetch("/api/channel-status", { cache: "no-store" });
         if (res.status === 401 || res.status === 403) {
           window.clearInterval(timer);
-          if (res.status === 401) window.location.assign("/sign-in");
+          if (res.status === 401) leaveForSignIn();
           return;
         }
         if (!res.ok) {
@@ -61,10 +64,14 @@ export function SyncStatusPill({
       } catch (err) {
         console.warn("[sync-pill] status refresh error", err);
       }
-    }, POLL_MS);
+    };
+    const timer = window.setInterval(() => void load(), POLL_MS);
+    const onRefresh = () => void load();
+    window.addEventListener(REFRESH_EVENT, onRefresh);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      window.removeEventListener(REFRESH_EVENT, onRefresh);
     };
   }, []);
 

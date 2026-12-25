@@ -4,7 +4,7 @@ import postgres from "postgres";
 import { expect as baseExpect, expectNoHorizontalOverflow, signIn, test } from "./fixtures";
 
 /**
- * Phase 7: live alerts. Header Notification Center + SSE stream (toast, chime mute, per-user read
+ * Phase 7: live alerts. Header Notification Center + the alert check (toast, chime mute, per-user read
  * receipts), deep links, Sandbox Order Surge batching, preferences matrix, admin Quiet Hours /
  * Surge / rules / channel connectors (incl. SSRF refusal) / one-time webhook secret rotation, and
  * the role gates (warehouse money-stripped, viewer / sales rep / warehouse refused the admin tabs).
@@ -64,14 +64,12 @@ test.describe("phase 7 alerts", () => {
     });
   });
 
-  test("live stream: toast, chime mute, per-user mark read (a second member stays unread)", async ({ page, browser }) => {
-    const streamOpened = page.waitForResponse((r) => r.url().includes("/api/notifications/stream") && r.status() === 200, { timeout: 90_000 });
+  test("new alerts: toast, chime mute, per-user mark read (a second member stays unread)", async ({ page, browser }) => {
     await signIn(page, "admin", "/settings/notifications/rules");
-    await streamOpened;
     await expect(bell(page)).toBeVisible();
     await expectNoHorizontalOverflow(page);
 
-    // Sandbox simulator emits one order; the open stream pushes it as a toast (5 s poll).
+    // Sandbox simulator emits one order; it reaches this page as a toast.
     await page.getByRole("button", { name: "Single order drop" }).click();
     const toast = page.getByRole("status").filter({ hasText: /New Amazon order SBX-/ }).first();
     await expect(toast).toBeVisible({ timeout: 60_000 });

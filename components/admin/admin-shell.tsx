@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 
+import { IdleSignOut } from "@/components/shell/idle-sign-out";
 import { Toaster } from "@/components/ui/toaster";
 
 import { AdminSubnav } from "./admin-subnav";
@@ -24,6 +25,7 @@ export async function AdminShell({ children }: { children: React.ReactNode }) {
         <AdminSubnav />
         {children}
       </div>
+      <IdleSignOut />
       <Toaster />
     </div>
   );

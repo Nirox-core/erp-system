@@ -97,6 +97,7 @@
     "ai_live_not_enabled": "Live AI isn't set up on this server ({detail}).",
     "ai_provider_error": "The AI service couldn't answer ({detail}). No credits were used. Try again in a moment.",
     "ai_view_forbidden": "Your role can't query that data.",
+    "email_not_confirmed": "Confirm your email address first. Open the link we sent you, then try again.",
     "workspace_changed": "Your active workspace changed after this page was opened, so nothing was saved. Reload the page and try again.",
     "detail": {
       "active_payments": "This purchase order has payments for goods that were never received. Void those payments first, then cancel the order.",
@@ -147,6 +148,7 @@
     "audit_unavailable": "Sign-in is temporarily unavailable. Try again shortly.",
     "rate_limited": "Too many attempts. Wait a minute and try again.",
     "check_email": "Check your inbox to confirm your email, then sign in.",
+    "idleSignedOut": "You were signed out because nothing happened for a while. Sign in to go back to the same page.",
     "secureNote": "Protected by server-side session verification.",
     "emailInvalid": "Enter a valid email address.",
     "passwordRequired": "Enter your password.",
@@ -183,7 +185,19 @@
     "ai": "AI & forecasts",
     "taxRates": "Tax rates"
   },
+  "session": {
+    "warningTitle": "Still there?",
+    "warningBody": "You'll be signed out because nothing has happened for a while. Unsaved changes on this page will be lost.",
+    "staySignedIn": "Stay signed in",
+    "signedOutTitle": "Signed out",
+    "signingOut": "Signing you out after a period without activity.",
+    "signOutFailed": "This page is locked because nothing happened for a while, but the server can't be reached. Trying again.",
+    "tryAgain": "Try again"
+  },
   "shell": {
+    "refresh": "Refresh data",
+    "refreshing": "Refreshing data",
+    "refreshed": "Data refreshed",
     "myProfile": "My profile",
     "searchPlaceholder": "Search or jump to…",
     "search": "Search",
@@ -323,6 +337,11 @@
   "onboarding": {
     "title": "Set up your workspace",
     "subtitle": "Four quick steps. You can change everything later in Settings.",
+    "welcomeTitle": "Welcome",
+    "welcomeBody": "You don't have a workspace yet. Create one to start.",
+    "createWorkspace": "Create workspace",
+    "confirmEmailTitle": "Confirm your email first",
+    "confirmEmailBody": "Open the link we sent to {email}, then reload this page to create a workspace.",
     "stepOf": "Step {current} of {total}",
     "step1": "Business profile",
     "step2": "Tax, currency & units",
@@ -2731,9 +2750,8 @@
     "openFeed": "View full feed",
     "muteChime": "Mute chime in this tab",
     "unmuteChime": "Unmute chime in this tab",
-    "livePaused": "Live paused — too many open tabs",
-    "liveDisconnected": "Live updates paused — connection lost",
-    "reconnect": "Reconnect",
+    "liveDisconnected": "New alerts can't be loaded right now. Trying again every minute.",
+    "checkNow": "Check now",
     "dismissToast": "Dismiss alert",
     "batchPill": "{count, plural, one {# alert} other {# alerts}}",
     "severity": {
@@ -2899,7 +2917,7 @@
       "dead": "Gave up",
       "skipped": "Skipped"
     },
-    "liveSignedOut": "Live alerts stopped: your session ended. Reload the page to sign in again.",
+    "liveSignedOut": "Alerts stopped because your session or your access ended. Reload the page.",
     "ruleInAppHint": "Turning In-app off also stops external sends for that event.",
     "channelRemoveConfirm": "Click again to remove this channel and its secrets",
     "webhookPasteLabel": "Signing key from Shopify admin",

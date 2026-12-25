@@ -16,24 +16,19 @@ type ConsoleGuard = {
   allow: (pattern: RegExp) => void;
 };
 
-// The signed-in shell keeps one live alert stream open, so Playwright's "networkidle" never fires.
-const LIVE_STREAM = "/api/notifications/stream";
 const inFlight = new WeakMap<Page, Set<Request>>();
 
 function trackRequests(page: Page): void {
   const pending = new Set<Request>();
   inFlight.set(page, pending);
-  page.on("request", (r) => {
-    if (!r.url().includes(LIVE_STREAM)) pending.add(r);
-  });
+  page.on("request", (r) => pending.add(r));
   page.on("requestfinished", (r) => pending.delete(r));
   page.on("requestfailed", (r) => pending.delete(r));
 }
 
-/** "networkidle" for the fixture page, ignoring the live stream: 500 ms with nothing in flight. */
+/** "networkidle" for the fixture page: 500 ms with nothing in flight. */
 export async function waitForNetworkQuiet(page: Page): Promise<void> {
   const pending = inFlight.get(page);
-  // Other tabs / contexts (public buyer pages) have no live stream, so "networkidle" works there.
   if (!pending) return page.waitForLoadState("networkidle");
   await page.waitForLoadState("load");
   let quietSince = Date.now();
