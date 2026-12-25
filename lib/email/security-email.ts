@@ -6,7 +6,7 @@ import messages from "@/messages/en.json";
 
 import { sendEmail } from "./resend";
 
-export type SecurityEmailKind = "passwordChanged" | "mfaEnabled" | "mfaDisabled" | "recoveryCodesRegenerated" | "recoveryCodeUsed";
+export type SecurityEmailKind = "passwordChanged" | "passwordUnconfirmed" | "mfaEnabled" | "mfaDisabled" | "recoveryCodesRegenerated" | "recoveryCodeUsed";
 
 /** Tells the account owner about a change to how they sign in. Never contains a code, a password or a sign-in link. */
 export async function sendSecurityEmail(kind: SecurityEmailKind, to: string | null): Promise<void> {

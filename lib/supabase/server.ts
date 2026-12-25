@@ -42,7 +42,7 @@ export async function createSupabaseServerClient(options: { timeoutMs?: number }
             cookieStore.set(name, value, authCookieOptions(options));
           }
         } catch (err) {
-          // Server Components cannot write cookies; middleware refreshes the session instead.
+          // Server Components cannot write cookies; proxy.ts refreshes the session instead.
           if (!(err instanceof Error) || !/Cookies can only be modified/i.test(err.message)) {
             throw err;
           }

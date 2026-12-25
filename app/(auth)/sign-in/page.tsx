@@ -8,6 +8,7 @@ import { Alert } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { getServerSessionContext, noWorkspacePath } from "@/lib/auth/server";
 import { safeNext } from "@/lib/auth/sign-in-url";
+import { firstParam, type PageSearchParams } from "@/lib/search-params";
 
 export const dynamic = "force-dynamic";
 
@@ -16,17 +17,13 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t("signInTitle") };
 }
 
-type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
-
-function first(value: string | string[] | undefined): string | undefined {
-  return Array.isArray(value) ? value[0] : value;
-}
+type Props = { searchParams: PageSearchParams };
 
 export default async function SignInPage({ searchParams }: Props) {
   // DB-verified check (not just the JWT signature) so a revoked session never loops.
   const session = await getServerSessionContext();
   const params = await searchParams;
-  const next = safeNext(first(params.next));
+  const next = safeNext(firstParam(params.next));
   // Signed in again in another tab: this one goes back to its own page.
   if (session.userId) redirect(session.tenantId ? (next ?? "/dashboard") : noWorkspacePath(session, next));
   const t = await getTranslations("auth");
@@ -37,7 +34,7 @@ export default async function SignInPage({ searchParams }: Props) {
         <CardDescription>{t("signInSubtitle")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {first(params.reason) === "idle" ? <Alert role="status">{t("idleSignedOut")}</Alert> : null}
+        {firstParam(params.reason) === "idle" ? <Alert role="status">{t("idleSignedOut")}</Alert> : null}
         {/* While Auth does not answer nobody knows: the other tabs keep their pages and what was typed there. */}
         {session.uncertain && !session.endedByInactivity ? null : <SignedOutSignal />}
         <SignInForm next={next} />

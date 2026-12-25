@@ -18,7 +18,8 @@ import { ACCOUNT_AUTH_TIMEOUT_MS, createSupabaseServerClient } from "@/lib/supab
 
 const codeSchema = z.string().max(20).transform((v) => v.replace(/[\s-]/g, "")).pipe(z.string().regex(/^\d{6}$/, "code_format"));
 const factorCodeSchema = z.object({ factorId: z.guid(), code: codeSchema });
-const proofSchema = z.object({ currentPassword: z.string().min(1, "password_required").max(200), code: codeSchema });
+const passwordSchema = z.object({ currentPassword: z.string({ error: "password_required" }).min(1, "password_required").max(200) });
+const proofSchema = passwordSchema.extend({ code: codeSchema });
 
 const client = () => createSupabaseServerClient({ timeoutMs: ACCOUNT_AUTH_TIMEOUT_MS });
 const STATE_CHANGED: ActionFailure = { ok: false, error: "mfa_state_changed" };
@@ -35,14 +36,14 @@ export type MfaEnrollment = {
   qrCode: string;
   /** For typing into the app by hand. */
   secret: string;
-  uri: string;
 };
 
 /**
- * Starts connecting an authenticator app. Nothing changes until its first code is checked. When two-step login is already
- * on (a new phone), the current password and a code from the old app are needed: an unlocked screen must not be enough.
+ * Starts connecting an authenticator app. Nothing changes until its first code is checked. An unlocked screen must not be
+ * enough to connect someone else's phone: the current password is always needed, and a code from the old app when there is
+ * one. That includes the forced setup: a session may have been open for hours when its role starts to need two-step login.
  */
-export async function startMfaEnrollAction(proof?: { currentPassword: string; code: string }): Promise<ActionResultWith<MfaEnrollment>> {
+export async function startMfaEnrollAction(proof?: { currentPassword: string; code?: string }): Promise<ActionResultWith<MfaEnrollment>> {
   const guard = await guardAccountAction("auth.mfa_enroll", ["ok", "setup"]);
   if (!guard.ok) return guard.failure;
   const { session } = guard;
@@ -51,16 +52,23 @@ export async function startMfaEnrollAction(proof?: { currentPassword: string; co
     let factors = await listTotpFactors(supabase);
     if ("ok" in factors) return factors;
     if (session.mfa.enrolled || factors.verified.length > 0) {
+      // A form without a code field: it was opened before another tab connected an app.
+      if (proof && proof.code === undefined) return STATE_CHANGED;
       const parsed = proofSchema.safeParse(proof);
       if (!parsed.success) return invalidInput(parsed.error);
       const current = factors.verified[0];
       if (!current) return STATE_CHANGED;
-      const wrong = await checkCurrentPassword(session, parsed.data.currentPassword);
+      const wrong = await checkCurrentPassword(session, parsed.data.currentPassword, AUDIT_ACTIONS.authMfaEnabled);
       if (wrong) return wrong;
       const checked = await checkCode(supabase, session, current.id, parsed.data.code);
       if (!checked.ok) return checked;
       factors = await listTotpFactors(supabase);
       if ("ok" in factors) return factors;
+    } else {
+      const parsed = passwordSchema.safeParse(proof ?? {});
+      if (!parsed.success) return invalidInput(parsed.error);
+      const wrong = await checkCurrentPassword(session, parsed.data.currentPassword, AUDIT_ACTIONS.authMfaEnabled);
+      if (wrong) return wrong;
     }
     // Attempts that were never finished.
     await removeFactors(supabase, factors.unverified.map((f) => f.id));
@@ -70,7 +78,7 @@ export async function startMfaEnrollAction(proof?: { currentPassword: string; co
       friendlyName: `Authenticator app (${new Date().toISOString()})`,
     });
     if (error) throw error;
-    return { ok: true, data: { factorId: data.id, qrCode: data.totp.qr_code, secret: data.totp.secret, uri: data.totp.uri } };
+    return { ok: true, data: { factorId: data.id, qrCode: data.totp.qr_code, secret: data.totp.secret } };
   } catch (err) {
     return mfaFailure(err, "mfa-enroll");
   }
@@ -159,7 +167,7 @@ export async function disableMfaAction(currentPassword: string, code: string): P
     if ("ok" in factors) return factors;
     const current = factors.verified[0];
     if (!current) return STATE_CHANGED;
-    const wrong = await checkCurrentPassword(session, parsed.data.currentPassword);
+    const wrong = await checkCurrentPassword(session, parsed.data.currentPassword, AUDIT_ACTIONS.authMfaDisabled);
     if (wrong) return wrong;
     const checked = await checkCode(supabase, session, current.id, parsed.data.code);
     if (!checked.ok) return checked;
@@ -228,7 +236,8 @@ export async function recoverMfaWithCodeAction(recoveryCode: string): Promise<Ac
       return rows[0]?.result;
     });
     if (result === "locked") return { ok: false, error: "rate_limited" };
-    if (result === "not_applicable") return STATE_CHANGED;
+    // The second step is still missing, so this session came from an emailed link: a mailbox must not replace the phone.
+    if (result === "not_applicable") return { ok: false, error: "recovery_needs_password" };
     if (result !== "used") return refused;
   } catch (err) {
     return mfaFailure(err, "mfa-recovery");

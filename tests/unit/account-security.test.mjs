@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { base32Decode, base32Encode, totp } from "../../scripts/totp.mjs";
+import { base32Decode, base32Encode, totp } from "../../scripts/totp.ts";
 import { changePasswordSchema, newPasswordSchema, resetPasswordSchema } from "../../lib/auth/password-policy.ts";
 import { generateRecoveryCodes, hashRecoveryCode, normalizeRecoveryCode, RECOVERY_CODE_COUNT } from "../../lib/auth/recovery-codes.ts";
 import { mfaUrl, safeNext } from "../../lib/auth/sign-in-url.ts";

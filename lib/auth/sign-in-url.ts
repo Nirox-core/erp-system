@@ -1,4 +1,4 @@
-/** Set by middleware on every request: the page path and query being asked for. */
+/** Set by proxy.ts on every request: the page path and query being asked for. */
 export const REQUEST_PATH_HEADER = "x-oms-path";
 
 export type SignInReason = "idle";

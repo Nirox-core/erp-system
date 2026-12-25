@@ -7,7 +7,7 @@ import { createClient } from "@supabase/supabase-js";
 // @ts-expect-error -- plain ESM dev script without type declarations
 import { passSecondStep as passSecondStepJs, totpSecrets as totpSecretsJs } from "../../scripts/dev-users.mjs";
 // @ts-expect-error -- plain ESM dev script without type declarations
-import { totp as totpJs } from "../../scripts/totp.mjs";
+import { totp as totpJs } from "../../scripts/totp.ts";
 
 export const totp = totpJs as (secret: string, nowMs?: number) => string;
 /** email -> secret of every authenticator connected by the seed or by connectAuthenticator(). */

@@ -1,6 +1,6 @@
 "use client";
 
-import { LogOut, Monitor, Moon, Shield, Sun, UserRound } from "lucide-react";
+import { KeyRound, LogOut, Monitor, Moon, Shield, Sun, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useTheme } from "next-themes";
@@ -60,6 +60,12 @@ export function UserMenu({
           <Link href="/settings">
             <UserRound aria-hidden="true" />
             {t("myProfile")}
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/settings/security">
+            <KeyRound aria-hidden="true" />
+            {t("accountSecurity")}
           </Link>
         </DropdownMenuItem>
         {showPlatformAdmin ? (

@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 
-import { expect as baseExpect, expectNoHorizontalOverflow, screenCheck, signIn, test, waitForNetworkQuiet } from "./fixtures";
+import { expect as baseExpect, expectNoHorizontalOverflow, screenCheck, setUpTwoStep, signIn, test, waitForNetworkQuiet } from "./fixtures";
 
 /**
  * Phase 6.5: multi-image product create + category normalisation, sample CSV + bulk import,
@@ -196,6 +196,7 @@ test.describe("billing downgrade lock + help", () => {
     await page.getByLabel("Location name").fill("London DC");
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByRole("button", { name: "Create workspace" }).click();
+    await setUpTwoStep(page, password);
     await page.waitForURL(/\/dashboard/, { timeout: 60_000 });
 
     await page.goto("/settings/billing");

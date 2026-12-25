@@ -84,14 +84,20 @@ export async function requestJson(): Promise<string> {
   return JSON.stringify({ request_id: meta.requestId, ip: meta.ip, user_agent: meta.userAgent?.slice(0, 500) ?? null });
 }
 
-/** Checks the current password with a sign-in of its own that never touches this browser's cookies. Null = correct. */
-export async function checkCurrentPassword(session: AccountSession, password: string): Promise<ActionFailure | null> {
+/**
+ * Checks the current password with a sign-in of its own that never touches this browser's cookies. Null = correct.
+ * Every wrong one is counted, and logged as a failed attempt at `action`.
+ */
+export async function checkCurrentPassword(session: AccountSession, password: string, action: LogActionInput["action"]): Promise<ActionFailure | null> {
   if (!session.email) return { ok: false, error: "session_invalid" };
   if (!(await takeAttempt(session.accessToken, "password"))) return { ok: false, error: "rate_limited" };
   const auth = createDetachedAuthClient().auth;
   const { data, error } = await auth.signInWithPassword({ email: session.email, password });
   if (error || !data.session) {
-    return (error && authServiceFailure(error)) ?? { ok: false, error: "invalid_password", fieldErrors: { currentPassword: ["password_incorrect"] } };
+    const service = error && authServiceFailure(error);
+    if (service) return service;
+    await logAccountEvent(session, { action, entityType: "auth_account", entityId: session.userId, summary: "Current sign-in details refused", status: "failed" });
+    return { ok: false, error: "invalid_password", fieldErrors: { currentPassword: ["password_incorrect"] } };
   }
   const { error: signOutError } = await auth.signOut({ scope: "local" });
   if (signOutError) console.error("[account] the session of a password check could not be closed", signOutError.code ?? signOutError.message);

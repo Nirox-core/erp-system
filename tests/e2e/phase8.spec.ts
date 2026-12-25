@@ -5,7 +5,7 @@ import postgres from "postgres";
 
 import { seededInt } from "../../lib/reconciliation/seeded";
 
-import { expect as baseExpect, screenCheck, signIn, test } from "./fixtures";
+import { credentials, expect as baseExpect, screenCheck, setUpTwoStep, signIn, test } from "./fixtures";
 
 /**
  * Phase 8: supplier -> foreign-currency purchase order -> cost-blind receiving -> WAC and payments,
@@ -94,6 +94,8 @@ test.afterAll(async () => {
       await tx`set local session_replication_role = replica`;
       await tx`delete from public.tenant_memberships m using public.users u where u.id = m.user_id and u.email = 'newbie@example.test' and m.tenant_id = ${SANDBOX}`;
     });
+    // Other specs sign this person in with the password alone.
+    await sql`delete from auth.mfa_factors f using auth.users u where u.id = f.user_id and u.email = 'newbie@example.test'`;
   });
 });
 
@@ -296,6 +298,12 @@ test("/admin: refused to a workspace admin; platform staff downgrade, support se
   await expect(banner).toBeVisible();
   await page.mouse.wheel(0, 2000);
   await expect(banner).toBeInViewport();
+  // The admin's own login cannot be changed from inside a customer's workspace.
+  await page.goto("/settings/security");
+  await expect(page.getByText("Stop the support session to change your own password")).toBeVisible();
+  await expect(page.getByLabel("Current password")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Replace authenticator" })).toHaveCount(0);
+  await screenCheck(page);
   await banner.getByRole("button", { name: "End support session" }).click();
   await page.waitForURL(/\/admin$/);
   await page.goto("/dashboard");
@@ -311,6 +319,9 @@ test("/admin: refused to a workspace admin; platform staff downgrade, support se
   await expect.poll(() => db(async (sql) => (await sql`select 1 from public.tenants where id = ${SANDBOX} and suspended_at is not null`).length)).toBe(1);
 
   await switchUser(page, "newbie");
+  // An owner needs the second step first, also when the only workspace is suspended.
+  await setUpTwoStep(page, credentials("newbie").password);
+  await page.waitForURL(/\/onboarding/);
   for (const path of ["/dashboard", "/onboarding", "/procurement"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { name: "Workspace suspended" })).toBeVisible();

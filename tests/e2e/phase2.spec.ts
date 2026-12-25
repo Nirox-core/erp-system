@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 
-import { expect, screenCheck, signIn, test, waitForNetworkQuiet } from "./fixtures";
+import { expect, screenCheck, setUpTwoStep, signIn, test, waitForNetworkQuiet } from "./fixtures";
 
 /** Each project (1440 / 390) runs the whole file; screens are checked for overflow + console. */
 
@@ -210,6 +210,7 @@ test.describe("onboarding wizard", () => {
     await expect(page.getByText("Start in Sandbox Mode")).toBeVisible();
     await screenCheck(page);
     await page.getByRole("button", { name: "Create workspace" }).click();
+    await setUpTwoStep(page, password);
     await page.waitForURL(/\/dashboard/, { timeout: 60_000 });
     await expect(page.getByRole("heading", { level: 1, name: "Executive overview" })).toBeVisible();
     await screenCheck(page);
@@ -252,6 +253,7 @@ test.describe("onboarding wizard", () => {
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByText("Connect channels later").click();
     await page.getByRole("button", { name: "Create workspace" }).click();
+    await setUpTwoStep(page, password);
     await page.waitForURL(/\/dashboard/, { timeout: 60_000 });
 
     await page.goto("/settings/billing");

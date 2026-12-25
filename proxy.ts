@@ -16,7 +16,7 @@ function matches(pathname: string, prefixes: string[]): boolean {
  * protected pages. This is a UX gate only: every page, action, and route handler re-verifies
  * the session on the server and Postgres re-verifies the token in each transaction.
  */
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
   if (!requestHeaders.get("x-request-id")) {
     requestHeaders.set("x-request-id", crypto.randomUUID());
@@ -34,7 +34,7 @@ export async function middleware(request: NextRequest) {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.SUPABASE_ANON_KEY;
   if (!url || !key) {
-    console.error("[middleware] SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY not configured");
+    console.error("[proxy] SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY not configured");
     return response;
   }
 

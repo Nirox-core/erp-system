@@ -66,6 +66,12 @@ export function SignInForm({ next }: { next: string | null }) {
           aria-describedby={describedBy(passwordError && "password-error")}
         />
         <FieldError id="password-error" message={passwordError} />
+        <Link
+          href="/forgot-password"
+          className="-mb-2 inline-flex min-h-11 items-center text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+        >
+          {t("forgotPassword")}
+        </Link>
       </div>
       <Button type="submit" className="min-h-11 w-full cursor-pointer" disabled={pending}>
         {pending ? t("signingIn") : t("signIn")}

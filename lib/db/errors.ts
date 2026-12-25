@@ -84,7 +84,9 @@ export type AppErrorCode =
   | "invalid_code"
   | "invalid_password"
   | "recovery_code_invalid"
-  | "recovery_link_invalid";
+  | "recovery_link_invalid"
+  | "recovery_needs_password"
+  | "password_unconfirmed";
 
 const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   "42501": "forbidden",

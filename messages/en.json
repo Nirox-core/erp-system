@@ -106,6 +106,8 @@
     "invalid_code": "That code isn't right. Check the app for the current code and try again.",
     "invalid_password": "That isn't your current password.",
     "recovery_code_invalid": "That recovery code isn't right or was already used.",
+    "recovery_needs_password": "A recovery code works only after you sign in with your password, not after an emailed link. If you know neither, ask the platform administrator to reset your login.",
+    "password_unconfirmed": "The sign-in service didn't answer in time, so your password may or may not have changed. Sign in with the new one first, then with the old one.",
     "recovery_link_invalid": "This reset link has expired or was already used. Ask for a new one.",
     "workspace_changed": "Your active workspace changed after this page was opened, so nothing was saved. Reload the page and try again.",
     "detail": {
@@ -141,6 +143,11 @@
     "passwordChanged": {
       "subject": "Your password was changed",
       "body": "The password of your account was changed. Every other device was signed out.",
+      "notYou": "If this wasn't you, choose \"Forgot password\" on the sign-in page now and tell the person who runs your workspace."
+    },
+    "passwordUnconfirmed": {
+      "subject": "Your password may have been changed",
+      "body": "Someone who was signed in to your account asked for a new password, and the sign-in service did not confirm it. It may or may not have changed.",
       "notYou": "If this wasn't you, choose \"Forgot password\" on the sign-in page now and tell the person who runs your workspace."
     },
     "mfaEnabled": {
@@ -198,7 +205,8 @@
     "secureNote": "Protected by server-side session verification.",
     "emailInvalid": "Enter a valid email address.",
     "passwordRequired": "Enter your password.",
-    "fullNameInvalid": "Enter your name (at least 2 characters)."
+    "fullNameInvalid": "Enter your name (at least 2 characters).",
+    "forgotPassword": "Forgot password?"
   },
   "nav": {
     "main": "Main navigation",
@@ -229,7 +237,8 @@
     "openMenu": "Open navigation",
     "phaseHint": "Arrives in a later release",
     "ai": "AI & forecasts",
-    "taxRates": "Tax rates"
+    "taxRates": "Tax rates",
+    "security": "Account security"
   },
   "session": {
     "warningTitle": "Still there?",
@@ -309,7 +318,8 @@
     "askCopilot": "Ask AI Copilot...",
     "groupAssistant": "Assistant",
     "unknownTaxBanner": "{count, plural, one {# product uses a tax code with no rate} other {# products use a tax code with no rate}}",
-    "unknownTaxBannerCta": "Show products"
+    "unknownTaxBannerCta": "Show products",
+    "accountSecurity": "Account security"
   },
   "channels": {
     "amazon": "Amazon",
@@ -3565,5 +3575,153 @@
     "syncOff": "Sync is off",
     "stockRetry": "Try again",
     "stockLoading": "Loading stock"
+  },
+  "account": {
+    "forgot": {
+      "title": "Forgot your password?",
+      "subtitle": "Enter your work email. We'll send you a link to choose a new password.",
+      "submit": "Send reset link",
+      "submitting": "Sending…",
+      "back": "Back to sign in",
+      "sentTitle": "Check your inbox",
+      "sent": "If an account exists for {email}, a reset link is on its way. It works once, for one hour. It can take a few minutes, so check your spam folder too.",
+      "again": "Use a different email",
+      "linkInvalidTitle": "This link doesn't work any more",
+      "linkInvalid": "Reset links work once and expire after an hour. Ask for a new one below."
+    },
+    "confirm": {
+      "title": "Reset your password",
+      "subtitle": "One more click and you can choose a new password.",
+      "body": "If you didn't ask for this, close this page. Your password stays the same.",
+      "submit": "Continue to reset password",
+      "submitting": "Checking the link…"
+    },
+    "reset": {
+      "title": "Choose a new password",
+      "subtitleFor": "For {email}. Every other device will be signed out.",
+      "submit": "Save new password",
+      "submitting": "Saving…",
+      "doneTitle": "Your password was changed",
+      "done": "Every other device was signed out. Sign in again with your new password.",
+      "signIn": "Go to sign in",
+      "newLink": "Ask for a new link"
+    },
+    "password": {
+      "current": "Current password",
+      "new": "New password",
+      "confirm": "Confirm new password",
+      "rules": "Your password needs:",
+      "ruleLength": "At least {min} characters",
+      "ruleCase": "A lowercase and an uppercase letter",
+      "ruleMix": "A number or a symbol",
+      "met": "met",
+      "notMet": "not met yet"
+    },
+    "code": {
+      "label": "6-digit code",
+      "hint": "From your authenticator app. It changes every 30 seconds."
+    },
+    "setup": {
+      "title": "Set up two-step login",
+      "subtitleRequired": "Your role needs it. After your password you'll also enter a code from an app on your phone.",
+      "subtitle": "After your password you'll also enter a code from an app on your phone.",
+      "onTitle": "Two-step login is on",
+      "onSubtitle": "Signing in now needs your password and a code from your authenticator app.",
+      "intro": "You need an authenticator app such as Google Authenticator, Microsoft Authenticator or 1Password.",
+      "start": "Start setup",
+      "starting": "Starting…",
+      "notNow": "Not now",
+      "proofIntro": "First confirm that it's you.",
+      "replaceIntro": "To connect a different phone, confirm that it's you. The old app keeps working until the new one is connected.",
+      "replaceStart": "Connect a new app",
+      "scan": "1. Scan this with your authenticator app",
+      "qrAlt": "QR code for your authenticator app",
+      "manual": "Can't scan it? Type this key into the app:",
+      "copyKey": "Copy key",
+      "enter": "2. Enter the code the app shows",
+      "verify": "Turn on two-step login",
+      "verifyReplace": "Connect this app",
+      "verifying": "Checking…",
+      "restart": "Start again"
+    },
+    "codes": {
+      "title": "Save your recovery codes",
+      "body": "Each code gets you back in once if you lose your phone. Keep them somewhere other than your phone.",
+      "once": "They are shown only now. When you leave this page you can't see them again.",
+      "list": "Recovery codes",
+      "copy": "Copy all",
+      "copied": "Copied",
+      "keyCopyFailed": "Copying didn't work. Type the key instead.",
+      "copyFailed": "Copying didn't work. Download the codes or write them down.",
+      "download": "Download .txt",
+      "saved": "I have saved these recovery codes",
+      "toDashboard": "Continue to dashboard",
+      "continue": "Continue",
+      "done": "Done",
+      "file": "{app} recovery codes for {email}\nMade on {date}. Each code works once. Older codes no longer work.\n\n{codes}\n"
+    },
+    "challenge": {
+      "title": "Two-step login",
+      "subtitle": "One more step to finish signing in.",
+      "submit": "Continue",
+      "submitting": "Checking…",
+      "useRecovery": "Lost your phone? Use a recovery code",
+      "useApp": "Use the authenticator app instead",
+      "recoveryTitle": "Use a recovery code",
+      "recoverySubtitle": "Enter one of the codes you saved when you set up two-step login.",
+      "recoveryLabel": "Recovery code",
+      "recoverySubmit": "Use this code",
+      "recoveryNote": "The code works once and removes the lost phone. Next you'll connect a new one.",
+      "bothLost": "Lost your password and your phone? Ask the platform administrator. They have to check who you are before they can reset your login."
+    },
+    "security": {
+      "title": "Account security",
+      "support": "This is your customer's workspace. Stop the support session to change your own password or two-step login.",
+      "passwordTitle": "Change password",
+      "passwordSubtitle": "Every other device will be signed out.",
+      "passwordSubmit": "Change password",
+      "passwordSubmitting": "Changing…",
+      "passwordDone": "Your password was changed. Every other device was signed out.",
+      "mfaTitle": "Two-step login",
+      "mfaSubtitle": "A code from your phone in addition to your password.",
+      "on": "On",
+      "off": "Off",
+      "required": "Required for your role",
+      "unavailable": "Two-step login can't be shown right now. Reload the page in a moment.",
+      "offBody": "Anyone who knows your password can sign in. Turn on two-step login to stop that.",
+      "appName": "Authenticator app",
+      "connected": "Connected on {date}",
+      "codesLeft": "Recovery codes left",
+      "codesCount": "{count} of 10",
+      "codesLow": "You have {count, plural, =0 {no recovery codes} one {only # recovery code} other {only # recovery codes}} left. Make new ones now, so a lost phone can't lock you out.",
+      "setUp": "Set up authenticator",
+      "replace": "Replace authenticator",
+      "regenerate": "New recovery codes",
+      "disable": "Turn off two-step login",
+      "enforced": "Your role needs two-step login, so it can't be turned off. You can connect a different app instead.",
+      "regenerateBody": "Your old recovery codes stop working at once.",
+      "regenerateSubmit": "Make new codes",
+      "regenerating": "Making new codes…",
+      "disableBody": "After this, your password alone is enough to sign in. Your recovery codes are deleted.",
+      "disableSubmit": "Turn it off",
+      "disabling": "Turning it off…",
+      "disabled": "Two-step login is off."
+    },
+    "problems": {
+      "password_too_short": "Use at least 12 characters.",
+      "password_too_long": "That's too long. Use 72 characters or fewer (fewer with accents or emoji).",
+      "password_needs_mix": "Mix lowercase and uppercase letters with a number or a symbol.",
+      "password_mismatch": "The two passwords don't match.",
+      "password_same": "Choose a password that's different from your current one.",
+      "password_weak": "That password is too easy to guess. Choose another one.",
+      "password_required": "Enter your current password.",
+      "password_incorrect": "That isn't your current password.",
+      "code_format": "Enter the 6 digits from your app.",
+      "code_incorrect": "That code isn't right. Check it and try again.",
+      "email_invalid": "Enter a valid email address.",
+      "other": "Check this field."
+    },
+    "rateLimited": "Too many tries. Wait 15 minutes, then try again.",
+    "signInAgain": "Sign in again"
   }
 }

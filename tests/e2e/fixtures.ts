@@ -1,4 +1,4 @@
-import { totp } from "../../scripts/totp.mjs";
+import { totp } from "../../scripts/totp";
 import { test as base, expect, type Page, type Request } from "@playwright/test";
 
 export type UserKey = "admin" | "ops" | "sales" | "viewer" | "warehouse" | "newbie";
@@ -16,7 +16,7 @@ export function credentials(key: UserKey): Credentials {
 export function authenticatorCode(key: UserKey): string {
   const { totpSecret } = credentials(key);
   if (!totpSecret) throw new Error(`${key} has no authenticator`);
-  return (totp as (secret: string) => string)(totpSecret);
+  return totp(totpSecret);
 }
 
 type ConsoleGuard = {
@@ -99,7 +99,49 @@ export async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   expect(scrollWidth, `page is ${scrollWidth}px wide at a ${width}px viewport`).toBeLessThanOrEqual(width);
 }
 
+let shot = 0;
+
 export async function screenCheck(page: Page): Promise<void> {
   await waitForNetworkQuiet(page);
   await expectNoHorizontalOverflow(page);
+  // For looking at the screens: E2E_SHOTS=<folder> npm run test:e2e
+  if (process.env.E2E_SHOTS) {
+    const name = `${page.viewportSize()!.width}-${String(shot++).padStart(3, "0")}-${new URL(page.url()).pathname.replaceAll("/", "_")}.png`;
+    await page.screenshot({ path: `${process.env.E2E_SHOTS}/${name}`, fullPage: true });
+  }
+}
+
+/** Every setup starts with the password: an open screen is not enough. */
+export async function startSetup(page: Page, password: string): Promise<void> {
+  const start = page.getByRole("button", { name: "Start setup" });
+  await page.locator("form").filter({ has: start }).getByLabel("Current password").fill(password);
+  await start.click();
+}
+
+/** From "Start setup" to the ten codes. Returns the app's secret and the codes. */
+export async function connectApp(page: Page): Promise<{ secret: string; codes: string[] }> {
+  await expect(page.getByLabel("6-digit code")).toBeVisible();
+  const qr = page.getByRole("img", { name: "QR code for your authenticator app" });
+  await expect.poll(() => qr.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  const secret = (await page.getByTestId("mfa-secret").innerText()).trim();
+  await page.getByLabel("6-digit code").fill(totp(secret));
+  await page.getByRole("button", { name: /^(Turn on two-step login|Connect this app)$/ }).click();
+  return { secret, codes: await shownCodes(page) };
+}
+
+export async function shownCodes(page: Page): Promise<string[]> {
+  await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
+  const codes = await page.getByRole("list", { name: "Recovery codes" }).getByRole("listitem").allInnerTexts();
+  expect(new Set(codes).size).toBe(10);
+  for (const c of codes) expect(c).toMatch(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/);
+  return codes;
+}
+
+/** A new owner arrives here before anything else opens. */
+export async function setUpTwoStep(page: Page, password: string): Promise<void> {
+  await expect(page).toHaveURL(/\/mfa-setup/, { timeout: 60_000 });
+  await startSetup(page, password);
+  await connectApp(page);
+  await page.getByLabel("I have saved these recovery codes").check();
+  await page.getByRole("button", { name: /^Continue/ }).click();
 }

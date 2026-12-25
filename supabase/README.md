@@ -162,7 +162,8 @@ app; anyone else may turn it on and then needs it as well. Postgres decides (`ap
 transaction is let through once, so onboarding can finish; the new owner then goes to `/mfa-setup`.
 
 Ten recovery codes are shown once and stored as SHA-256 hashes. A code works once and does not open the workspace: it
-removes the lost authenticator, and the owner must connect a new one. Codes, recovery codes and password checks each
+removes the lost authenticator, and the owner must connect a new one. Connecting an app
+always takes the current password, and a code from the old app when there is one. Codes, recovery codes and password checks each
 allow 10 tries per person in 15 minutes (`app.auth_attempts`). Nobody but `mfa_guard` (NOLOGIN) reads these tables.
 
 App settings; the last three are server only (never `NEXT_PUBLIC_`):
@@ -186,8 +187,10 @@ needs its own mail server. In the Supabase dashboard:
 6. **Multi-Factor**: turn on the authenticator app (TOTP), enrolling and verifying.
 
 **Going live with 032:** do the steps above, then apply 032, then deploy the app at once. From 032 on, every owner and
-platform admin without an authenticator is stopped until they connect one, and the old app has no page for that. Do not
-apply it before the `/mfa-setup`, `/mfa-challenge`, `/forgot-password` and `/reset-password` pages exist.
+platform admin without an authenticator is stopped until they connect one, and the old app has no page for that.
+
+**Reset links and mail scanners.** `GET /auth/callback` only moves the token into an HttpOnly cookie; the token is spent by
+the "Continue" button on `/reset-password/confirm`. A scanner that opens the link therefore cannot use it up.
 
 **Break-glass: phone and recovery codes both lost.** There is no way to do this from the app.
 

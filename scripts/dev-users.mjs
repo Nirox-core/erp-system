@@ -4,7 +4,7 @@
  * workspace) so Playwright and integration tests can sign in for real. Passwords are derived
  * from the local stack's JWT secret: deterministic for tests, never valid anywhere else.
  * The admin (owner and platform admin) also gets a verified authenticator with a secret derived the same way, because
- * two-step login is enforced for that role here too: scripts and tests compute real codes (scripts/totp.mjs).
+ * two-step login is enforced for that role here too: scripts and tests compute real codes (scripts/totp.ts).
  *
  * Usage: node scripts/dev-users.mjs   (idempotent)
  */
@@ -14,7 +14,7 @@ import { createClient } from "@supabase/supabase-js";
 import postgres from "postgres";
 
 import { localStatus, assertLoopback } from "./local-stack.mjs";
-import { base32Encode, totp } from "./totp.mjs";
+import { base32Encode, totp } from "./totp.ts";
 
 export const TENANT_ONE = "b0000000-0000-4000-8000-000000000001";
 

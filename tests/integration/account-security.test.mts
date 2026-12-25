@@ -89,10 +89,9 @@ function data<T>(result: { ok: true; data: T } | { ok: false }): T {
   return (result as { data: T }).data;
 }
 /** Goes through the real actions, as /mfa-setup will. */
-async function enrol(p: Person, proof?: { currentPassword: string; code: string }): Promise<string[]> {
-  const started = data(await mfa.startMfaEnrollAction(proof));
+async function enrol(p: Person, oldCode?: string): Promise<string[]> {
+  const started = data(await mfa.startMfaEnrollAction({ currentPassword: p.password, code: oldCode }));
   assert.match(started.qrCode, /^data:image\/svg\+xml/);
-  assert.match(started.uri, /^otpauth:\/\/totp\//);
   const { recoveryCodes } = data(await mfa.verifyMfaEnrollAction(started.factorId, totp(started.secret)));
   totpSecrets.set(p.email, started.secret);
   return recoveryCodes;
@@ -125,11 +124,19 @@ async function requestLink(email: string): Promise<URL> {
   await Promise.all(background);
   return resetLink(email);
 }
+/** Opens the link as a mail scanner would, twice, and then as a person who also presses "Continue". */
 async function open(link: URL): Promise<string | null> {
-  const res = await callback.GET(new Request(link));
-  assert.equal(res.status, 303);
-  assert.equal(res.headers.get("cache-control"), "private, no-store");
-  return res.headers.get("location");
+  for (let i = 0; i < 3; i++) {
+    const signedIn = (await getServerSessionContext()).userId;
+    const res = await callback.GET(new Request(link));
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get("cache-control"), "private, no-store");
+    const location = res.headers.get("location");
+    if (location !== "/reset-password/confirm") return location;
+    assert.equal((await getServerSessionContext()).userId, signedIn, "opening the link signs nobody in");
+    if (i === 0) requestState.jar.set("oms_reset_link", "");
+  }
+  return expectRedirect(pw.confirmResetLinkAction());
 }
 
 describe("account security", () => {
@@ -167,7 +174,9 @@ describe("account security", () => {
     refused(await mfa.regenerateRecoveryCodesAction("123456"), "mfa_required");
     refused(await mfa.recoverMfaWithCodeAction("0000-0000-0000-0000"), "mfa_required");
 
-    const started = data(await mfa.startMfaEnrollAction());
+    refused(await mfa.startMfaEnrollAction(), "invalid_input");
+    refused(await mfa.startMfaEnrollAction({ currentPassword: "wrong" }), "invalid_password");
+    const started = data(await mfa.startMfaEnrollAction({ currentPassword: owner.password }));
     refused(await mfa.verifyMfaEnrollAction(started.factorId, String((Number(totp(started.secret)) + 500_000) % 1_000_000).padStart(6, "0")), "invalid_code");
     assert.equal(await state(), "setup");
     refused(await mfa.verifyMfaEnrollAction(randomUUID(), totp(started.secret)), "mfa_state_changed");
@@ -181,7 +190,8 @@ describe("account security", () => {
     const stored = await db<{ row: string }[]>`select row_to_json(c)::text as row from public.user_mfa_recovery_codes c join public.users u on u.id = c.user_id where u.email = ${owner.email}`;
     assert.equal(stored.length, 10);
     for (const c of recoveryCodes) assert.ok(stored.every((s) => !s.row.includes(c) && !s.row.includes(c.replaceAll("-", ""))), "only hashes are stored");
-    const [row] = await audit("auth.mfa_enabled", owner.email);
+    const [wrongTry, row] = await audit("auth.mfa_enabled", owner.email);
+    assert.deepEqual([wrongTry?.status, wrongTry?.tenant_id], ["failed", owner.tenantId]);
     assert.deepEqual([row?.status, row?.tenant_id, row?.actor_user_id], ["success", owner.tenantId, ready.userId]);
     assert.equal(row?.summary, "Two-step login turned on");
     refused(await mfa.disableMfaAction(owner.password, totp(started.secret)), "mfa_enforced");
@@ -244,7 +254,10 @@ describe("account security", () => {
     const viewer = await person("viewer");
     await login(viewer);
     assert.equal(await state(), "ok", "a viewer may work without it");
+    refused(await mfa.startMfaEnrollAction(), "invalid_input");
+    refused(await mfa.startMfaEnrollAction({ currentPassword: "wrong" }), "invalid_password");
     const first = await enrol(viewer);
+    refused(await mfa.startMfaEnrollAction({ currentPassword: viewer.password }), "mfa_state_changed");
     refused(await mfa.regenerateRecoveryCodesAction(wrongCode(viewer)), "invalid_code");
     const second = data(await mfa.regenerateRecoveryCodesAction(code(viewer))).recoveryCodes;
     assert.ok(second.every((c) => !first.includes(c)));
@@ -253,7 +266,7 @@ describe("account security", () => {
     refused(await mfa.startMfaEnrollAction(), "invalid_input");
     refused(await mfa.startMfaEnrollAction({ currentPassword: "wrong", code: code(viewer) }), "invalid_password");
     const old = totpSecrets.get(viewer.email)!;
-    await enrol(viewer, { currentPassword: viewer.password, code: code(viewer) });
+    await enrol(viewer, code(viewer));
     assert.equal((await getMfaOverview())?.factors.length, 1, "the old app is gone");
     assert.notEqual(totpSecrets.get(viewer.email), old);
 
@@ -262,12 +275,13 @@ describe("account security", () => {
     refused(await mfa.disableMfaAction(viewer.password, code(viewer)), "mfa_required");
     await login(viewer, true);
     refused(await mfa.disableMfaAction("wrong", code(viewer)), "invalid_password");
+    assert.deepEqual((await audit("auth.mfa_disabled", viewer.email)).map((r) => r.status), ["failed"]);
     refused(await mfa.disableMfaAction(viewer.password, wrongCode(viewer)), "invalid_code");
     assert.deepEqual(await mfa.disableMfaAction(viewer.password, code(viewer)), { ok: true });
     assert.deepEqual(await getMfaOverview(), { state: "ok", enrolled: false, roleRequired: false, factors: [], recoveryCodesLeft: null });
     await withTenant(async () => null);
     assert.equal((await db`select 1 from public.user_mfa_recovery_codes c join public.users u on u.id = c.user_id where u.email = ${viewer.email}`).length, 0);
-    assert.equal((await audit("auth.mfa_disabled", viewer.email)).length, 1);
+    assert.deepEqual((await audit("auth.mfa_disabled", viewer.email)).map((r) => r.status), ["failed", "success"]);
   });
 
   it("a setup that was started but not finished dies when another one is finished", async () => {
@@ -323,6 +337,29 @@ describe("account security", () => {
     refused(await pw.changePasswordAction("a", "Changed-pass-1", "Changed-pass-1"), "session_invalid");
   });
 
+  it("change password: no answer from Auth is not reported as nothing changed", async () => {
+    const p = await person("viewer");
+    await login(p);
+    const next = `Changed-pass-${randomUUID().slice(0, 8)}`;
+    const sent = emails("passwordUnconfirmed");
+    const realFetch = globalThis.fetch;
+    // Auth makes the change, but its answer is lost.
+    globalThis.fetch = async (input, init) => {
+      const response = await realFetch(input, init);
+      const lost = init?.method === "PUT" && String(input instanceof Request ? input.url : input).includes("/auth/v1/user");
+      return lost ? new Response("", { status: 504 }) : response;
+    };
+    try {
+      refused(await pw.changePasswordAction(p.password, next, next), "password_unconfirmed");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    const rows = await audit("auth.password_changed", p.email);
+    assert.deepEqual(rows.map((r) => [r.status, r.summary]), [["failed", "Change of sign-in details not confirmed; it may have happened"]]);
+    assert.equal(emails("passwordUnconfirmed"), sent + 1);
+    await signInJar(p.email, next);
+  });
+
   it("forgot password: the same answer for everyone, and one new password per link", async () => {
     const viewer = await person("viewer");
     const unknown = `nobody-${randomUUID()}@example.test`;
@@ -360,7 +397,7 @@ describe("account security", () => {
     requestState.jar = new CookieJar();
     assert.equal(await open(await requestLink(owner.email)), "/mfa-challenge?next=%2Freset-password");
     refused(await pw.completePasswordResetAction("Stolen-mail-12", "Stolen-mail-12"), "mfa_required");
-    refused(await mfa.recoverMfaWithCodeAction(codes[0]!), "mfa_state_changed");
+    refused(await mfa.recoverMfaWithCodeAction(codes[0]!), "recovery_needs_password");
     assert.deepEqual(await mfa.verifyMfaChallengeAction(await factorId(), code(owner)), { ok: true });
     assert.deepEqual(await pw.completePasswordResetAction("Proper-pass-12", "Proper-pass-12"), { ok: true });
     assert.equal(await state(), "ok");
