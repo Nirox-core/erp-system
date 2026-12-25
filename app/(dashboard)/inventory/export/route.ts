@@ -1,7 +1,7 @@
 import { ZodError } from "zod";
 
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
-import { guardTenantAction } from "@/lib/auth/guards";
+import { guardFailureResponse, guardTenantAction } from "@/lib/auth/guards";
 import { CATALOG_EXPORT_ROW_CAP, CatalogForbiddenError, exportStockLevelsCsv } from "@/lib/catalog/queries";
 
 export const dynamic = "force-dynamic";
@@ -15,10 +15,7 @@ const NO_STORE = { "x-content-type-options": "nosniff", "cache-control": "no-sto
  */
 export async function GET(request: Request): Promise<Response> {
   const guard = await guardTenantAction("inventory.export", "/inventory/export");
-  if (!guard.ok) {
-    const status = guard.failure.error === "session_invalid" ? 401 : 403;
-    return new Response(status === 401 ? "Unauthorized" : "Forbidden", { status, headers: NO_STORE });
-  }
+  if (!guard.ok) return guardFailureResponse(guard.failure, NO_STORE);
   const params = Object.fromEntries(new URL(request.url).searchParams.entries());
   try {
     const result = await exportStockLevelsCsv(params);

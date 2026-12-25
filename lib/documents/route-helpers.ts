@@ -2,22 +2,21 @@ import "server-only";
 
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
-import { guardTenantAction } from "@/lib/auth/guards";
+import { guardFailureResponse, guardTenantAction } from "@/lib/auth/guards";
 import type { TenantSession } from "@/lib/auth/server";
 import type { Permission } from "@/lib/auth/rbac";
 import { withSessionTenant } from "@/lib/db/pool";
 
 export const NO_STORE = { "x-content-type-options": "nosniff", "cache-control": "no-store" } as const;
 
-/** Route-handler guard: verified tenant session + RBAC permission, else 401 / 403 (denial audited by the guard). */
+/** Route-handler guard: verified tenant session + RBAC permission, else 401 / 403 / 503 (denial audited by the guard). */
 export async function guardRoute(
   permission: Permission,
   target: string
 ): Promise<{ ok: true; session: TenantSession } | { ok: false; response: Response }> {
   const guard = await guardTenantAction(permission, target);
   if (guard.ok) return guard;
-  const status = guard.failure.error === "session_invalid" ? 401 : 403;
-  return { ok: false, response: new Response(status === 401 ? "Unauthorized" : "Forbidden", { status, headers: NO_STORE }) };
+  return { ok: false, response: guardFailureResponse(guard.failure, NO_STORE) };
 }
 
 /**

@@ -38,7 +38,8 @@ export default async function SignInPage({ searchParams }: Props) {
       </CardHeader>
       <CardContent className="space-y-4">
         {first(params.reason) === "idle" ? <Alert role="status">{t("idleSignedOut")}</Alert> : null}
-        <SignedOutSignal />
+        {/* While Auth does not answer nobody knows: the other tabs keep their pages and what was typed there. */}
+        {session.uncertain && !session.endedByInactivity ? null : <SignedOutSignal />}
         <SignInForm next={next} />
       </CardContent>
     </Card>

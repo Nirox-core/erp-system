@@ -62,6 +62,13 @@ BEGIN
     RAISE EXCEPTION 'FAIL: service_role can use schema app';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
+  -- Functions and sequences too. Trigger functions cannot be called.
+  FOR r IN SELECT p.oid::regprocedure AS t FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prorettype <> 'trigger'::regtype
+             AND has_function_privilege('service_role', p.oid, 'EXECUTE')
+  LOOP RAISE EXCEPTION 'FAIL: service_role can call %', r.t; END LOOP;
+  FOR r IN SELECT c.relname AS t FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace 
+             AND CASE WHEN c.relkind = 'S' THEN has_sequence_privilege('service_role', c.oid, 'USAGE, SELECT, UPDATE') ELSE false END
+  LOOP RAISE EXCEPTION 'FAIL: service_role can use sequence %', r.t; END LOOP;
   PERFORM 1 FROM storage.objects LIMIT 1;
   PERFORM 1 FROM storage.buckets LIMIT 1;
 END $$;

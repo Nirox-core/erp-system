@@ -3,7 +3,7 @@
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { updateBusinessProfileAction } from "@/app/(dashboard)/settings/actions";
 import { FieldError } from "@/components/catalog/field-hint";
@@ -18,6 +18,11 @@ import { CURRENCIES, TAX_REGIMES, TIMEZONES } from "@/lib/onboarding/schema";
 import type { BusinessProfileDTO } from "@/lib/tenant/queries";
 import type { TaxIdKind } from "@/lib/tenant/tax-registration";
 
+/** What the form shows, without the version stamps. */
+function contentOf(p: BusinessProfileDTO): string {
+  return JSON.stringify({ ...p, updatedAt: null, taxProfile: p.taxProfile && { ...p.taxProfile, updatedAt: null } });
+}
+
 export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }) {
   const t = useTranslations("settings.businessProfile");
   const tOnb = useTranslations("onboarding");
@@ -30,11 +35,28 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
 
   const [expectedUpdatedAt, setExpectedUpdatedAt] = useState(initial.updatedAt);
   const [expectedTaxUpdatedAt, setExpectedTaxUpdatedAt] = useState(initial.taxProfile?.updatedAt ?? null);
-  // Another save (e.g. Branding) bumps the tenant stamp; follow the server value when props change.
+  const contentRef = useRef(contentOf(initial));
+  const editedRef = useRef(false);
+  const [formKey, setFormKey] = useState(0);
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
+  // Another save (e.g. Branding) bumps the tenant stamp; follow it. But when a colleague changed what this form shows,
+  // an edited form keeps its old stamp: the save is then refused as stale instead of undoing their change.
   useEffect(() => {
+    const taxUpdatedAt = initial.taxProfile?.updatedAt ?? null;
+    const content = contentOf(initial);
+    const ownSave = initial.updatedAt === expectedUpdatedAt && taxUpdatedAt === expectedTaxUpdatedAt;
+    if (content !== contentRef.current && !ownSave) {
+      if (editedRef.current) {
+        setChangedElsewhere(true);
+        return;
+      }
+      setFormKey((k) => k + 1);
+    }
+    contentRef.current = content;
+    setChangedElsewhere(false);
     setExpectedUpdatedAt(initial.updatedAt);
-    setExpectedTaxUpdatedAt(initial.taxProfile?.updatedAt ?? null);
-  }, [initial.updatedAt, initial.taxProfile?.updatedAt]);
+    setExpectedTaxUpdatedAt(taxUpdatedAt);
+  }, [initial, expectedUpdatedAt, expectedTaxUpdatedAt]);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
@@ -131,6 +153,7 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
         setError(message(res));
         return;
       }
+      editedRef.current = false;
       setExpectedUpdatedAt(res.data.updatedAt);
       setExpectedTaxUpdatedAt(res.data.taxProfileUpdatedAt);
       setSuccess(tCommon("saved"));
@@ -140,7 +163,8 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
   const readOnly = !initial.canEdit;
 
   return (
-    <form onSubmit={onSubmit} className="space-y-4" noValidate>
+    <form key={formKey} onSubmit={onSubmit} onInput={() => void (editedRef.current = true)} className="space-y-4" noValidate>
+      {changedElsewhere ? <Alert>{tCommon("changedElsewhere")}</Alert> : null}
       {error ? <Alert variant="destructive">{error}</Alert> : null}
       {success ? <Alert variant="success">{success}</Alert> : null}
       {!initial.canEdit ? <p className="text-sm text-muted-foreground">{t("readOnlyHint")}</p> : null}

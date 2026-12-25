@@ -26,8 +26,29 @@ type GuardResult =
 /** People, roles and billing belong to the customer. Postgres refuses these writes as well (OM085). */
 const IMPERSONATION_BLOCKED: ReadonlySet<Permission> = new Set<Permission>(["members.manage", "billing.manage"]);
 
+/** An outage at Supabase Auth says nothing about the user, so it is neither a sign-out nor a denial. */
+function authUnanswered(session: SessionContext, target: string): boolean {
+  if (!session.uncertain || session.endedByInactivity) return false;
+  console.error(`[auth] Supabase Auth did not answer; refused ${target}`);
+  return true;
+}
+
+/** HTTP status for a refused guard. */
+export function guardFailureStatus(failure: ActionFailure): 401 | 403 | 503 {
+  if (failure.error === "session_invalid") return 401;
+  return failure.error === "auth_unavailable" ? 503 : 403;
+}
+
+/** Plain-text answer for downloads the guard refused. */
+export function guardFailureResponse(failure: ActionFailure, headers: HeadersInit): Response {
+  const status = guardFailureStatus(failure);
+  const text = { 401: "Unauthorized", 403: "Forbidden", 503: "Service unavailable" }[status];
+  return new Response(text, { status, headers });
+}
+
 /**
  * Entry guard for every tenant server action / route handler:
+ *  - Auth did not answer  -> `auth_unavailable`: nothing runs, but nobody is called signed out and nothing is logged as denied
  *  - no verified session  -> `auth.access_denied` via audit_writer (outside any tenant tx)
  *  - page rendered for another workspace -> `workspace_changed`, nothing runs
  *  - missing permission   -> `auth.access_denied` (status denied) in the caller's tenant tx
@@ -37,6 +58,7 @@ export async function guardTenantAction(
   target: string
 ): Promise<GuardResult> {
   const session = await getServerSessionContext();
+  if (authUnanswered(session, target)) return { ok: false, failure: { ok: false, error: "auth_unavailable" } };
   if (!hasTenantSession(session)) {
     await logAnonymousDenial(target, session.userId ? "no_workspace" : "unauthenticated");
     const error = session.impersonationEnded ? "impersonation_expired" : session.workspaceSuspended ? "workspace_suspended" : "session_invalid";
@@ -164,6 +186,7 @@ export async function guardPlatformAdmin(
   if (session.userId && session.accessToken && session.isPlatformAdmin) {
     return { ok: true, session: session as PlatformSession };
   }
+  if (authUnanswered(session, target)) return { ok: false, failure: { ok: false, error: "auth_unavailable" } };
   await recordPlatformDenial(session, target);
   return { ok: false, failure: { ok: false, error: session.userId ? "forbidden" : "session_invalid" } };
 }
@@ -172,6 +195,6 @@ export async function guardPlatformAdmin(
 export async function requirePlatformAdmin(target: string): Promise<PlatformSession> {
   const guard = await guardPlatformAdmin(target);
   if (guard.ok) return guard.session;
-  if (guard.failure.error === "session_invalid") redirect(await signInPath(await getServerSessionContext(), target));
+  if (guardFailureStatus(guard.failure) !== 403) redirect(await signInPath(await getServerSessionContext(), target));
   forbidden();
 }

@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import postgres from "postgres";
 
-import { credentials, expect, screenCheck, signIn, test } from "./fixtures";
+import { credentials, expect, screenCheck, signIn, test, waitForNetworkQuiet } from "./fixtures";
 
 /**
  * Stage 1: automatic sign-out (warning, all tabs, way back, server enforcement), sign-in cookies, the Refresh
@@ -93,6 +93,8 @@ test("no activity: warning, stay signed in, then every tab signs out and comes b
 test("the server ends an unused session by itself, whatever the browser says", async ({ page }) => {
   await signIn(page, "ops", "/dashboard");
   await expect(page.getByRole("button", { name: "Refresh data" })).toBeVisible();
+  // A background check still on its way would end the session first, and leave the next page nothing to explain.
+  await waitForNetworkQuiet(page);
   await ageOnServer("ops@founder.test", 130);
   await page.goto("/inventory?q=abc");
   await page.waitForURL(/\/sign-in\?/);
@@ -121,6 +123,138 @@ test("Refresh loads new data and keeps the address and what was typed", async ({
   await expect(page).toHaveURL(/\/orders\?tab=all/);
 });
 
+test("Refresh and the inactivity warning keep a half-filled form, its focus and the drawer around it", async ({ page }) => {
+  await page.clock.install();
+  const known = limitKnown(page);
+  await signIn(page, "admin", "/settings");
+  await known;
+  const phone = page.locator("#bp-support-phone");
+  await phone.fill("+91 98765 00000");
+  await page.getByRole("button", { name: "Refresh data" }).click();
+  await expect(page.getByText("Data refreshed")).toBeAttached();
+  await expect(phone).toHaveValue("+91 98765 00000");
+
+  await page.goto("/catalog");
+  await page.getByRole("button", { name: "Add product" }).click();
+  const name = page.getByLabel("Product name");
+  await name.fill("Half typed");
+  await page.clock.fastForward(2 * HOUR - 4 * 60_000);
+  await expect(warning(page)).toBeVisible();
+  // Page shortcuts must not work behind the warning.
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search or jump to…")).toHaveCount(0);
+  // The second click of a double click must not reach the drawer's overlay.
+  await page.getByRole("button", { name: "Stay signed in" }).dblclick();
+  await expect(warning(page)).toHaveCount(0);
+  await expect(name).toHaveValue("Half typed");
+  await expect(name).toBeFocused();
+
+  // Enter kept down on the button must not go on to submit the form underneath.
+  await page.clock.fastForward(2 * HOUR - 4 * 60_000);
+  await expect(warning(page)).toBeVisible();
+  await page.getByRole("button", { name: "Stay signed in" }).focus();
+  await page.keyboard.down("Enter");
+  await expect(warning(page)).toHaveCount(0);
+  await expect(name).toBeFocused();
+  await page.clock.runFor(1_000);
+  await page.evaluate(() => {
+    const w = window as unknown as { enters: number };
+    w.enters = 0;
+    window.addEventListener("keydown", (e) => { if (e.key === "Enter") w.enters++; });
+  });
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  expect(await page.evaluate(() => (window as unknown as { enters: number }).enters)).toBe(0);
+  await expect(name).toHaveValue("Half typed");
+  // Released and pressed again, a key works as usual.
+  await page.keyboard.press("End");
+  await page.keyboard.type("!");
+  await expect(name).toHaveValue("Half typed!");
+});
+
+test("a colleague's change is never overwritten after Refresh: the typed text stays and the save is refused", async ({ page }) => {
+  await signIn(page, "admin", "/settings");
+  const footer = page.locator("#bp-invoice-footer");
+  await expect(footer).toBeVisible();
+  await footer.fill("Typed here");
+  const [{ legal_name: legal }] = await db((sql) => sql<{ legal_name: string | null }[]>`select legal_name from public.tenants where id = ${TENANT_ONE}`);
+  try {
+    await db((sql) => sql`update public.tenants set legal_name = 'Changed by a colleague', updated_at = now() where id = ${TENANT_ONE}`);
+    await page.getByRole("button", { name: "Refresh data" }).click();
+    await expect(page.getByText("Someone else saved a change here")).toBeVisible();
+    await expect(footer).toHaveValue("Typed here");
+    const form = page.locator("form").filter({ has: footer });
+    await form.getByRole("button", { name: "Save changes" }).click();
+    await expect(form.getByRole("alert")).toBeVisible();
+    const [row] = await db((sql) => sql<{ legal_name: string }[]>`select legal_name from public.tenants where id = ${TENANT_ONE}`);
+    expect(row!.legal_name).toBe("Changed by a colleague");
+  } finally {
+    await db((sql) => sql`update public.tenants set legal_name = ${legal}, updated_at = now() where id = ${TENANT_ONE}`);
+  }
+});
+
+test("F8 cannot pay at the till behind the warning", async ({ page }) => {
+  await page.clock.install();
+  const known = limitKnown(page);
+  await signIn(page, "admin", "/pos");
+  await known;
+  await page.evaluate(() => {
+    const w = window as unknown as { shortcuts: string[] };
+    w.shortcuts = [];
+    window.addEventListener("keydown", (e) => w.shortcuts.push(e.key));
+  });
+  await page.keyboard.press("F8");
+  await page.clock.fastForward(2 * HOUR - 4 * 60_000);
+  await expect(warning(page)).toBeVisible();
+  await page.keyboard.press("F8");
+  await page.keyboard.press("F2");
+  expect(await page.evaluate(() => (window as unknown as { shortcuts: string[] }).shortcuts), "only the one from before the warning").toEqual(["F8"]);
+  await page.keyboard.press("Escape");
+  await expect(warning(page)).toHaveCount(0);
+});
+
+test("the way back after signing in never leaves this site", async ({ page, baseURL }) => {
+  const { email, password } = credentials("ops");
+  await page.goto(`/sign-in?next=${encodeURIComponent("//evil.example")}`);
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  // What the form carries is checked again on the server, so a tampered field gets nowhere either.
+  await page.evaluate(() => {
+    const form = document.querySelector("form")!;
+    form.querySelector('input[name="next"]')?.remove();
+    form.insertAdjacentHTML("beforeend", '<input type="hidden" name="next" value="/\\evil.example">');
+  });
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL(/\/dashboard/);
+  // Signed in already: the page itself redirects.
+  for (const bad of ["//evil.example", "/\\evil.example", "https://evil.example", "/%09/evil.example", "/\t/evil.example", "//evil.example/%2f..", "javascript:alert(1)", "https:evil.example", "@evil.example", "/x\r\nLocation: https://evil.example"]) {
+    await page.goto(`/sign-in?next=${encodeURIComponent(bad)}`);
+    await page.waitForURL(/\/dashboard/);
+    expect(new URL(page.url()).origin, bad).toBe(new URL(baseURL!).origin);
+  }
+  await page.goto(`/sign-in?next=${encodeURIComponent("/orders?tab=all")}`);
+  await expect(page).toHaveURL(/\/orders\?tab=all/);
+});
+
+test("without a workspace every dashboard page leads to the plain Create workspace page", async ({ page, consoleGuard }) => {
+  await signIn(page, "newbie");
+  await expect(page).toHaveURL(/\/onboarding/);
+  await expect(page.getByRole("button", { name: "Create workspace" })).toBeVisible();
+  await expect(page.getByLabel("Business name")).toHaveCount(0);
+  await screenCheck(page);
+  for (const path of ["/dashboard", "/orders", "/settings", "/pos"]) {
+    await page.goto(path);
+    await expect(page, path).toHaveURL(/\/onboarding/);
+  }
+  // From the page, so that it carries the sign-in cookies.
+  consoleGuard.allow(/status of 401/);
+  const poll = await page.evaluate(async () => {
+    const res = await fetch("/api/notifications/poll?after=0");
+    return { status: res.status, body: (await res.json()) as unknown };
+  });
+  expect(poll).toEqual({ status: 401, body: { error: "session_invalid" } });
+});
+
 test("alerts are checked once a minute and only while the tab is visible", async ({ page }) => {
   await page.clock.install();
   let checks = 0;
@@ -136,7 +270,8 @@ test("alerts are checked once a minute and only while the tab is visible", async
 
   await page.evaluate(() => Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }));
   await page.clock.runFor(10 * 60_000);
-  expect(checks, "a hidden tab does not ask").toBe(1);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  expect(checks, "a hidden tab does not ask, not even when the connection returns").toBe(1);
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));

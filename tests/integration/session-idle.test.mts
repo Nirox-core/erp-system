@@ -39,11 +39,13 @@ const { getClient } = await import("@/lib/db/pool");
 const { closeAnonymousPools, withTenant } = await import("@/lib/db");
 const { mapDbError } = await import("@/lib/db/errors");
 const { getServerSessionContext, isEmailConfirmed } = await import("@/lib/auth/server");
-const { requirePagePermission } = await import("@/lib/auth/guards");
+const guards = await import("@/lib/auth/guards");
+const { requirePagePermission } = guards;
 const activityRoute = await import("@/app/api/session/activity/route");
 const idleRoute = await import("@/app/api/session/idle/route");
 const statusRoute = await import("@/app/api/channel-status/route");
 const pollRoute = await import("@/app/api/notifications/poll/route");
+const ordersExport = await import("@/app/(dashboard)/orders/export/route");
 const onboarding = await import("@/app/onboarding/actions");
 // @ts-expect-error -- plain ESM dev script without type declarations
 const devUsers = (await import("../../scripts/dev-users.mjs")) as {
@@ -159,6 +161,45 @@ describe("automatic sign-out after inactivity", () => {
     } finally {
       globalThis.fetch = real;
     }
+  });
+
+  it("when Auth does not answer, checks, downloads and the admin guard say so and log no denial", async () => {
+    await signIn();
+    // An access token that has run out has to be renewed at Auth, which is down.
+    const parts = requestState.jar.getAll().filter((c) => /^sb-.*-auth-token(\.\d+)?$/.test(c.name)).sort((a, b) => a.name.localeCompare(b.name));
+    const session = JSON.parse(Buffer.from(parts.map((c) => c.value).join("").replace(/^base64-/, ""), "base64url").toString()) as { expires_at: number };
+    const denials = async () => (await admin<{ n: number }[]>`select count(*)::int as n from public.audit_logs where action = 'auth.access_denied'`)[0]!.n;
+    for (const c of parts) requestState.jar.delete(c.name);
+    requestState.jar.set(parts[0]!.name.replace(/\.\d+$/, ""), `base64-${Buffer.from(JSON.stringify({ ...session, expires_at: 1 })).toString("base64url")}`);
+    const before = await denials();
+    const real = globalThis.fetch;
+    globalThis.fetch = () => Promise.reject(new TypeError("fetch failed"));
+    try {
+      const [status, poll] = await Promise.all([statusRoute.GET(), pollRoute.GET(new Request("http://localhost/api/notifications/poll?after=0"))]);
+      assert.equal(status.status, 503);
+      assert.equal(poll.status, 503);
+      assert.deepEqual(await poll.json(), { error: "auth_unavailable" });
+      const download = await ordersExport.GET(new Request("http://localhost/orders/export"));
+      assert.equal(download.status, 503);
+      assert.equal(await download.text(), "Service unavailable");
+      assert.deepEqual(await guards.guardPlatformAdmin("admin.test"), { ok: false, failure: { ok: false, error: "auth_unavailable" } });
+    } finally {
+      globalThis.fetch = real;
+    }
+    assert.equal(await denials(), before);
+  });
+
+  it("the channel status check of a role without sync logs writes no denial row", async () => {
+    const viewer = (await devUsers.seedDevUsers()).find((u) => u.key === "viewer")!;
+    requestState.jar = await signInJar(viewer.email, viewer.password);
+    const denials = async () => (await admin<{ n: number }[]>`select count(*)::int as n from public.audit_logs where action = 'auth.access_denied'`)[0]!.n;
+    const before = await denials();
+    for (let i = 0; i < 3; i++) {
+      const res = await statusRoute.GET();
+      assert.equal(res.status, 200);
+      assert.equal(((await res.json()) as { syncHealth: unknown }).syncHealth, null);
+    }
+    assert.equal(await denials(), before);
   });
 
   it("an unconfirmed email cannot create a workspace", async () => {

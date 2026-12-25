@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { readArchive, writeArchive } from "../../scripts/backup/archive.mjs";
-import { abandonedPartials, archiveDate, archiveName, expiredArchives } from "../../scripts/backup/config.mjs";
+import { abandonedPartials, archiveDate, archiveName, expiredArchives, trialName } from "../../scripts/backup/config.mjs";
 
 const PASS = "correct horse battery staple";
 let dir;
@@ -71,6 +71,8 @@ test("old backups go, the newest seven stay, other files are never touched", () 
   const names = [...Array.from({ length: 12 }, (_, i) => day(i * 10)), "photo.jpg", "oms-backup-old.omsbk", "oms-backup-20200101-000000.omsbk.partial"];
   assert.deepEqual(expiredArchives(names, now, 30), [70, 80, 90, 100, 110].map(day));
   assert.deepEqual(expiredArchives(names.slice(0, 7), now, 7), []);
+  const trials = Array.from({ length: 9 }, () => trialName(new Date(now)));
+  assert.deepEqual(expiredArchives([...names.slice(0, 7), ...trials], now, 7), [], "local trials do not count as backups");
 });
 
 test("leftovers of a stopped run go after three hours", () => {

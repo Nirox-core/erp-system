@@ -37,3 +37,8 @@ playwright-report/
 backup.env
 *.omsbk
 *.omsbk.partial
+*.dump
+*.enc
+*.gpg
+*.age
+/*.sql

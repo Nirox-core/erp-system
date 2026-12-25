@@ -9,7 +9,8 @@ export const NEXT_MAX_LENGTH = 512;
 /**
  * Same-origin relative paths only. Blocks //evil.test, /\evil, and control characters
  * (browsers strip tab/newline, turning "/\t/evil.test" into "//evil.test"), then confirms
- * the resolved origin is unchanged.
+ * the resolved origin is unchanged. The same characters percent-encoded in the path ("/%09/evil.test", "/%5Cevil.test",
+ * "/%2Fevil.test") stay on this site, but no page here has them: refused, in case something decodes them once more.
  */
 export function safeNext(value: string | null | undefined): string | null {
   if (!value || value.length > NEXT_MAX_LENGTH || !value.startsWith("/") || /[\x00-\x1f\x7f\\]/.test(value) || value.startsWith("//")) return null;
@@ -18,7 +19,7 @@ export function safeNext(value: string | null | undefined): string | null {
     const resolved = new URL(value, base);
     if (resolved.origin !== base) return null;
     // "/a/..//evil.test" resolves to the path "//evil.test", which a browser reads as another site.
-    if (resolved.pathname.startsWith("//")) return null;
+    if (/^\/(\/|%2f)|%([01][0-9a-f]|7f|5c)/i.test(resolved.pathname)) return null;
     const path = resolved.pathname + resolved.search + resolved.hash;
     return path.length <= NEXT_MAX_LENGTH ? path : null;
   } catch {

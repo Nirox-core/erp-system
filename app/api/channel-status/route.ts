@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
-import { guardTenantAction } from "@/lib/auth/guards";
+import { guardFailureStatus, guardTenantAction } from "@/lib/auth/guards";
+import { can } from "@/lib/auth/rbac";
 import { getServerSessionContext } from "@/lib/auth/server";
 import { getSyncHealth } from "@/lib/marketplace/queries";
 import { getChannelStatuses } from "@/lib/tenant/queries";
@@ -13,13 +14,12 @@ const NO_STORE = { "cache-control": "private, no-store", "x-content-type-options
 export async function GET(): Promise<Response> {
   const guard = await guardTenantAction("dashboard.view", "api.channel_status");
   if (!guard.ok) {
-    const status = guard.failure.error === "session_invalid" ? 401 : 403;
-    return NextResponse.json({ error: guard.failure.error }, { status, headers: NO_STORE });
+    return NextResponse.json({ error: guard.failure.error }, { status: guardFailureStatus(guard.failure), headers: NO_STORE });
   }
   try {
     const channels = await getChannelStatuses();
-    const syncGuard = await guardTenantAction("channels.sync_logs", "api.channel_status.sync_health");
-    const syncHealth = syncGuard.ok ? await getSyncHealth() : null;
+    // Leaving a part out for a role is not a refused request: a guard here would write a denial row every minute.
+    const syncHealth = can(guard.session.role, "channels.sync_logs") ? await getSyncHealth() : null;
     return NextResponse.json({ channels, syncHealth, now: Date.now() }, { headers: NO_STORE });
   } catch (err) {
     // Signed out (by another tab, or by inactivity) while this request was running. A query helper may have turned

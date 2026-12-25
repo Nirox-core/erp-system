@@ -17,6 +17,11 @@ export function archiveName(date) {
   return `oms-backup-${date.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}.omsbk`;
 }
 
+/** A `--local` trial. Never listed by the functions below, so trials cannot push live backups out of the newest seven. */
+export function trialName(date) {
+  return archiveName(date).replace("oms-backup-", "oms-trial-");
+}
+
 /** Date in the file name, or null for anything this script did not create. */
 export function archiveDate(name) {
   const m = FILE_NAME.exec(name);

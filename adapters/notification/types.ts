@@ -1,8 +1,8 @@
 /**
  * Phase 7 NotificationAdapter contract.
  *
- * Built-in channels (no per-message cost): in-app SSE toast + chime (served by
- * /api/notifications/stream, no adapter), web_push, email, slack, telegram.
+ * Built-in channels (no per-message cost): in-app toast + chime (read from
+ * /api/notifications/poll, no adapter), web_push, email, slack, telegram.
  * Metered channels (count against plans.whatsapp_credits_monthly via usage_counters
  * 'metered_messages', reserved by app.notify_claim_jobs under the per-tenant advisory lock):
  * whatsapp, sms.

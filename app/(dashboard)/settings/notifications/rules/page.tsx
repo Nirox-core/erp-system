@@ -6,6 +6,7 @@ import { AlertSettingsForm } from "@/components/notifications/alert-settings-for
 import { ChannelConnectorsSection } from "@/components/notifications/channel-connectors-section";
 import { SandboxSimulatorPanel } from "@/components/notifications/sandbox-simulator-panel";
 import { WebhookSecretCard } from "@/components/notifications/webhook-secret-card";
+import { KeepTyped } from "@/components/shell/keep-typed";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import { listChannelConnections } from "@/lib/marketplace/queries";
@@ -41,7 +42,9 @@ export default async function NotificationRulesPage() {
         <h1 className="text-base font-semibold">{t("rulesPageTitle")}</h1>
         <p className="text-sm text-muted-foreground">{t("rulesPageSubtitle")}</p>
       </header>
-      <AlertSettingsForm key={admin.settings.updatedAt ?? "new"} settings={admin.settings} />
+      <KeepTyped version={admin.settings.updatedAt ?? "new"}>
+        <AlertSettingsForm settings={admin.settings} />
+      </KeepTyped>
       <AlertRulesSection rules={admin.rules} />
       <ChannelConnectorsSection channels={admin.channels} meteredQuota={meteredQuota ?? { used: 0, limit: null }} />
       <WebhookSecretCard connections={webhookConnections} />

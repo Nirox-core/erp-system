@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { guardTenantAction } from "@/lib/auth/guards";
+import { guardFailureStatus, guardTenantAction } from "@/lib/auth/guards";
 import { withSessionTenant } from "@/lib/db";
 import { mapDbError } from "@/lib/db/errors";
 import { ALERT_POLL_LIMIT, ALERT_POLL_OVERLAP, type AlertPollBody } from "@/lib/notifications/alert-poll";
@@ -24,8 +24,7 @@ export async function GET(request: Request): Promise<Response> {
   const guard = await guardTenantAction("alerts.view", "api.notifications.poll");
   if (!guard.ok) {
     if (guard.failure.error === "impersonation_expired") return new Response(null, { status: 204, headers: NO_STORE });
-    const status = guard.failure.error === "session_invalid" ? 401 : 403;
-    return NextResponse.json({ error: guard.failure.error }, { status, headers: NO_STORE });
+    return NextResponse.json({ error: guard.failure.error }, { status: guardFailureStatus(guard.failure), headers: NO_STORE });
   }
   const query = pollQuerySchema.safeParse({ after: new URL(request.url).searchParams.get("after") ?? undefined });
   if (!query.success) return NextResponse.json({ error: "invalid_input" }, { status: 400, headers: NO_STORE });

@@ -42,11 +42,15 @@ export function SyncStatusPill({
 
   useEffect(() => {
     let cancelled = false;
+    let loading = false;
+    let stopped = false;
     const load = async () => {
-      if (document.visibilityState !== "visible") return;
+      if (loading || stopped || document.visibilityState !== "visible") return;
+      loading = true;
       try {
-        const res = await fetch("/api/channel-status", { cache: "no-store" });
+        const res = await fetch("/api/channel-status", { cache: "no-store", signal: AbortSignal.timeout(30_000) });
         if (res.status === 401 || res.status === 403) {
+          stopped = true;
           window.clearInterval(timer);
           if (res.status === 401) leaveForSignIn();
           return;
@@ -63,6 +67,8 @@ export function SyncStatusPill({
         }
       } catch (err) {
         console.warn("[sync-pill] status refresh error", err);
+      } finally {
+        loading = false;
       }
     };
     const timer = window.setInterval(() => void load(), POLL_MS);

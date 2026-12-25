@@ -76,7 +76,8 @@ export type AppErrorCode =
   | "ai_live_not_enabled"
   | "ai_provider_error"
   | "ai_view_forbidden"
-  | "email_not_confirmed";
+  | "email_not_confirmed"
+  | "auth_unavailable";
 
 const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   "42501": "forbidden",

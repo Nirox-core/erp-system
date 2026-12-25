@@ -1,4 +1,4 @@
-import { guardTenantAction } from "@/lib/auth/guards";
+import { guardFailureResponse, guardTenantAction } from "@/lib/auth/guards";
 import { exportOrdersCsv, ORDER_EXPORT_ROW_CAP, OrdersForbiddenError } from "@/lib/orders/queries";
 import { orderListFiltersSchema } from "@/lib/orders/schemas";
 
@@ -9,10 +9,7 @@ const NO_STORE = { "x-content-type-options": "nosniff", "cache-control": "no-sto
 /** GET /orders/export with the filters of the Orders list. orders.export = tenant_admin / operations_manager. */
 export async function GET(request: Request): Promise<Response> {
   const guard = await guardTenantAction("orders.export", "/orders/export");
-  if (!guard.ok) {
-    const status = guard.failure.error === "session_invalid" ? 401 : 403;
-    return new Response(status === 401 ? "Unauthorized" : "Forbidden", { status, headers: NO_STORE });
-  }
+  if (!guard.ok) return guardFailureResponse(guard.failure, NO_STORE);
   const params = Object.fromEntries([...new URL(request.url).searchParams].filter(([, value]) => value !== ""));
   const parsed = orderListFiltersSchema.safeParse(params);
   if (!parsed.success) return new Response("Invalid filters", { status: 400, headers: NO_STORE });

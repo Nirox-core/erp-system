@@ -22,6 +22,7 @@ export type StreamState = "live" | "paused" | "stopped";
 
 /** A surge is cut into pages; never more than this many requests for one check. */
 const MAX_PAGES = 5;
+const CHECK_TIMEOUT_MS = 30_000;
 
 type NotificationStreamValue = {
   items: NotificationDTO[];
@@ -136,9 +137,14 @@ export function NotificationStreamProvider({
   }, [announce, initialItems, initialUnread, initialLatestSeq, tracker]);
 
   const check = useCallback(async () => {
-    if (stoppedRef.current || abortRef.current) return;
+    if (stoppedRef.current || abortRef.current || document.visibilityState !== "visible") return;
     const controller = new AbortController();
     abortRef.current = controller;
+    let timedOut = false;
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, CHECK_TIMEOUT_MS);
     lastCheckRef.current = Date.now();
     setChecking(true);
     try {
@@ -163,13 +169,14 @@ export function NotificationStreamProvider({
           setItems((list) => [...fresh.toReversed(), ...list.filter((n) => !ids.has(n.id))].slice(0, 50));
           announce(fresh);
         }
-        if (!body.more) return;
+        if (!body.more || document.visibilityState !== "visible") return;
       }
     } catch (err) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted && !timedOut) return;
       console.warn("[alerts] check failed", err);
       setStreamState("paused");
     } finally {
+      window.clearTimeout(timeout);
       if (abortRef.current === controller) {
         abortRef.current = null;
         setChecking(false);

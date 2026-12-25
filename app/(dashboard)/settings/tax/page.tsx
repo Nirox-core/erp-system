@@ -2,6 +2,7 @@ import { getTranslations } from "next-intl/server";
 
 import { TaxRatesForm } from "@/components/settings/tax-rates-form";
 import { Alert } from "@/components/ui/alert";
+import { KeepTyped } from "@/components/shell/keep-typed";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import { getTaxRates } from "@/lib/tax/queries";
@@ -25,7 +26,9 @@ export default async function TaxRatesPage() {
         <Alert>{t("noTax")}</Alert>
       ) : (
         // Keyed by the saved version: a reload after any save starts from the stored rates.
-        <TaxRatesForm key={rates.updatedAt} initial={rates} canEdit={can(session.role, "settings.manage")} />
+        <KeepTyped version={String(rates.updatedAt)}>
+          <TaxRatesForm initial={rates} canEdit={can(session.role, "settings.manage")} />
+        </KeepTyped>
       )}
     </section>
   );

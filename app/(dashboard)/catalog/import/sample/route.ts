@@ -1,5 +1,5 @@
 import { csvCell } from "@/lib/audit/csv";
-import { guardTenantAction } from "@/lib/auth/guards";
+import { guardFailureResponse, guardTenantAction } from "@/lib/auth/guards";
 import { CATALOG_IMPORT_HEADERS, sampleCatalogImportRows } from "@/lib/catalog/csv-import";
 import { CatalogForbiddenError, listWarehouses } from "@/lib/catalog/queries";
 
@@ -14,10 +14,7 @@ const NO_STORE = { "x-content-type-options": "nosniff", "cache-control": "no-sto
  */
 export async function GET(): Promise<Response> {
   const guard = await guardTenantAction("catalog.manage", "/catalog/import/sample");
-  if (!guard.ok) {
-    const status = guard.failure.error === "session_invalid" ? 401 : 403;
-    return new Response(status === 401 ? "Unauthorized" : "Forbidden", { status, headers: NO_STORE });
-  }
+  if (!guard.ok) return guardFailureResponse(guard.failure, NO_STORE);
   let warehouseCode = "WH-01";
   try {
     const warehouses = await listWarehouses();

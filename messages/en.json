@@ -1,6 +1,7 @@
 {
   "common": {
     "appName": "Omnichannel ERP",
+    "changedElsewhere": "Someone else saved a change here in the meantime. What you typed is still here, but it can't be saved over theirs. Copy what you need, then reload the page.",
     "save": "Save changes",
     "saving": "Saving…",
     "cancel": "Cancel",
@@ -20,6 +21,7 @@
     "noReply": "No reply from the server. Check your connection, then try again.",
     "invalid_input": "Some fields need attention.",
     "session_invalid": "Your session has ended. Sign in again.",
+    "auth_unavailable": "The sign-in service isn't answering. Nothing was changed. Try again in a moment.",
     "not_found": "That item no longer exists.",
     "quota_exceeded": "Your plan limit has been reached{detail}. Upgrade to add more.",
     "trial_ended": "Your trial has ended. Choose a plan to keep adding resources.",
@@ -194,7 +196,8 @@
   },
   "session": {
     "warningTitle": "Still there?",
-    "warningBody": "You'll be signed out because nothing has happened for a while. Unsaved changes on this page will be lost.",
+    "warningBody": "You'll be signed out within five minutes because nothing has happened for a while. Unsaved changes on this page will be lost.",
+    "oneMinuteLeft": "One minute left before you are signed out.",
     "staySignedIn": "Stay signed in",
     "signingOutTitle": "Signing out",
     "lockedTitle": "Page locked",
@@ -351,6 +354,7 @@
     "confirmEmailTitle": "Confirm your email first",
     "confirmEmailBody": "Open the link we sent to {email}, then check again to create a workspace.",
     "confirmCheckAgain": "I've confirmed, check again",
+    "confirmNotYet": "Not confirmed yet. Open the link in the email, then check again.",
     "confirmChecking": "Checking...",
     "stepOf": "Step {current} of {total}",
     "step1": "Business profile",
@@ -2818,7 +2822,7 @@
     "matrixEvent": "Event",
     "matrixToggle": "Notify {event} via {channel}",
     "channelInApp": "In-app",
-    "channelInAppAlways": "On (bell & SSE)",
+    "channelInAppAlways": "On (bell & pop-up)",
     "channelEmail": "Email",
     "channelSlack": "Slack",
     "channelTelegram": "Telegram",
@@ -3063,7 +3067,7 @@
         "step2": "Mute or unmute the audio chime per browser tab; personal preferences control toasts and per-channel muting.",
         "step3": "Tenant Admins configure quiet hours (workspace timezone) and surge batching so order floods become one summary.",
         "step4": "Connect Email, Slack, Telegram, WhatsApp, or SMS under Rules & channels; metered channels share a monthly allowance.",
-        "step5": "In Sandbox Mode, use the simulator on the feed to test live SSE toasts before going live.",
+        "step5": "In Sandbox Mode, use the simulator on the feed to test alert pop-ups before going live.",
         "cta": "Open alerts settings"
       },
       "virtualCombos": {

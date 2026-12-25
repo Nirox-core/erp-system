@@ -5,18 +5,22 @@ import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 
+import { toastError } from "@/components/ui/toaster";
 import { requestRefresh } from "@/lib/session/refresh-event";
 import { cn } from "@/lib/utils";
 
 /** Loads the current page's data again. The address, filters and anything typed into a form stay as they are. */
 export function RefreshButton() {
   const t = useTranslations("shell");
+  const tErrors = useTranslations("errors");
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [used, setUsed] = useState(false);
 
   function refresh() {
     if (pending) return;
+    // Without a connection the router falls back to loading the page anew, and what was typed is gone.
+    if (!navigator.onLine) return toastError(tErrors("noReply"));
     setUsed(true);
     startTransition(() => router.refresh());
     requestRefresh();

@@ -47,6 +47,11 @@ CREATE TABLE app.session_activity (
   session_id uuid PRIMARY KEY REFERENCES auth.sessions (id) ON DELETE CASCADE,
   last_active_at timestamptz NOT NULL DEFAULT now()
 );
+-- People who are working while this is applied stay signed in: Auth updates a session at every token refresh (hourly in
+-- use). Without this, every login older than two hours would end at once. Deploy the app right after: only the new
+-- version reports activity.
+INSERT INTO app.session_activity (session_id, last_active_at)
+SELECT s.id, now() FROM auth.sessions s WHERE greatest(s.created_at, s.updated_at) > now() - interval '2 hours';
 COMMENT ON TABLE app.session_activity IS 'Last real user activity per login session. Written by app.session_touch only.';
 
 ALTER TABLE app.session_policy ENABLE ROW LEVEL SECURITY;
@@ -188,6 +193,7 @@ RETURNS integer
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path TO ''
+SET lock_timeout TO '5s'
 AS $function$
 DECLARE
   v_sid uuid;
@@ -198,6 +204,9 @@ BEGIN
   ON CONFLICT (session_id) DO UPDATE SET last_active_at = excluded.last_active_at
     WHERE a.last_active_at < excluded.last_active_at - interval '15 seconds';
   RETURN (SELECT extract(epoch FROM p.idle_timeout)::integer FROM app.session_policy p WHERE p.id);
+EXCEPTION WHEN foreign_key_violation THEN
+  -- Signed out by another tab between the check and the insert.
+  RAISE EXCEPTION 'session is not active' USING ERRCODE = '28000';
 END;
 $function$;
 
@@ -210,6 +219,7 @@ RETURNS text
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path TO ''
+SET lock_timeout TO '5s'
 AS $function$
 DECLARE
   v_detail text;

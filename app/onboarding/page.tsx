@@ -119,7 +119,7 @@ export default async function OnboardingPage({ searchParams }: Props) {
           defaultCountry={countryFromAcceptLanguage(headerStore.get("accept-language"))}
         />
       ) : (
-        <Alert>
+        <Alert role="group">
           <h2 className="text-base font-semibold">{t("confirmEmailTitle")}</h2>
           <p className="mt-1 text-sm">{t("confirmEmailBody", { email: session.email ?? "" })}</p>
           <div className="mt-3 flex flex-wrap items-start gap-2">

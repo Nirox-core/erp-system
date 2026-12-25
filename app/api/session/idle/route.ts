@@ -32,6 +32,7 @@ export async function POST(): Promise<Response> {
   const { error } = await supabase.auth.signOut({ scope: "local" });
   if (error) console.error("[session-idle] cookie clean-up failed", error.message);
   const cookieStore = await cookies();
-  cookieStore.delete(IMPERSONATION_COOKIE);
+  // Only if this request carried it: a form on another site sends no cookies, and must not be able to drop this one.
+  if (cookieStore.get(IMPERSONATION_COOKIE)) cookieStore.delete(IMPERSONATION_COOKIE);
   return NextResponse.json({ signedOut: true }, { headers: NO_STORE });
 }

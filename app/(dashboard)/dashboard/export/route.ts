@@ -1,7 +1,7 @@
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { csvCell } from "@/lib/audit/csv";
 import { logAction } from "@/lib/audit/log-action";
-import { guardTenantAction } from "@/lib/auth/guards";
+import { guardFailureResponse, guardTenantAction } from "@/lib/auth/guards";
 import { loadDashboardExport } from "@/lib/dashboard/queries";
 import { withSessionTenant } from "@/lib/db/pool";
 
@@ -19,10 +19,7 @@ function numericCell(value: string | number): string {
 
 export async function GET(): Promise<Response> {
   const guard = await guardTenantAction("dashboard.export", "/dashboard/export");
-  if (!guard.ok) {
-    const status = guard.failure.error === "session_invalid" ? 401 : 403;
-    return new Response(status === 401 ? "Unauthorized" : "Forbidden", { status, headers: NO_STORE });
-  }
+  if (!guard.ok) return guardFailureResponse(guard.failure, NO_STORE);
   const { session } = guard;
 
   // Read + export.csv action log in one transaction: no export without its audit row.

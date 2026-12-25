@@ -44,6 +44,18 @@ test("the way back stays on this site and never loops to sign-in", () => {
   assert.equal(safeNext("/a/..//evil.test"), null, "normalised into a protocol-relative address");
 });
 
+test("open redirects: every known bypass is refused, ordinary pages pass", () => {
+  for (const bad of [
+    "//evil.com", "/\\evil.com", "\\\\evil.com", "https://evil.com", "http://evil.com", "//evil.com/%2f..", "/%09/evil.com", "/\t/evil.com", "/\n/evil.com",
+    "/%5Cevil.com", "/%5cevil.com", "/%2Fevil.com", "/%2f%2fevil.com", "/orders%0d%0aLocation:%20https://evil.com", "/orders\r\nSet-Cookie: a=b", "/%00/evil.com",
+    "javascript:alert(1)", "data:text/html,x", "https:evil.com", "https:/evil.com", "@evil.com", ".evil.com", " //evil.com", "/..//evil.com", "/%2e%2e//evil.com", "",
+  ]) {
+    assert.equal(safeNext(bad), null, JSON.stringify(bad));
+    assert.ok(!signInUrl(bad).includes("evil"), JSON.stringify(bad));
+  }
+  for (const good of ["/orders", "/orders?tab=all&q=a%0Ab", "/orders?next=//evil.com", "/@evil.com", "/crm/deals#x", "/catalog/50%25"]) assert.equal(safeNext(good), good);
+});
+
 test("sign-in cookies: hidden from scripts, short-lived, removals stay removals", () => {
   const o = authCookieOptions({ path: "/", sameSite: "lax", httpOnly: false, maxAge: 400 * 86_400 });
   assert.equal(o.httpOnly, true);

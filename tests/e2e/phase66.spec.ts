@@ -24,10 +24,10 @@ const RUN = Date.now().toString(36).toUpperCase();
 /** Component costs; 41.37 + 62.19 = 103.56 is csku1's derived cost. None may reach a non-cost role or a buyer. */
 const COST_A = "41.37";
 const COST_B = "62.19";
-const INTERNAL = /41\.37|62\.19|103\.56|cost_price|costPrice|componentCost|effectiveCost|margin_pct|marginPct|net margin|\bcost price\b/i;
+const INTERNAL = /(?<!\d:)(?:41\.37|62\.19|103\.56)|cost_price|costPrice|componentCost|effectiveCost|margin_pct|marginPct|net margin|\bcost price\b/i;
 
-/** Staff pages ship the whole message catalogue ("Cost price" labels), so check data values and DTO keys only. */
-const STAFF_INTERNAL = /41\.37|62\.19|103\.56|costPrice\\*"|componentCost\\*"|effectiveCost\\*"|marginPct\\*"/;
+/** Staff pages ship the whole message catalogue ("Cost price" labels), so check data values and DTO keys only. A clock time (13:39:41.376Z) is not a cost. */
+const STAFF_INTERNAL = /(?<!\d:)(?:41\.37|62\.19|103\.56)|costPrice\\*"|componentCost\\*"|effectiveCost\\*"|marginPct\\*"/;
 
 async function db<T>(run: (sql: postgres.Sql) => Promise<T>): Promise<T> {
   const url = process.env.MIGRATION_DATABASE_URL;

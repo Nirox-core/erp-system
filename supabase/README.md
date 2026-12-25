@@ -138,6 +138,17 @@ stack and counts every table. Settings live outside the repository in `~/.oms-ba
 `backup.env.example`). Role passwords, Vault secrets and `CREDENTIALS_ENCRYPTION_KEY` are not in a backup: keep them in a
 password manager, or stored marketplace credentials cannot be opened after a restore.
 
+**Going live with 030 and 031: migrations first, then the app at once.** The old app does not report activity, so under 030
+its users are signed out two hours after signing in; the new app without 030 cannot report any (503). 030 briefly locks
+`auth.sessions` (waits 10 seconds at most, then fails without changing anything): apply it at a quiet time.
+
+**Email confirmation: local and live differ.** `config.jsonc` has `auth.email.enable_confirmations: false`, so Auth
+confirms every local sign-up at once and no mail server is needed. That file only configures the local stack. In the
+hosted project turn on **Authentication → Sign In / Providers → Email → Confirm email** and set the Site URL to the live
+domain: otherwise Auth marks every new address as confirmed without checking it, and the rule below has nothing to
+refuse. The rule itself is the same in both places: `app.rpc_onboard_tenant` (OM095) and `app.rpc_accept_invitation`
+read `auth.users.email_confirmed_at` in Postgres, never the token's own `email_verified` claim.
+
 **Local workflow** (loopback stack only — the scripts refuse any other host):
 
 ```bash

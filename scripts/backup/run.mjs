@@ -21,7 +21,7 @@ import { createClient } from "@supabase/supabase-js";
 
 import { localStatus } from "../local-stack.mjs";
 import { readArchive, writeArchive } from "./archive.mjs";
-import { abandonedPartials, ARCHIVE_DIR, archiveDate, archiveName, expiredArchives, HOME_DIR, loadConfig, REPO, STATUS_FILE } from "./config.mjs";
+import { abandonedPartials, ARCHIVE_DIR, archiveDate, archiveName, expiredArchives, HOME_DIR, loadConfig, REPO, STATUS_FILE, trialName } from "./config.mjs";
 
 const HOUR = 3_600_000;
 const ALERT_NAME = "ERP BACKUP FAILED.txt";
@@ -171,7 +171,7 @@ async function main() {
   await mkdir(ARCHIVE_DIR, { recursive: true });
   await cleanUp(ARCHIVE_DIR, config.keepDays);
   const { name, manifest } =
-    (flags.has("--if-due") && !local ? await uncopiedArchive(config.passphrase) : null) ?? (await create(archiveName(new Date()), config, source));
+    (flags.has("--if-due") && !local ? await uncopiedArchive(config.passphrase) : null) ?? (await create((local ? trialName : archiveName)(new Date()), config, source));
   const path = join(ARCHIVE_DIR, name);
 
   await stat(config.copyDir).catch(() => {
