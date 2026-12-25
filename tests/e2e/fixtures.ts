@@ -1,14 +1,22 @@
+import { totp } from "../../scripts/totp.mjs";
 import { test as base, expect, type Page, type Request } from "@playwright/test";
 
 export type UserKey = "admin" | "ops" | "sales" | "viewer" | "warehouse" | "newbie";
 
-type Credentials = { email: string; password: string };
+type Credentials = { email: string; password: string; totpSecret: string | null };
 
 export function credentials(key: UserKey): Credentials {
   const users = JSON.parse(process.env.E2E_USERS ?? "{}") as Record<string, Credentials>;
   const cred = users[key];
   if (!cred) throw new Error(`E2E_USERS has no ${key}; run via npm run test:e2e`);
   return cred;
+}
+
+/** The current code of this user's authenticator app. */
+export function authenticatorCode(key: UserKey): string {
+  const { totpSecret } = credentials(key);
+  if (!totpSecret) throw new Error(`${key} has no authenticator`);
+  return (totp as (secret: string) => string)(totpSecret);
 }
 
 type ConsoleGuard = {
@@ -77,6 +85,10 @@ export async function signIn(page: Page, key: UserKey, next?: string): Promise<v
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL((url) => !url.pathname.startsWith("/sign-in"), { timeout: 60_000 });
+  if (new URL(page.url()).pathname !== "/mfa-challenge") return;
+  await page.locator('input[name="code"]').fill(authenticatorCode(key));
+  await page.locator('input[name="code"]').press("Enter");
+  await page.waitForURL((url) => url.pathname !== "/mfa-challenge", { timeout: 60_000 });
 }
 
 /** No horizontal page overflow at the current viewport. */

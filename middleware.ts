@@ -5,7 +5,7 @@ import { REQUEST_PATH_HEADER } from "@/lib/auth/sign-in-url";
 import { authCookieOptions } from "@/lib/supabase/cookies";
 
 /** Signed-in only. Roles are checked on the server: `/admin` answers 403 to everyone but super_admin. */
-const PROTECTED_PREFIXES = ["/dashboard", "/settings", "/onboarding", "/catalog", "/inventory", "/integrations", "/orders", "/pos", "/b2b", "/invoices", "/crm", "/price-lists", "/quotations", "/logistics", "/help", "/procurement", "/reconciliation", "/ai", "/admin"];
+const PROTECTED_PREFIXES = ["/dashboard", "/settings", "/onboarding", "/catalog", "/inventory", "/integrations", "/orders", "/pos", "/b2b", "/invoices", "/crm", "/price-lists", "/quotations", "/logistics", "/help", "/procurement", "/reconciliation", "/ai", "/admin", "/mfa-challenge", "/mfa-setup"];
 
 function matches(pathname: string, prefixes: string[]): boolean {
   return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));

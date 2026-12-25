@@ -14,6 +14,8 @@ import { after, before, describe, it, mock } from "node:test";
 import { createServerClient } from "@supabase/ssr";
 import { sql } from "drizzle-orm";
 
+import { signInto } from "./helpers.mts";
+
 type Cookie = { name: string; value: string };
 
 class CookieJar {
@@ -62,14 +64,7 @@ async function signIn(key: string): Promise<CookieJar> {
   const cred = credentials.get(key);
   assert.ok(cred, `unknown dev user ${key}`);
   const jar = new CookieJar();
-  const client = createServerClient(process.env.SUPABASE_URL!, process.env.SUPABASE_PUBLISHABLE_KEY!, {
-    cookies: {
-      getAll: () => jar.getAll(),
-      setAll: (list) => list.forEach(({ name, value }) => jar.set(name, value)),
-    },
-  });
-  const { error } = await client.auth.signInWithPassword(cred);
-  assert.equal(error, null, `sign-in failed for ${key}`);
+  await signInto(jar, cred.email, cred.password);
   return jar;
 }
 

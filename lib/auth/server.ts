@@ -9,6 +9,7 @@ import { requestMeta } from "@/lib/audit/request-meta";
 import { dbErrorDetail } from "@/lib/db/errors";
 import { bootstrapSession, endIdleSession, resolveImpersonation, type BootstrapRow, type IdleEnd } from "@/lib/db/pool";
 import { toIso } from "@/lib/db/timestamps";
+import { mfaUrl, type MfaState } from "@/lib/auth/sign-in-url";
 import { IMPERSONATION_COOKIE, loadImpersonationKeys } from "@/lib/platform/impersonation-cookie";
 import { readImpersonationCookie } from "@/lib/platform/impersonation-token";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -57,6 +58,10 @@ export type SessionContext = {
   workspaceSuspended: boolean;
   /** Server-only lookup hash for `withSessionTenant()`; never sent to the client. */
   impersonationHash: string | null;
+  /** Two-step login of this session, decided by Postgres. While `state` is not "ok" there is no tenant and no role. */
+  mfa: { state: MfaState; enrolled: boolean; roleRequired: boolean };
+  /** Workspace whose log gets this person's own sign-in events. Also set while the second step is pending. */
+  homeTenantId: string | null;
   /** Not signed in any more: this request found the session idle and ended it. */
   endedByInactivity: boolean;
   /** Auth or the database did not answer, so "signed out" is not certain: do not clean up on the strength of it. */
@@ -76,6 +81,8 @@ const ANONYMOUS: SessionContext = {
   impersonationEnded: false,
   workspaceSuspended: false,
   impersonationHash: null,
+  mfa: { state: "ok", enrolled: false, roleRequired: false },
+  homeTenantId: null,
   endedByInactivity: false,
   uncertain: false,
 };
@@ -120,6 +127,11 @@ export function membershipsFromRows(rows: BootstrapRow[]): Membership[] {
     });
   }
   return out;
+}
+
+/** Anything but a known answer counts as pending. */
+export function mfaStateFromRow(row: BootstrapRow): MfaState {
+  return row.mfa_state === "ok" || row.mfa_state === "setup" ? row.mfa_state : "challenge";
 }
 
 /** Preferred tenant if the user is still a member, else the first membership. */
@@ -176,6 +188,7 @@ export const getServerSessionContext = cache(async (): Promise<SessionContext> =
   const memberships = membershipsFromRows(rows);
   const cookieStore = await cookies();
   const isPlatformAdmin = first.is_platform_admin === true;
+  const active = pickActiveMembership(memberships, cookieStore.get(ACTIVE_TENANT_COOKIE)?.value);
   const base: SessionContext = {
     ...ANONYMOUS,
     userId: first.user_id,
@@ -183,7 +196,11 @@ export const getServerSessionContext = cache(async (): Promise<SessionContext> =
     fullName: first.full_name,
     isPlatformAdmin,
     accessToken,
+    mfa: { state: mfaStateFromRow(first), enrolled: first.mfa_enrolled === true, roleRequired: first.mfa_role_required === true },
+    homeTenantId: active?.tenantId ?? null,
   };
+  // Second step missing: signed in, but in no workspace and with no role, so every guard refuses.
+  if (base.mfa.state !== "ok") return { ...base, memberships };
 
   // Only a platform admin's cookie means anything; for anyone else it is a leftover from another login.
   const supportCookie = cookieStore.get(IMPERSONATION_COOKIE)?.value;
@@ -217,7 +234,6 @@ export const getServerSessionContext = cache(async (): Promise<SessionContext> =
     };
   }
 
-  const active = pickActiveMembership(memberships, cookieStore.get(ACTIVE_TENANT_COOKIE)?.value);
   return {
     ...base,
     tenantId: active?.tenantId ?? null,
@@ -257,7 +273,8 @@ export function hasTenantSession(session: SessionContext): session is TenantSess
 export const IMPERSONATION_ENDED_PATH = "/api/admin/impersonation/ended";
 
 /** Where a signed-in page request without an enterable workspace goes. */
-export function noWorkspacePath(session: SessionContext): string {
+export function noWorkspacePath(session: SessionContext, next: string | null = null): string {
+  if (session.mfa.state !== "ok") return mfaUrl(session.mfa.state, next);
   return session.impersonationEnded ? IMPERSONATION_ENDED_PATH : "/onboarding";
 }
 

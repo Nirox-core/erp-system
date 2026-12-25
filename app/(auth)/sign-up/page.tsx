@@ -4,7 +4,7 @@ import { getTranslations } from "next-intl/server";
 
 import { SignUpForm } from "@/components/auth/auth-forms";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
-import { getServerSessionContext } from "@/lib/auth/server";
+import { getServerSessionContext, noWorkspacePath } from "@/lib/auth/server";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +15,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function SignUpPage() {
   const session = await getServerSessionContext();
-  if (session.userId) redirect(session.tenantId ? "/dashboard" : "/onboarding");
+  if (session.userId) redirect(session.tenantId ? "/dashboard" : noWorkspacePath(session));
   const t = await getTranslations("auth");
   return (
     <Card>

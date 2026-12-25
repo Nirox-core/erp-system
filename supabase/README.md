@@ -155,12 +155,66 @@ domain: otherwise Auth marks every new address as confirmed without checking it,
 refuse. The rule itself is the same in both places: `app.rpc_onboard_tenant` (OM095) and `app.rpc_accept_invitation`
 read `auth.users.email_confirmed_at` in Postgres, never the token's own `email_verified` claim.
 
+**Passwords and two-step login** (migration 032): owners (`tenant_admin`) and platform admins must use an authenticator
+app; anyone else may turn it on and then needs it as well. Postgres decides (`app.session_mfa_state`: `ok`, `challenge`,
+`setup`) and refuses every workspace, `/admin` and support transaction until the live session **and** its token are at
+`aal2` (OM096), so a direct Server Action call gets no further than a page does. A membership created in the running
+transaction is let through once, so onboarding can finish; the new owner then goes to `/mfa-setup`.
+
+Ten recovery codes are shown once and stored as SHA-256 hashes. A code works once and does not open the workspace: it
+removes the lost authenticator, and the owner must connect a new one. Codes, recovery codes and password checks each
+allow 10 tries per person in 15 minutes (`app.auth_attempts`). Nobody but `mfa_guard` (NOLOGIN) reads these tables.
+
+App settings; the last three are server only (never `NEXT_PUBLIC_`):
+
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PUBLIC_APP_URL`, else `APP_PUBLIC_URL` | origin of the link in the reset email (existing settings); without one no reset email is sent |
+| `RESEND_API_KEY`, `EMAIL_FROM` | security notices (password changed, two-step login on/off, recovery code used) |
+| `EMAIL_LIVE_ENABLED` | `true` sends; anything else only logs the attempt, without address or content |
+
+**Email on the live project.** The app sends the notices itself; Supabase Auth sends the confirmation and reset emails and
+needs its own mail server. In the Supabase dashboard:
+
+1. In Resend, verify the sending domain, leave click and open tracking off, and make a separate sending-only key for Supabase.
+2. **Authentication → Emails → SMTP Settings**: host `smtp.resend.com`, port `465`, username `resend`, password = that key,
+   sender = an address on the verified domain. Custom SMTP starts at 30 emails an hour: raise it under **Rate Limits**.
+3. **Emails → Templates → Reset password**: paste `supabase/templates/recovery.html`. `config.jsonc` only sets the local one.
+4. **URL Configuration**: Site URL = the live domain; add `https://<your domain>/auth/callback` to the redirect URLs.
+5. **Sign In / Providers → Email**: minimum password length 12. Leave "Secure password change" and "Require current
+   password" off: the app checks the current password itself, and those settings make its request fail.
+6. **Multi-Factor**: turn on the authenticator app (TOTP), enrolling and verifying.
+
+**Going live with 032:** do the steps above, then apply 032, then deploy the app at once. From 032 on, every owner and
+platform admin without an authenticator is stopped until they connect one, and the old app has no page for that. Do not
+apply it before the `/mfa-setup`, `/mfa-challenge`, `/forgot-password` and `/reset-password` pages exist.
+
+**Break-glass: phone and recovery codes both lost.** There is no way to do this from the app.
+
+1. Confirm who is asking over a second channel you already know (a call to the number on file, not a reply to the request).
+2. In the SQL editor of the live project, as the database owner:
+
+   ```sql
+   select app.mfa_operator_reset('owner@example.com', 'Phone lost; identity confirmed by call to number on file, ticket 123');
+   ```
+
+   It removes the authenticator and the recovery codes, ends every session of that person and writes
+   `auth.mfa_reset_by_operator` with the reason to `audit_logs`. The reason is required; put no secrets in it.
+3. Until they set up a new authenticator the password alone opens the setup, so stay on the call: they use "Forgot
+   password" first if the password may be known to someone else, then sign in and connect the new app.
+4. Check the result:
+
+   ```sql
+   select created_at, status, metadata from public.audit_logs where action = 'auth.mfa_reset_by_operator' order by created_at desc limit 5;
+   ```
+
 **Local workflow** (loopback stack only — the scripts refuse any other host):
 
 ```bash
 npx supabase start
 npm run test:db            # db reset + pgTAP (wipes login passwords; scripts re-set them)
 npm run dev:users          # dev users per role for Tenant #1 (+ a user with no workspace)
+npm run dev:code           # current two-step code of admin@founder.test (add a key for another dev user)
 npm run dev:local          # next dev wired to app_login / audit_writer on the local stack
 npm run test:integration   # real withTenant() against real Supabase sessions
 npm run test:e2e           # Playwright, 1440px + 390px

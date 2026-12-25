@@ -9,7 +9,7 @@ import { after, before, describe, it, mock } from "node:test";
 
 import postgres from "postgres";
 
-import { createAuthUser, RedirectSignal, requestState, signInJar } from "./helpers.mts";
+import { connectAuthenticator, createAuthUser, RedirectSignal, requestState, signInJar } from "./helpers.mts";
 
 let clientIp = "203.0.113.60";
 mock.module("next/headers", {
@@ -558,6 +558,7 @@ describe("phase 6 logistics (real sessions, real DB)", () => {
       select ${tenantB}, u.id, 'tenant_admin' from public.users u join auth.users a on a.id = u.auth_user_id where a.email = ${email}`;
     creds.set("tenantB", { email, password });
     await as("tenantB");
+    await connectAuthenticator(requestState.jar, email);
     assert.equal(await lq.getShipmentDetail(main.shipmentId), null);
     assert.equal(await lq.getRtoCandidate(main.awb), null);
     denied(await book(order.orderId), "not_found");

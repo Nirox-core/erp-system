@@ -23,6 +23,10 @@ async function requireSignedIn(target: string): Promise<{ accessToken: string } 
     await logAnonymousDenial(target, "unauthenticated");
     return { ok: false, error: "session_invalid" };
   }
+  if (session.mfa.state !== "ok") {
+    await logAnonymousDenial(target, "mfa_required");
+    return { ok: false, error: "mfa_required", detail: session.mfa.state };
+  }
   // Joining or creating a workspace is a personal account action, never a support one.
   if (session.impersonation || session.impersonationEnded) return { ok: false, error: "impersonation_restricted" };
   return { accessToken: session.accessToken };

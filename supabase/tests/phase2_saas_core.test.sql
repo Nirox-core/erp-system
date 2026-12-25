@@ -26,7 +26,7 @@ DECLARE
     'sub', p_sub, 'session_id', p_sid, 'aud', p_aud, 'role', 'authenticated',
     'exp', floor(extract(epoch FROM now())) + p_exp_offset,
     'iat', floor(extract(epoch FROM now())) - 5,
-    'is_anonymous', false)::text, 'UTF8'));
+    'aal', 'aal2', 'is_anonymous', false)::text, 'UTF8'));
   v_secret bytea;
 BEGIN
   SELECT hs256_secret INTO v_secret FROM app.auth_jwt_config;
@@ -40,11 +40,15 @@ INSERT INTO auth.users (id, email, email_confirmed_at, aud, role) VALUES
   ('a2000000-0000-4000-8000-000000000002', 'ops@p2.test', now(), 'authenticated', 'authenticated'),
   ('a2000000-0000-4000-8000-000000000003', 'invitee@p2.test', now(), 'authenticated', 'authenticated'),
   ('a2000000-0000-4000-8000-000000000004', 'stranger@p2.test', now(), 'authenticated', 'authenticated');
-INSERT INTO auth.sessions (id, user_id, created_at) VALUES
+-- Owners need the second step (migration 032), so everyone here has an authenticator and passed it.
+INSERT INTO auth.mfa_factors (id, user_id, friendly_name, factor_type, status, secret, created_at, updated_at)
+SELECT gen_random_uuid(), id, 'app', 'totp', 'verified', 'GEZDGNBVGY3TQOJQ', now(), now() FROM auth.users WHERE email LIKE '%@p2.test';
+INSERT INTO auth.sessions (id, user_id, created_at, aal)
+SELECT x.id::uuid, x.user_id::uuid, x.at, 'aal2' FROM (VALUES
   ('a3000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000001', now()),
   ('a3000000-0000-4000-8000-000000000002', 'a2000000-0000-4000-8000-000000000002', now()),
   ('a3000000-0000-4000-8000-000000000003', 'a2000000-0000-4000-8000-000000000003', now()),
-  ('a3000000-0000-4000-8000-000000000004', 'a2000000-0000-4000-8000-000000000004', now());
+  ('a3000000-0000-4000-8000-000000000004', 'a2000000-0000-4000-8000-000000000004', now())) x(id, user_id, at);
 
 DO $$
 BEGIN

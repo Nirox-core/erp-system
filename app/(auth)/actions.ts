@@ -9,18 +9,12 @@ import { z } from "zod";
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { admitAnonymousAudit, clientFingerprint } from "@/lib/audit/anon-limiter";
 import { logAction, logNonSessionAction } from "@/lib/audit/log-action";
-import {
-  ACTIVE_TENANT_COOKIE,
-  activeTenantCookieOptions,
-  getServerSessionContext,
-  membershipsFromRows,
-  pickActiveMembership,
-} from "@/lib/auth/server";
-import { bootstrapSession, withVerifiedTenant } from "@/lib/db/pool";
+import { recordLogin } from "@/lib/auth/record-login";
+import { ACTIVE_TENANT_COOKIE, getServerSessionContext } from "@/lib/auth/server";
 import { withTenant } from "@/lib/db";
 import { IMPERSONATION_COOKIE } from "@/lib/platform/impersonation-cookie";
 import { endImpersonation } from "@/lib/platform/impersonation";
-import { NEXT_MAX_LENGTH, safeNext } from "@/lib/auth/sign-in-url";
+import { mfaUrl, NEXT_MAX_LENGTH, safeNext } from "@/lib/auth/sign-in-url";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export type AuthFormState = {
@@ -56,39 +50,6 @@ const signUpSchema = z.object({
 
 function emailHash(email: string): string {
   return createHash("sha256").update(email).digest("hex");
-}
-
-/**
- * Records `auth.login` for a fresh token. Inside the active tenant's transaction when the user
- * has one (actor-bound row); otherwise via audit_writer with no actor.
- */
-async function recordLogin(accessToken: string): Promise<string | null> {
-  const rows = await bootstrapSession(accessToken);
-  const cookieStore = await cookies();
-  const active = pickActiveMembership(
-    membershipsFromRows(rows),
-    cookieStore.get(ACTIVE_TENANT_COOKIE)?.value
-  );
-  if (active) {
-    await withVerifiedTenant(accessToken, active.tenantId, (tx) =>
-      logAction(tx, {
-        action: AUDIT_ACTIONS.authLogin,
-        entityType: "auth_session",
-        summary: "Signed in",
-      })
-    );
-    cookieStore.set(ACTIVE_TENANT_COOKIE, active.tenantId, activeTenantCookieOptions);
-    return active.tenantId;
-  }
-  await logNonSessionAction({
-    actorType: "system",
-    action: AUDIT_ACTIONS.authLogin,
-    entityType: "auth_session",
-    summary: "Signed in (no workspace yet)",
-    status: "success",
-    metadata: { user_ref: rows[0]?.user_id ?? null },
-  });
-  return null;
 }
 
 export async function signInAction(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
@@ -129,16 +90,17 @@ export async function signInAction(_prev: AuthFormState, formData: FormData): Pr
     return { error: reason, values: echo(formData, "email") };
   }
 
-  let tenantId: string | null;
+  let login: Awaited<ReturnType<typeof recordLogin>>;
   try {
-    tenantId = await recordLogin(data.session.access_token);
+    login = await recordLogin(data.session.access_token, "password");
   } catch (err) {
     // Fail closed: no audit row, no session.
     console.error("[auth] sign-in audit write failed; revoking session", err);
     await supabase.auth.signOut();
     return { error: "audit_unavailable", values: echo(formData, "email") };
   }
-  redirect(safeNext(next) ?? (tenantId ? "/dashboard" : "/onboarding"));
+  if (login.mfa !== "ok") redirect(mfaUrl(login.mfa, next));
+  redirect(safeNext(next) ?? (login.tenantId ? "/dashboard" : "/onboarding"));
 }
 
 export async function signUpAction(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
@@ -166,7 +128,7 @@ export async function signUpAction(_prev: AuthFormState, formData: FormData): Pr
     return { info: "check_email", values: echo(formData, "email") };
   }
   try {
-    await recordLogin(data.session.access_token);
+    await recordLogin(data.session.access_token, "password");
   } catch (err) {
     console.error("[auth] sign-up audit write failed; revoking session", err);
     await supabase.auth.signOut();
@@ -212,8 +174,10 @@ export async function signOutAction(): Promise<void> {
         actorType: "system",
         action: AUDIT_ACTIONS.authLogout,
         entityType: "auth_session",
-        summary: "Signed out (no workspace)",
+        tenantId: session.homeTenantId,
+        summary: session.homeTenantId ? "Signed out (second step pending)" : "Signed out (no workspace)",
         status: "success",
+        metadata: { user_ref: session.userId },
       });
     }
   } catch (err) {

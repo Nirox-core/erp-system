@@ -27,6 +27,20 @@ export function safeNext(value: string | null | undefined): string | null {
   }
 }
 
+/** "challenge": enter a code from the authenticator app. "setup": the role needs one and none is connected yet. */
+export type MfaState = "ok" | "challenge" | "setup";
+
+export const MFA_CHALLENGE_PATH = "/mfa-challenge";
+export const MFA_SETUP_PATH = "/mfa-setup";
+
+/** The page for a pending second step, with the way back. `next` is checked again before anything redirects to it. */
+export function mfaUrl(state: Exclude<MfaState, "ok">, next: string | null = null): string {
+  const path = state === "setup" ? MFA_SETUP_PATH : MFA_CHALLENGE_PATH;
+  const back = safeNext(next);
+  if (!back || back === "/" || /^\/(sign-(in|up)|mfa-(challenge|setup))(?![\w-])/.test(back)) return path;
+  return `${path}?${new URLSearchParams({ next: back })}`;
+}
+
 /** `/sign-in` with the way back. `next` is checked again before anything redirects to it. */
 export function signInUrl(next: string | null, reason: SignInReason | null = null): string {
   const params = new URLSearchParams();

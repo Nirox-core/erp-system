@@ -7,9 +7,9 @@ import { getTranslations } from "next-intl/server";
 import { AppShell, SIDEBAR_COOKIE } from "@/components/shell/app-shell";
 import { NAV_ITEMS } from "@/components/shell/nav-config";
 import { Alert } from "@/components/ui/alert";
-import { signInPath } from "@/lib/auth/guards";
+import { signInPath, workspaceEntryPath } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
-import { getServerSessionContext, hasTenantSession, noWorkspacePath } from "@/lib/auth/server";
+import { getServerSessionContext, hasTenantSession } from "@/lib/auth/server";
 import { accentStyle } from "@/lib/color";
 import { signBrandingUrl } from "@/lib/supabase/storage";
 import { MarketplaceForbiddenError, getSyncHealth } from "@/lib/marketplace/queries";
@@ -24,7 +24,7 @@ export const maxDuration = 60;
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const session = await getServerSessionContext();
   if (!session.userId) redirect(await signInPath(session, "/dashboard"));
-  if (!hasTenantSession(session)) redirect(noWorkspacePath(session));
+  if (!hasTenantSession(session)) redirect(await workspaceEntryPath(session, "/dashboard"));
 
   const alertsEnabled = can(session.role, "alerts.view");
   const [shell, cookieStore, tRoles, tShell, alertPrefs] = await Promise.all([

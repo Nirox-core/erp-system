@@ -77,7 +77,14 @@ export type AppErrorCode =
   | "ai_provider_error"
   | "ai_view_forbidden"
   | "email_not_confirmed"
-  | "auth_unavailable";
+  | "auth_unavailable"
+  | "mfa_required"
+  | "mfa_enforced"
+  | "mfa_state_changed"
+  | "invalid_code"
+  | "invalid_password"
+  | "recovery_code_invalid"
+  | "recovery_link_invalid";
 
 const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   "42501": "forbidden",
@@ -147,6 +154,8 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM093: "ai_provider_error",
   OM094: "ai_view_forbidden",
   OM095: "email_not_confirmed",
+  OM096: "mfa_required",
+  OM097: "mfa_enforced",
   "23505": "duplicate",
   "40001": "conflict",
   "40P01": "conflict",

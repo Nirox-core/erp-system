@@ -100,6 +100,13 @@
     "ai_provider_error": "The AI service couldn't answer ({detail}). No credits were used. Try again in a moment.",
     "ai_view_forbidden": "Your role can't query that data.",
     "email_not_confirmed": "Confirm your email address first. Open the link we sent you, then try again.",
+    "mfa_required": "Finish two-step login first, then try again.",
+    "mfa_enforced": "Your role needs two-step login, so it can't be turned off. You can connect a different authenticator app instead.",
+    "mfa_state_changed": "Your two-step login changed in the meantime. Reload the page and try again.",
+    "invalid_code": "That code isn't right. Check the app for the current code and try again.",
+    "invalid_password": "That isn't your current password.",
+    "recovery_code_invalid": "That recovery code isn't right or was already used.",
+    "recovery_link_invalid": "This reset link has expired or was already used. Ask for a new one.",
     "workspace_changed": "Your active workspace changed after this page was opened, so nothing was saved. Reload the page and try again.",
     "detail": {
       "active_payments": "This purchase order has payments for goods that were never received. Void those payments first, then cancel the order.",
@@ -126,6 +133,36 @@
     "warehouse_staff": "Warehouse Staff",
     "sales_rep": "Sales Rep",
     "viewer": "Viewer"
+  },
+  "securityEmail": {
+    "greeting": "Hello,",
+    "when": "Time: {when}",
+    "signature": "Omnichannel ERP",
+    "passwordChanged": {
+      "subject": "Your password was changed",
+      "body": "The password of your account was changed. Every other device was signed out.",
+      "notYou": "If this wasn't you, choose \"Forgot password\" on the sign-in page now and tell the person who runs your workspace."
+    },
+    "mfaEnabled": {
+      "subject": "Two-step login is on",
+      "body": "An authenticator app was connected to your account. Signing in now needs a code from it.",
+      "notYou": "If this wasn't you, change your password now and tell the person who runs your workspace."
+    },
+    "mfaDisabled": {
+      "subject": "Two-step login is off",
+      "body": "Two-step login was turned off for your account. Signing in now needs only your password.",
+      "notYou": "If this wasn't you, change your password now and turn two-step login on again."
+    },
+    "recoveryCodesRegenerated": {
+      "subject": "Your recovery codes were replaced",
+      "body": "New recovery codes were made for your account. The old ones no longer work.",
+      "notYou": "If this wasn't you, change your password now and tell the person who runs your workspace."
+    },
+    "recoveryCodeUsed": {
+      "subject": "Urgent: a recovery code was used on your account",
+      "body": "Someone signed in with your password and used a recovery code. The old authenticator app was removed from your account.",
+      "notYou": "If this wasn't you, reset your password immediately and tell the person who runs your workspace."
+    }
   },
   "auth": {
     "signInTitle": "Sign in",

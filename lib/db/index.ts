@@ -3,6 +3,7 @@ import "server-only";
 import postgres from "postgres";
 
 import { getServerSessionContext } from "@/lib/auth/server";
+import type { MfaState } from "@/lib/auth/sign-in-url";
 
 import { withSessionTenant, type DbTx } from "./pool";
 
@@ -21,12 +22,14 @@ export {
 } from "./pool";
 
 export class NoTenantSessionError extends Error {
-  /** SQLSTATE of a refused token when nobody is signed in, so callers treat both the same way (`session_invalid`). */
+  /** The SQLSTATE Postgres would answer with, so callers treat both the same way (`session_invalid`, `mfa_required`). */
   readonly code: string | undefined;
-  constructor(signedOut: boolean) {
+  readonly detail: string | undefined;
+  constructor(signedOut: boolean, mfa: MfaState = "ok") {
     super("No verified tenant session");
     this.name = "NoTenantSessionError";
-    this.code = signedOut ? "28000" : undefined;
+    this.code = signedOut ? "28000" : mfa !== "ok" ? "OM096" : undefined;
+    this.detail = mfa !== "ok" ? mfa : undefined;
   }
 }
 
@@ -39,7 +42,7 @@ export async function withTenant<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
   const session = await getServerSessionContext();
   const { userId, tenantId, accessToken, impersonationHash } = session;
   if (!userId || !tenantId || !accessToken) {
-    throw new NoTenantSessionError(!userId);
+    throw new NoTenantSessionError(!userId, session.mfa.state);
   }
   return withSessionTenant({ accessToken, tenantId, impersonationHash }, fn);
 }

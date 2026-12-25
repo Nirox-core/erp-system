@@ -11,7 +11,7 @@ import { after, before, describe, it, mock } from "node:test";
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
 
-import { createAuthUser, expectRedirect, RedirectSignal, requestState, signInJar } from "./helpers.mts";
+import { connectAuthenticator, createAuthUser, expectRedirect, RedirectSignal, requestState, signInJar } from "./helpers.mts";
 
 mock.module("next/headers", {
   namedExports: {
@@ -583,6 +583,7 @@ describe("phase 4 marketplaces (real sessions, real DB)", () => {
       })
     );
     assert.equal(url, "/dashboard");
+    await connectAuthenticator(requestState.jar, email);
     const session = await getServerSessionContext();
     assert.ok(session.tenantId && session.tenantId !== TENANT_ONE);
 

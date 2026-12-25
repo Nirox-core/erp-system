@@ -9,7 +9,7 @@ import { after, before, describe, it, mock } from "node:test";
 
 import { sql } from "drizzle-orm";
 
-import { createAuthUser, expectRedirect, RedirectSignal, requestState, signInJar } from "./helpers.mts";
+import { connectAuthenticator, createAuthUser, expectRedirect, RedirectSignal, requestState, signInJar } from "./helpers.mts";
 
 mock.module("next/headers", {
   namedExports: {
@@ -250,6 +250,8 @@ describe("Phase 2 server actions (real sessions, real DB)", () => {
         })
       );
       assert.equal(url, "/dashboard");
+      assert.deepEqual((await getServerSessionContext()).mfa, { state: "setup", enrolled: false, roleRequired: true }, "a new owner must enrol first");
+      await connectAuthenticator(requestState.jar, email);
       const session = await getServerSessionContext();
       assert.equal(session.role, "tenant_admin");
       assert.ok((await auditRows(session.tenantId!, "tenant.onboarded")).length === 1);

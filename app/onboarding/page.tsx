@@ -12,7 +12,7 @@ import { IdleSignOut } from "@/components/shell/idle-sign-out";
 import { WorkspaceSuspendedNotice } from "@/components/shell/workspace-suspended-notice";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { signInPath } from "@/lib/auth/guards";
+import { signInPath, workspaceEntryPath } from "@/lib/auth/guards";
 import { getServerSessionContext, IMPERSONATION_ENDED_PATH, isEmailConfirmed } from "@/lib/auth/server";
 import { listSessionInvitations } from "@/lib/db/pool";
 import { toIso } from "@/lib/db/timestamps";
@@ -40,6 +40,7 @@ type Props = { searchParams: Promise<Record<string, string | string[] | undefine
 export default async function OnboardingPage({ searchParams }: Props) {
   const session = await getServerSessionContext();
   if (!session.userId || !session.accessToken) redirect(await signInPath(session, "/onboarding"));
+  if (session.mfa.state !== "ok") redirect(await workspaceEntryPath(session, "/onboarding"));
   if (session.impersonationEnded) redirect(IMPERSONATION_ENDED_PATH);
   if (session.impersonation) redirect("/dashboard");
   if (session.workspaceSuspended) {

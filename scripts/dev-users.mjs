@@ -3,6 +3,8 @@
  * LOCAL ONLY. Creates Supabase Auth dev users for Tenant #1 (one per role, plus a user with no
  * workspace) so Playwright and integration tests can sign in for real. Passwords are derived
  * from the local stack's JWT secret: deterministic for tests, never valid anywhere else.
+ * The admin (owner and platform admin) also gets a verified authenticator with a secret derived the same way, because
+ * two-step login is enforced for that role here too: scripts and tests compute real codes (scripts/totp.mjs).
  *
  * Usage: node scripts/dev-users.mjs   (idempotent)
  */
@@ -12,11 +14,12 @@ import { createClient } from "@supabase/supabase-js";
 import postgres from "postgres";
 
 import { localStatus, assertLoopback } from "./local-stack.mjs";
+import { base32Encode, totp } from "./totp.mjs";
 
 export const TENANT_ONE = "b0000000-0000-4000-8000-000000000001";
 
 export const DEV_USERS = [
-  { key: "admin", email: "admin@founder.test", fullName: "Founder Admin", role: "tenant_admin", platformAdmin: true },
+  { key: "admin", email: "admin@founder.test", fullName: "Founder Admin", role: "tenant_admin", platformAdmin: true, totp: true },
   { key: "ops", email: "ops@founder.test", fullName: "Ops Manager", role: "operations_manager" },
   { key: "sales", email: "sales@founder.test", fullName: "Sales Rep", role: "sales_rep" },
   { key: "viewer", email: "viewer@founder.test", fullName: "Read Only", role: "viewer" },
@@ -26,6 +29,37 @@ export const DEV_USERS = [
 
 export function devPassword(status, key) {
   return `Dev-${createHash("sha256").update(`dev-user:${key}:${status.JWT_SECRET}`).digest("hex").slice(0, 20)}`;
+}
+
+export function devTotpSecret(status, key) {
+  return base32Encode(createHash("sha256").update(`dev-totp:${key}:${status.JWT_SECRET}`).digest().subarray(0, 20));
+}
+
+/** email -> base32 secret of every authenticator the scripts and tests connected. */
+export const totpSecrets = new Map();
+
+/** Second step for a client that is signed in with a password. Does nothing for accounts without an authenticator. */
+export async function passSecondStep(client, email) {
+  const secret = totpSecrets.get(email);
+  if (!secret) return;
+  const { data, error } = await client.auth.mfa.listFactors();
+  if (error) throw new Error(`listFactors ${email}: ${error.message}`);
+  const factor = data.totp[0];
+  if (!factor) throw new Error(`no authenticator for ${email}`);
+  const verified = await client.auth.mfa.challengeAndVerify({ factorId: factor.id, code: totp(secret) });
+  if (verified.error) throw new Error(`second step ${email}: ${verified.error.message}`);
+}
+
+/** Replaces the user's authenticators with the deterministic one. The id is derived too, so running this again changes nothing. */
+async function seedAuthenticator(sql, status, key, email, authUserId) {
+  const secret = devTotpSecret(status, key);
+  const id = createHash("sha256").update(`dev-factor:${authUserId}`).digest("hex").replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, "$1-$2-4$3-8$4-$5");
+  await sql`delete from auth.mfa_factors where user_id = ${authUserId} and id <> ${id}`;
+  await sql`
+    insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, secret, created_at, updated_at)
+    values (${id}, ${authUserId}, 'Local dev authenticator', 'totp', 'verified', ${secret}, now(), now())
+    on conflict (id) do update set secret = excluded.secret, status = 'verified'`;
+  totpSecrets.set(email, secret);
 }
 
 export async function seedDevUsers() {
@@ -54,7 +88,7 @@ export async function seedDevUsers() {
         if (error) throw new Error(`updateUser ${u.email}: ${error.message}`);
       }
       const [row] = await sql`
-        select pu.id from public.users pu join auth.users au on au.id = pu.auth_user_id
+        select pu.id, pu.auth_user_id from public.users pu join auth.users au on au.id = pu.auth_user_id
         where au.email = ${u.email}`;
       if (!row) throw new Error(`public.users row missing for ${u.email} (sync trigger)`);
       if (u.role) {
@@ -66,12 +100,13 @@ export async function seedDevUsers() {
       if (u.platformAdmin) {
         await sql`insert into public.platform_admins (user_id) values (${row.id}) on conflict do nothing`;
       }
+      if (u.totp) await seedAuthenticator(sql, status, u.key, u.email, row.auth_user_id);
     }
   } finally {
     await sql.end();
   }
   await seedBillingHistory(status);
-  return DEV_USERS.map((u) => ({ ...u, password: devPassword(status, u.key) }));
+  return DEV_USERS.map((u) => ({ ...u, password: devPassword(status, u.key), totpSecret: totpSecrets.get(u.email) ?? null }));
 }
 
 /**
@@ -90,10 +125,12 @@ async function seedBillingHistory(status) {
     password: devPassword(status, DEV_USERS[0].key),
   });
   if (error || !data.session) throw new Error(`seed sign-in failed: ${error?.message}`);
+  await passSecondStep(auth, DEV_USERS[0].email);
+  const { data: current } = await auth.auth.getSession();
   const app = postgres(env.DATABASE_URL, { max: 1, prepare: false, onnotice: () => {} });
   try {
     await app.begin(async (tx) => {
-      await tx`select app.set_request_context_jwt(${data.session.access_token}, ${TENANT_ONE}::uuid)`;
+      await tx`select app.set_request_context_jwt(${current.session.access_token}, ${TENANT_ONE}::uuid)`;
       await tx`set local role app_runtime`;
       const existing = await tx`select 1 from public.audit_logs where action = 'billing.plan_changed' limit 1`;
       if (existing.length > 0) return;
@@ -116,4 +153,5 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/dev-users.mjs")) {
   const users = await seedDevUsers();
   for (const u of users) console.log(`${u.role ?? "(no workspace)"}\t${u.email}`);
   console.log("Passwords: derived per local stack — see devPassword() in scripts/dev-users.mjs.");
+  console.log("Two-step code of the admin: npm run dev:code");
 }

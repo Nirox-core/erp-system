@@ -6,7 +6,7 @@ import { SignInForm } from "@/components/auth/auth-forms";
 import { SignedOutSignal } from "@/components/auth/signed-out-signal";
 import { Alert } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
-import { getServerSessionContext } from "@/lib/auth/server";
+import { getServerSessionContext, noWorkspacePath } from "@/lib/auth/server";
 import { safeNext } from "@/lib/auth/sign-in-url";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +28,7 @@ export default async function SignInPage({ searchParams }: Props) {
   const params = await searchParams;
   const next = safeNext(first(params.next));
   // Signed in again in another tab: this one goes back to its own page.
-  if (session.userId) redirect(session.tenantId ? (next ?? "/dashboard") : "/onboarding");
+  if (session.userId) redirect(session.tenantId ? (next ?? "/dashboard") : noWorkspacePath(session, next));
   const t = await getTranslations("auth");
   return (
     <Card>

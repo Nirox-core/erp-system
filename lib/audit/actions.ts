@@ -4,6 +4,18 @@ export const AUDIT_ACTIONS = {
   authLogout: "auth.logout",
   authLoginFailed: "auth.login_failed",
   authAccessDenied: "auth.access_denied",
+  authPasswordResetRequested: "auth.password_reset_requested",
+  // Written inside Postgres by app.password_recovery_claim().
+  authPasswordResetCompleted: "auth.password_reset_completed",
+  authPasswordChanged: "auth.password_changed",
+  authMfaEnabled: "auth.mfa_enabled",
+  authMfaDisabled: "auth.mfa_disabled",
+  authMfaChallengePassed: "auth.mfa_challenge_passed",
+  authMfaChallengeFailed: "auth.mfa_challenge_failed",
+  authMfaCodesRegenerated: "auth.mfa_recovery_codes_regenerated",
+  // Written inside Postgres by app.mfa_recovery_consume() and app.mfa_operator_reset().
+  authMfaRecoveryUsed: "auth.mfa_recovery_used",
+  authMfaResetByOperator: "auth.mfa_reset_by_operator",
   tenantOnboarded: "tenant.onboarded",
   workspaceSwitched: "workspace.switched",
   notificationsReadAll: "notification.read_all",

@@ -8,7 +8,7 @@ import { admitAnonymousAudit, clientFingerprint } from "@/lib/audit/anon-limiter
 import { logAction, logNonSessionAction } from "@/lib/audit/log-action";
 import { EXPECTED_TENANT_HEADER } from "@/lib/auth/expected-tenant";
 import { can, type Permission } from "@/lib/auth/rbac";
-import { REQUEST_PATH_HEADER, signInUrl } from "@/lib/auth/sign-in-url";
+import { REQUEST_PATH_HEADER, signInUrl, type MfaState } from "@/lib/auth/sign-in-url";
 import {
   getServerSessionContext,
   hasTenantSession,
@@ -50,6 +50,7 @@ export function guardFailureResponse(failure: ActionFailure, headers: HeadersIni
  * Entry guard for every tenant server action / route handler:
  *  - Auth did not answer  -> `auth_unavailable`: nothing runs, but nobody is called signed out and nothing is logged as denied
  *  - no verified session  -> `auth.access_denied` via audit_writer (outside any tenant tx)
+ *  - second step missing  -> `mfa_required` (detail "challenge" or "setup"), logged like an unauthenticated denial
  *  - page rendered for another workspace -> `workspace_changed`, nothing runs
  *  - missing permission   -> `auth.access_denied` (status denied) in the caller's tenant tx
  */
@@ -59,6 +60,8 @@ export async function guardTenantAction(
 ): Promise<GuardResult> {
   const session = await getServerSessionContext();
   if (authUnanswered(session, target)) return { ok: false, failure: { ok: false, error: "auth_unavailable" } };
+  const pending = await mfaPending(session, target);
+  if (pending) return { ok: false, failure: pending };
   if (!hasTenantSession(session)) {
     await logAnonymousDenial(target, session.userId ? "no_workspace" : "unauthenticated");
     const error = session.impersonationEnded ? "impersonation_expired" : session.workspaceSuspended ? "workspace_suspended" : "session_invalid";
@@ -82,13 +85,51 @@ export async function guardTenantAction(
   return { ok: true, session };
 }
 
+/** The refusal for a session whose second step is missing, or null. */
+async function mfaPending(session: SessionContext, target: string): Promise<ActionFailure | null> {
+  if (!session.userId || session.mfa.state === "ok") return null;
+  await logAnonymousDenial(target, "mfa_required");
+  return { ok: false, error: "mfa_required", detail: session.mfa.state };
+}
+
+export type AccountSession = SessionContext & { userId: string; accessToken: string };
+
+/**
+ * Entry guard for actions on the signed-in person's own login (password, two-step login). Every role may use them, with or
+ * without a workspace. `allowed` lists the two-step states the action accepts. Refused during support access: the change
+ * would hit the admin's own login but be logged in the customer's workspace.
+ */
+export async function guardAccountAction(
+  target: string,
+  allowed: readonly MfaState[]
+): Promise<{ ok: true; session: AccountSession } | { ok: false; failure: ActionFailure }> {
+  const session = await getServerSessionContext();
+  if (authUnanswered(session, target)) return { ok: false, failure: { ok: false, error: "auth_unavailable" } };
+  if (!session.userId || !session.accessToken) {
+    await logAnonymousDenial(target, "unauthenticated");
+    return { ok: false, failure: { ok: false, error: "session_invalid" } };
+  }
+  if (session.impersonation || session.impersonationEnded) return { ok: false, failure: { ok: false, error: "impersonation_restricted" } };
+  if (!allowed.includes(session.mfa.state)) {
+    const failure = (await mfaPending(session, target)) ?? { ok: false as const, error: "mfa_state_changed" as const };
+    return { ok: false, failure };
+  }
+  return { ok: true, session: session as AccountSession };
+}
+
+const DENIAL_SUMMARY = {
+  no_workspace: "Denied (no active workspace)",
+  mfa_required: "Denied (second step missing)",
+  unauthenticated: "Unauthenticated request denied",
+};
+
 /**
  * Durable record of a denial without a tenant session (via audit_writer), coalesced per
  * client + target so anonymous clients and stale tabs cannot flood audit_logs.
  */
 export async function logAnonymousDenial(
   target: string,
-  reason: "unauthenticated" | "no_workspace"
+  reason: keyof typeof DENIAL_SUMMARY
 ): Promise<void> {
   const fingerprint = await clientFingerprint();
   const suppressed = admitAnonymousAudit(`denied:${fingerprint}:${target}`);
@@ -98,7 +139,7 @@ export async function logAnonymousDenial(
     action: AUDIT_ACTIONS.authAccessDenied,
     entityType: "route",
     entityId: target,
-    summary: reason === "no_workspace" ? `Denied (no active workspace): ${target}` : `Unauthenticated request denied: ${target}`,
+    summary: `${DENIAL_SUMMARY[reason]}: ${target}`,
     status: "denied",
     metadata: { reason, client_ref: fingerprint, suppressed_repeats: suppressed },
   });
@@ -138,8 +179,13 @@ export async function signInPath(session: SessionContext, fallback: string): Pro
   return signInUrl(requested ?? fallback, session.endedByInactivity ? "idle" : null);
 }
 
+/** Where a signed-in page request without a usable workspace goes: the second step (with the way back) or onboarding. */
+export async function workspaceEntryPath(session: SessionContext, fallback: string): Promise<string> {
+  return noWorkspacePath(session, (await headers()).get(REQUEST_PATH_HEADER) ?? fallback);
+}
+
 /**
- * Page guard for server components: unauthenticated → /sign-in, no workspace → /onboarding,
+ * Page guard for server components: unauthenticated → /sign-in, second step missing → /mfa-*, no workspace → /onboarding,
  * missing permission → durable `auth.access_denied` row, then Next's forbidden() (HTTP 403).
  */
 export async function requirePagePermission(
@@ -148,7 +194,7 @@ export async function requirePagePermission(
 ): Promise<TenantSession> {
   const session = await getServerSessionContext();
   if (!session.userId) redirect(await signInPath(session, target));
-  if (!hasTenantSession(session)) redirect(noWorkspacePath(session));
+  if (!hasTenantSession(session)) redirect(await workspaceEntryPath(session, target));
   if (!can(session.role, permission)) {
     await recordDenied(session, permission, target);
     forbidden();
@@ -183,6 +229,8 @@ export async function guardPlatformAdmin(
   target: string
 ): Promise<{ ok: true; session: PlatformSession } | { ok: false; failure: ActionFailure }> {
   const session = await getServerSessionContext();
+  const pending = session.isPlatformAdmin ? await mfaPending(session, target) : null;
+  if (pending) return { ok: false, failure: pending };
   if (session.userId && session.accessToken && session.isPlatformAdmin) {
     return { ok: true, session: session as PlatformSession };
   }
@@ -195,6 +243,7 @@ export async function guardPlatformAdmin(
 export async function requirePlatformAdmin(target: string): Promise<PlatformSession> {
   const guard = await guardPlatformAdmin(target);
   if (guard.ok) return guard.session;
+  if (guard.failure.error === "mfa_required") redirect(await workspaceEntryPath(await getServerSessionContext(), target));
   if (guardFailureStatus(guard.failure) !== 403) redirect(await signInPath(await getServerSessionContext(), target));
   forbidden();
 }

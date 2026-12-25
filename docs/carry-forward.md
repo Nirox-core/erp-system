@@ -29,7 +29,14 @@
 - [Due: Launch] [From: Stage 1] Live setup: fill in `~/.oms-backup/backup.env`, run `node scripts/backup/run.mjs` once by hand, then `scripts/backup/register-task.ps1`; run `restore-local.mjs --replace-local` on a real backup every quarter.
 - [Due: Launch] [From: Stage 1] With sign-ups turned off in Supabase, an invited teammate without an account cannot create one: add an account-creating invitation (or open sign-ups for the moment) before the first teammate joins.
 - [Due: Launch] [From: Stage 1] The inactivity limit is one row for the whole platform (`app.session_policy`, 2 hours). Add a per-workspace setting with a screen if a customer asks for another value.
-- [Due: Launch] [From: Stage 1] Add an absolute session lifetime (from `auth.sessions.created_at`) next to the inactivity limit in `app.session_policy`: a stolen session that is kept active never ends today. MFA is not offered or enforced anywhere yet; add it for `super_admin` and `tenant_admin` first.
+- [Due: Launch] [From: Stage 1] Add an absolute session lifetime (from `auth.sessions.created_at`) next to the inactivity limit in `app.session_policy`: a stolen session that is kept active never ends today.
+- [Due: Stage 1C Step 2] [From: Stage 1C Step 1] Build `/mfa-setup`, `/mfa-challenge` (code field `name="code"`), `/forgot-password`, `/reset-password` and the account settings panel, each of the first two with a Sign out button. Until then owners and platform admins are sent to a page that does not exist: do not deploy, and do not apply 032 to the live database.
+- [Due: Stage 1C Step 2] [From: Stage 1C Step 1] Run Playwright with the second step (`tests/e2e/fixtures.ts` already fills the code) and with `NEXT_PUBLIC_APP_URL` or `APP_PUBLIC_URL` set to the test server for the reset link.
+- [Due: Stage 1C Step 2] [From: Stage 1C Step 1] The reset link is used up when it is opened, so a mail scanner that opens links can spend it first. Put a "Continue" button in front of the check in `/auth/callback`.
+- [Due: Launch] [From: Stage 1C Step 1] KNOWN BOUNDARY: Resend and the hosted Auth settings were not tested live (no key, no domain). Follow "Email on the live project" in `supabase/README.md` and send one of each email.
+- [Due: Launch] [From: Stage 1C Step 1] The reset-link limit (3 per address, 10 per client in 15 minutes) counts per server instance; move it to Postgres. Supabase's own email limit is the backstop.
+- [Due: Launch] [From: Stage 1C Step 1] Sign-up still accepts 10 characters while reset and change need 12 with mixed characters: use `lib/auth/password-policy.ts` there as well.
+- [Due: Launch] [From: Stage 1C Step 1] `npm run test:integration` takes over 11 minutes on a machine with little free memory because all files share one database; give groups of files their own database so they can run side by side.
 - [Due: Launch] [From: Stage 1] Close open `impersonation_sessions` in `app.session_end_idle` / `session_sweep_idle`: access is dead at once, but its `impersonation.ended` row is only written at the admin's next start or stop.
 - [Due: Launch] [From: Stage 1] Functions added to schema `public` stay executable through PUBLIC (`service_role`, `anon`); `stage1_signin.test.sql` fails if one is callable. Consider a global default-privilege revoke for role `postgres`.
 - [Due: Launch] [From: Stage 1] A user whose only workspace is suspended can still create another through the server action (up to 3); decide whether the RPC should refuse.
@@ -147,7 +154,6 @@
 - [Due: Launch] [From: Phase 8 Part 1] KNOWN BOUNDARY: settlement and carrier-bill data comes from CSV, manual entry or the sandbox generators; build live Amazon Finances / Flipkart settlement and courier billing imports.
 - [Due: Launch] [From: Phase 8 Part 1] Settlement CSV uses our own column names; add column mapping presets for the Amazon, Flipkart and Shopify export files.
 - [Due: Launch] [From: Phase 8 Part 1] `feature_flags` can be switched per workspace or platform-wide in `/admin`, but only features that already check a flag react; add checks as features become switchable.
-- [Due: Launch] [From: Phase 8 Part 1] Require a second factor (AAL2) for `/admin` mutations and support sessions.
 - [Due: Launch] [From: Phase 8 Part 1] MRR counts list prices of active Razorpay / Stripe subscriptions; include discounts, annual billing and currency conversion once live billing data exists.
 
 ## From Phase 8

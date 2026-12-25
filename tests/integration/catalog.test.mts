@@ -10,7 +10,7 @@ import { after, before, describe, it, mock } from "node:test";
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
 
-import { createAuthUser, RedirectSignal, requestState, signInJar } from "./helpers.mts";
+import { connectAuthenticator, createAuthUser, RedirectSignal, requestState, signInJar } from "./helpers.mts";
 
 mock.module("next/headers", {
   namedExports: {
@@ -493,6 +493,7 @@ describe("phase 3 plan quotas under concurrency", () => {
     await admin`insert into public.tenant_memberships (tenant_id, user_id, role)
       select ${tenantId}, pu.id, 'tenant_admin' from public.users pu where pu.email = ${email}`;
     requestState.jar = await signInJar(email, password);
+    await connectAuthenticator(requestState.jar, email);
   });
 
   after(async () => {

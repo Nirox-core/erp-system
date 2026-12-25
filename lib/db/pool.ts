@@ -196,6 +196,9 @@ export type BootstrapRow = {
   role: string | null;
   onboarding_completed: boolean | null;
   tenant_suspended: boolean | null;
+  mfa_state: string;
+  mfa_enrolled: boolean;
+  mfa_role_required: boolean;
 };
 
 export type ImpersonationRow = {
