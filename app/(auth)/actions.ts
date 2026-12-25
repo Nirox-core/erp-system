@@ -24,7 +24,7 @@ import { NEXT_MAX_LENGTH, safeNext } from "@/lib/auth/sign-in-url";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export type AuthFormState = {
-  error?: "invalid_credentials" | "invalid_input" | "signup_failed" | "signup_closed" | "audit_unavailable" | "rate_limited";
+  error?: "invalid_credentials" | "invalid_input" | "signup_failed" | "signup_closed" | "email_not_confirmed" | "audit_unavailable" | "rate_limited";
   info?: "check_email";
   fieldErrors?: Record<string, string[] | undefined>;
   /** Echoed back on failure so React 19's post-action form reset doesn't wipe them. Never the password. */
@@ -124,7 +124,9 @@ export async function signInAction(_prev: AuthFormState, formData: FormData): Pr
         },
       });
     }
-    return { error: error?.status === 429 ? "rate_limited" : "invalid_credentials", values: echo(formData, "email") };
+    // Supabase says this only after the password was right, so it tells a stranger nothing.
+    const reason = error?.status === 429 ? "rate_limited" : error?.code === "email_not_confirmed" ? "email_not_confirmed" : "invalid_credentials";
+    return { error: reason, values: echo(formData, "email") };
   }
 
   let tenantId: string | null;
@@ -161,7 +163,7 @@ export async function signUpAction(_prev: AuthFormState, formData: FormData): Pr
   }
   if (!data.session) {
     // Email confirmation required (production): nothing to log until they sign in.
-    return { info: "check_email" };
+    return { info: "check_email", values: echo(formData, "email") };
   }
   try {
     await recordLogin(data.session.access_token);
@@ -171,6 +173,23 @@ export async function signUpAction(_prev: AuthFormState, formData: FormData): Pr
     return { error: "audit_unavailable", values: echo(formData, "email", "fullName") };
   }
   redirect("/onboarding");
+}
+
+export type ResendResult = "sent" | "rate_limited" | "failed";
+
+/**
+ * Sends the confirmation email again. Works signed out, because an unconfirmed account cannot sign in. Supabase Auth
+ * limits how often, and gives the same answer whether or not the address has an account waiting.
+ */
+export async function resendConfirmationAction(email: string): Promise<ResendResult> {
+  const parsed = emailSchema.safeParse(email);
+  if (!parsed.success) return "failed";
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.auth.resend({ type: "signup", email: parsed.data });
+  if (!error) return "sent";
+  if (error.status === 429) return "rate_limited";
+  console.error("[auth] confirmation email could not be sent again", error.code ?? error.message);
+  return "failed";
 }
 
 export async function signOutAction(): Promise<void> {

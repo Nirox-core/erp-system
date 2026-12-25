@@ -5,6 +5,7 @@ import { useActionState } from "react";
 import { useTranslations } from "next-intl";
 
 import { signInAction, signUpAction, type AuthFormState } from "@/app/(auth)/actions";
+import { ResendConfirmation } from "@/components/auth/resend-confirmation";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,6 +36,7 @@ export function SignInForm({ next }: { next: string | null }) {
     <form key={JSON.stringify(state)} action={action} className="space-y-4" noValidate>
       {next ? <input type="hidden" name="next" value={next} /> : null}
       {state.error ? <Alert variant="destructive">{t(state.error)}</Alert> : null}
+      {state.error === "email_not_confirmed" && state.values?.email ? <ResendConfirmation email={state.values.email} /> : null}
       <div className="space-y-1.5">
         <Label htmlFor="email">{t("email")}</Label>
         <Input
@@ -88,6 +90,7 @@ export function SignUpForm() {
     <form key={JSON.stringify(state)} action={action} className="space-y-4" noValidate>
       {state.error ? <Alert variant="destructive">{t(state.error)}</Alert> : null}
       {state.info ? <Alert variant="success">{t(state.info)}</Alert> : null}
+      {state.info === "check_email" && state.values?.email ? <ResendConfirmation email={state.values.email} /> : null}
       <div className="space-y-1.5">
         <Label htmlFor="fullName">{t("fullName")}</Label>
         <Input

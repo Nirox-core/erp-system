@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import postgres from "postgres";
 
-import { expect, screenCheck, signIn, test } from "./fixtures";
+import { credentials, expect, screenCheck, signIn, test } from "./fixtures";
 
 /**
  * Stage 1: automatic sign-out (warning, all tabs, way back, server enforcement), sign-in cookies, the Refresh
@@ -111,9 +111,10 @@ test("Refresh loads new data and keeps the address and what was typed", async ({
   const button = page.getByRole("button", { name: "Refresh data" });
   await expect(button).toBeVisible();
   await screenCheck(page);
+  // Not an order alert: just after `db reset` the seeded orders are a rush, and it would be folded into the summary.
   await db((sql) => sql`
     insert into public.notifications (tenant_id, event_type, entity_type, entity_id, title, dedupe_key, audience_roles, payload)
-    values (${TENANT_ONE}, 'order.created', 'order', gen_random_uuid(), ${title}, ${title.replace(/ /g, "-")}, array['tenant_admin']::text[], '{}'::jsonb)`);
+    values (${TENANT_ONE}, 'sync.failed', 'channel_connection', gen_random_uuid(), ${title}, ${title.replace(/ /g, "-")}, array['tenant_admin']::text[], '{}'::jsonb)`);
   await button.click();
   await expect(page.getByRole("status").filter({ hasText: title })).toBeVisible();
   await expect(page.getByText("Data refreshed")).toBeAttached();
@@ -141,4 +142,48 @@ test("alerts are checked once a minute and only while the tab is visible", async
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await expect.poll(() => checks).toBe(2);
+});
+
+test("a page that reloads itself does not count as activity, and its marker does not outlive the sign-in", async ({ page }) => {
+  const stamp = () => page.evaluate(() => window.localStorage.getItem("oms_last_activity"));
+  await page.clock.install();
+  const known = limitKnown(page);
+  await signIn(page, "ops", "/dashboard");
+  await known;
+  const before = await stamp();
+  await page.clock.fastForward(HOUR);
+  let reports = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/session/activity")) reports += 1;
+  });
+  await page.evaluate(() => window.sessionStorage.setItem("oms_auto_reload", "1"));
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Refresh data" })).toBeVisible();
+  await page.clock.runFor(3_000);
+  expect(await stamp()).toBe(before);
+  expect(reports).toBe(0);
+
+  await page.evaluate(() => window.sessionStorage.setItem("oms_auto_reload", "1"));
+  await ageOnServer("ops@founder.test", 130);
+  await page.goto("/orders");
+  await page.waitForURL(/\/sign-in\?/);
+  await expect.poll(() => page.evaluate(() => window.sessionStorage.getItem("oms_auto_reload"))).toBeNull();
+});
+
+test("an unconfirmed email is told so at sign-in and can ask for the email again", async ({ page }) => {
+  const { email, password } = credentials("newbie");
+  await db((sql) => sql`update auth.users set email_confirmed_at = null where email = ${email}`);
+  try {
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByText("Confirm your email first")).toBeVisible();
+    await page.getByRole("button", { name: "Send the email again" }).click();
+    // The local mail server may be off: any of the three answers is a clear one.
+    await expect(page.getByRole("status").filter({ hasText: /Sent\.|a moment ago|could not be sent/ })).toBeVisible({ timeout: 30_000 });
+    await screenCheck(page);
+  } finally {
+    await db((sql) => sql`update auth.users set email_confirmed_at = now() where email = ${email}`);
+  }
 });

@@ -101,7 +101,7 @@ async function cleanUp(dir, keepDays) {
 function desktop() {
   if (process.platform === "win32") {
     try {
-      const path = execFileSync("powershell", ["-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"], { encoding: "utf8", windowsHide: true }).trim();
+      const path = execFileSync("powershell", ["-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Environment]::GetFolderPath('Desktop')"], { encoding: "utf8", windowsHide: true }).trim();
       if (path) return path;
     } catch (err) {
       console.error(`Could not ask Windows for the desktop folder: ${err.message}`);
@@ -152,7 +152,7 @@ async function create(name, config, source) {
 
 async function lastSuccess() {
   try {
-    return Date.parse(JSON.parse(await readFile(STATUS_FILE, "utf8")).finishedAt) || 0;
+    return Date.parse(JSON.parse(await readFile(STATUS_FILE, "utf8")).dataFrom) || 0;
   } catch (err) {
     if (err.code === "ENOENT" || err instanceof SyntaxError) return 0;
     throw err;
@@ -177,6 +177,7 @@ async function main() {
   await stat(config.copyDir).catch(() => {
     throw new Error(`The backup was made (${path}), but its second copy was not: ${config.copyDir} is not available.`);
   });
+  await cleanUp(config.copyDir, config.keepDays); // first, or a full drive could never recover; the newest seven stay
   const copy = join(config.copyDir, name);
   await copyFile(path, `${copy}.partial`);
   if ((await sha256(path)) !== (await sha256(`${copy}.partial`))) {
@@ -185,10 +186,9 @@ async function main() {
   }
   await rename(`${copy}.partial`, copy);
 
-  await cleanUp(config.copyDir, config.keepDays);
   const files = manifest.entries.filter((e) => e.name.startsWith("files/")).length;
   if (!local) {
-    await writeFile(STATUS_FILE, JSON.stringify({ finishedAt: new Date().toISOString(), name }));
+    await writeFile(STATUS_FILE, JSON.stringify({ dataFrom: manifest.createdAt, name }));
     for (const dir of [desktop(), HOME_DIR]) await rm(join(dir, ALERT_NAME), { force: true });
   }
   console.log(`Backup done and checked: ${name} (${((await stat(path)).size / 1e6).toFixed(1)} MB, ${files} uploaded files). Second copy: ${copy}`);
