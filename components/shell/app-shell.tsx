@@ -259,6 +259,16 @@ export function AppShell(props: ShellProps) {
           <div className="flex-1 overflow-y-auto p-2">
             <NavList items={props.navItems} collapsed={false} onNavigate={() => setMobileOpen(false)} />
           </div>
+          <div className="border-t p-2 sm:hidden">
+            <Link
+              href="/help"
+              onClick={() => setMobileOpen(false)}
+              className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <CircleHelp className="size-4 shrink-0" aria-hidden="true" />
+              <span>{tShell("help")}</span>
+            </Link>
+          </div>
         </SheetContent>
       </Sheet>
 
@@ -288,7 +298,7 @@ export function AppShell(props: ShellProps) {
           >
             <Menu className="size-4" aria-hidden="true" />
           </button>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-11 flex-1">
             <CommandPalette navItems={props.navItems} workspaces={props.workspaces} currentTenantId={props.workspace.tenantId} onAskCopilot={props.copilotEnabled ? openCopilot : null} />
           </div>
           {props.sandbox ? (
@@ -313,7 +323,7 @@ export function AppShell(props: ShellProps) {
           <SyncStatusPill initial={props.channels} initialHealth={props.syncHealth} nowMs={props.nowMs} />
           <Link
             href="/help"
-            className="inline-flex size-11 lg:size-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="hidden size-11 lg:size-9 cursor-pointer sm:inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             aria-label={tShell("help")}
           >
             <CircleHelp className="size-5" aria-hidden="true" />

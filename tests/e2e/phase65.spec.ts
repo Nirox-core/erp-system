@@ -210,6 +210,8 @@ test.describe("billing downgrade lock + help", () => {
 
   test("help: open via shell button, filter, and role-gated CTAs", async ({ page }) => {
     await signIn(page, "viewer", "/dashboard");
+    // On a phone it is in the menu: the top bar has no room for it.
+    if ((page.viewportSize()?.width ?? 0) < 640) await page.getByRole("button", { name: "Open menu" }).click();
     await page.getByRole("link", { name: "Help", exact: true }).first().click();
     await expect(page).toHaveURL(/\/help$/);
     await expect(page.getByRole("heading", { level: 1, name: "Help & Getting Started" })).toBeVisible();

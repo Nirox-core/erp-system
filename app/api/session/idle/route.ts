@@ -15,6 +15,8 @@ const NO_STORE = { "cache-control": "private, no-store", "x-content-type-options
  */
 export async function POST(): Promise<Response> {
   const session = await getServerSessionContext();
+  // Signing out at Auth now would end the session without its audit row. The browser asks again.
+  if (session.uncertain) return NextResponse.json({ error: "unexpected" }, { status: 503, headers: NO_STORE });
   if (session.accessToken) {
     try {
       if ((await closeIdleSession(session.accessToken)) === "active") {

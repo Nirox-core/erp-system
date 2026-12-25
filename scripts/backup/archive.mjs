@@ -59,7 +59,13 @@ export async function writeArchive(path, passphrase, entries, info) {
     }
     const header = Buffer.from(JSON.stringify({ name: MANIFEST }));
     const body = Buffer.from(JSON.stringify(manifest));
-    yield Buffer.concat([u32(header.length), header, u32(body.length), body, u32(0)]);
+    yield Buffer.concat([u32(header.length), header]);
+    for (let at = 0; at < body.length; at += MAX_CHUNK) {
+      const part = body.subarray(at, at + MAX_CHUNK);
+      yield u32(part.length);
+      yield part;
+    }
+    yield u32(0);
   }
 
   async function* file(source) {

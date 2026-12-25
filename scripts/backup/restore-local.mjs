@@ -76,6 +76,8 @@ const { storage } = createClient(status.API_URL, status.SECRET_KEY ?? status.SER
 let copying = null;
 let rest = "";
 let uploads = 0;
+/** Files uploaded while the backup ran: listed after the database was saved, so it has no row for them. */
+let newer = 0;
 /** Counts the rows of each COPY block while the dump passes through. */
 function count(text) {
   const lines = (rest + text).split("\n");
@@ -115,9 +117,10 @@ await readArchive(file, passphrase, async (name) => {
   const upload = async () => {
     const body = Buffer.concat(parts);
     const object = path.join("/");
-    const [mime] = JSON.parse(await run(`select coalesce(json_agg(metadata->>'mimetype'), '[]') from storage.objects where bucket_id = '${bucket.replaceAll("'", "''")}' and name = '${object.replaceAll("'", "''")}'`));
-    const { error } = await storage.from(bucket).upload(object, body, { upsert: true, contentType: mime ?? "application/octet-stream" });
+    const found = JSON.parse(await run(`select coalesce(json_agg(metadata->>'mimetype'), '[]') from storage.objects where bucket_id = '${bucket.replaceAll("'", "''")}' and name = '${object.replaceAll("'", "''")}'`));
+    const { error } = await storage.from(bucket).upload(object, body, { upsert: true, contentType: found[0] ?? "application/octet-stream" });
     if (error) throw new Error(`upload of ${name} failed: ${error.message}`);
+    if (found.length === 0) newer += 1;
     uploads += 1;
   };
   if (size === 0) return void (await upload());
@@ -134,8 +137,8 @@ let rows = 0;
 for (const [table, n] of expected) {
   const actual = Number(await run(`select count(*) from ${table}`));
   rows += actual;
-  if (actual !== n) wrong.push(`${table}: ${actual} of ${n}`);
+  if (actual !== n + (table === '"storage"."objects"' ? newer : 0)) wrong.push(`${table}: ${actual} of ${n}`);
 }
 if (wrong.length || uploads !== files) throw new Error(`Restore is not complete: ${wrong.join(", ") || `${uploads} of ${files} files`}`);
-console.log(`Restored and counted: ${expected.size} tables, ${rows} rows, ${uploads} uploaded files. Sign in locally to look at it.`);
+console.log(`Restored and counted: ${expected.size} tables, ${rows} rows, ${uploads} uploaded files${newer ? ` (${newer} newer than the database copy)` : ""}. Sign in locally to look at it.`);
 console.log("Afterwards run `npm run test:db` or `npx supabase db reset` to go back to the test data: this copy holds real customer data.");

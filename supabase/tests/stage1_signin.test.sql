@@ -2,7 +2,7 @@
 -- Same style as the other suites: DO blocks raise on failure, everything is rolled back.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(4);
+SELECT plan(5);
 
 GRANT app_login TO postgres;
 GRANT service_role TO postgres;
@@ -170,6 +170,31 @@ BEGIN
   END IF;
 END $$;
 SELECT ok(true, 'idle sessions end on the server, once, with one audit row');
+
+-- The sweep ends and logs what no browser came back for, and leaves live sessions alone.
+DO $$
+DECLARE v_before integer; v_ended integer;
+BEGIN
+  SELECT count(*) INTO v_before FROM public.audit_logs WHERE action = 'auth.logout' AND metadata->>'reason' = 'inactivity';
+  v_ended := app.session_sweep_idle();
+  IF v_ended < 1 OR EXISTS (SELECT 1 FROM auth.sessions WHERE id = 'c3000000-0000-4000-8000-000000000004')
+     OR NOT EXISTS (SELECT 1 FROM auth.sessions WHERE id = 'c3000000-0000-4000-8000-000000000002') THEN
+    RAISE EXCEPTION 'FAIL: the sweep ended the wrong sessions';
+  END IF;
+  IF (SELECT count(*) FROM public.audit_logs WHERE action = 'auth.logout' AND metadata->>'reason' = 'inactivity') <> v_before + v_ended THEN
+    RAISE EXCEPTION 'FAIL: the sweep did not log every sign-out';
+  END IF;
+  IF app.session_sweep_idle() <> 0 THEN RAISE EXCEPTION 'FAIL: the sweep is not finished after one run'; END IF;
+  IF (SELECT count(*) FROM cron.job WHERE active AND jobname = 'oms-idle-sessions') <> 1 THEN RAISE EXCEPTION 'FAIL: the sweep is not scheduled'; END IF;
+  SET LOCAL ROLE app_login;
+  BEGIN
+    PERFORM app.session_sweep_idle();
+    RAISE EXCEPTION 'FAIL: app_login can sweep sessions';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  RESET ROLE;
+END $$;
+SELECT ok(true, 'forgotten idle sessions are swept and logged');
 
 -- ---------------------------------------------------------------------------
 -- 4. Scheduled jobs

@@ -137,9 +137,10 @@ export async function getShellData(options: { countUnknownTax?: boolean } = {}):
 
     // Phase 7: per-user read receipts (notification_reads) and audience RLS; surge members are
     // folded into their summary row.
+    // Position first: an alert that commits between these reads is then picked up by the next check, not skipped.
+    const latestSeq = await selectLatestSeq(tx);
     const notifications = await selectFeed(tx, { limit: 20 });
     const unreadCount = await selectUnreadCount(tx);
-    const latestSeq = await selectLatestSeq(tx);
 
     return {
       tenant: mapTenant(tenant),

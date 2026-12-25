@@ -15,6 +15,7 @@ import { logAnonymousDenial, toActionFailure } from "@/lib/auth/guards";
 import { enterTenantContext, withLoginTransaction } from "@/lib/db";
 import type { ActionFailure } from "@/lib/db/errors";
 import { onboardingSchema, type OnboardingInput } from "@/lib/onboarding/schema";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { z } from "zod";
 
 async function requireSignedIn(target: string): Promise<{ accessToken: string } | ActionFailure> {
@@ -132,4 +133,18 @@ export async function acceptInvitationAction(input: { invitationId: string }): P
   const cookieStore = await cookies();
   cookieStore.set(ACTIVE_TENANT_COOKIE, tenantId, activeTenantCookieOptions);
   redirect("/dashboard");
+}
+
+export type ResendResult = "sent" | "rate_limited" | "failed";
+
+/** Sends the confirmation email again, only ever to the signed-in account's own address. Supabase Auth limits how often. */
+export async function resendConfirmationAction(): Promise<ResendResult> {
+  const session = await getServerSessionContext();
+  if (!session.email || session.impersonation) return "failed";
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.auth.resend({ type: "signup", email: session.email });
+  if (!error) return "sent";
+  if (error.status === 429) return "rate_limited";
+  console.error("[onboarding] confirmation email could not be sent again", error.code ?? error.message);
+  return "failed";
 }

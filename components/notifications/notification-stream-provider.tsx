@@ -28,6 +28,8 @@ type NotificationStreamValue = {
   unreadCount: number;
   latestSeq: number;
   streamState: StreamState;
+  /** A check is running. */
+  checking: boolean;
   prependItems: (next: NotificationDTO[]) => void;
   setUnreadCount: (n: number) => void;
   markItemReadLocal: (id: string) => void;
@@ -83,6 +85,7 @@ export function NotificationStreamProvider({
   const [unreadCount, setUnreadCount] = useState(initialUnread);
   const [latestSeq, setLatestSeq] = useState(initialLatestSeq);
   const [streamState, setStreamState] = useState<StreamState>("live");
+  const [checking, setChecking] = useState(false);
   const [tracker] = useState(() => new AlertTracker(initialLatestSeq, initialItems));
   const abortRef = useRef<AbortController | null>(null);
   const stoppedRef = useRef(false);
@@ -137,6 +140,7 @@ export function NotificationStreamProvider({
     const controller = new AbortController();
     abortRef.current = controller;
     lastCheckRef.current = Date.now();
+    setChecking(true);
     try {
       for (let page = 0; page < MAX_PAGES; page++) {
         const res = await fetch(alertPollUrl(tracker.cursor), { cache: "no-store", signal: controller.signal });
@@ -166,7 +170,10 @@ export function NotificationStreamProvider({
       console.warn("[alerts] check failed", err);
       setStreamState("paused");
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setChecking(false);
+      }
     }
   }, [announce, tracker]);
 
@@ -191,6 +198,7 @@ export function NotificationStreamProvider({
       window.removeEventListener(REFRESH_EVENT, checkNow);
       abortRef.current?.abort();
       abortRef.current = null;
+      setChecking(false);
     };
   }, [check]);
 
@@ -200,12 +208,13 @@ export function NotificationStreamProvider({
       unreadCount,
       latestSeq,
       streamState,
+      checking,
       prependItems,
       setUnreadCount,
       markItemReadLocal,
       onLiveNotification,
     }),
-    [items, unreadCount, latestSeq, streamState, prependItems, markItemReadLocal, onLiveNotification]
+    [items, unreadCount, latestSeq, streamState, checking, prependItems, markItemReadLocal, onLiveNotification]
   );
 
   const [store] = useState(() => createStore(value));

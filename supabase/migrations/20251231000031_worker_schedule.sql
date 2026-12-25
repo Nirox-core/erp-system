@@ -67,6 +67,8 @@ REVOKE ALL ON FUNCTION jobs.invoke_worker(text) FROM PUBLIC;
 -- Two minutes apart, so both never start in the same moment on the small database.
 SELECT cron.schedule('oms-sync-worker', '*/5 * * * *', $$select jobs.invoke_worker('/api/sync/worker')$$);
 SELECT cron.schedule('oms-notification-worker', '2-59/5 * * * *', $$select jobs.invoke_worker('/api/notifications/worker')$$);
+-- Ends and logs idle logins whose browser never came back.
+SELECT cron.schedule('oms-idle-sessions', '9-59/15 * * * *', $$select app.session_sweep_idle()$$);
 SELECT cron.schedule('oms-cron-history-cleanup', '40 20 * * *', $$delete from cron.job_run_details where end_time < now() - interval '7 days'$$);
 
 DO $$
@@ -83,6 +85,8 @@ BEGIN
       RAISE EXCEPTION '% can use jobs or cron', r;
     END IF;
   END LOOP;
+  -- service_role is missing here on purpose: Supabase itself lets it read Vault. The Data API does not expose that
+  -- schema, so the secret key cannot reach it over the web. Never expose `vault` or add a public function that reads it.
   FOREACH r IN ARRAY ARRAY['app_login', 'app_runtime', 'audit_writer', 'sync_worker', 'ai_login', 'ai_readonly']
   LOOP
     IF has_schema_privilege(r, 'vault', 'USAGE') THEN

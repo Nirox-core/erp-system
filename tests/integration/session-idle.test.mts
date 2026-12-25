@@ -141,6 +141,23 @@ describe("automatic sign-out after inactivity", () => {
     assert.equal(await idleRows(), rows + 1);
   });
 
+  it("when Auth does not answer, nothing is ended behind the log's back", async () => {
+    const id = await signIn();
+    await age(id, 130);
+    const rows = await idleRows();
+    const real = globalThis.fetch;
+    globalThis.fetch = () => Promise.reject(new TypeError("fetch failed"));
+    try {
+      const { status } = await idleRoute.POST();
+      const alive = (await admin`select 1 from auth.sessions where id = ${id}`).length === 1;
+      // Either it was ended in Postgres with its audit row, or not at all.
+      assert.equal(await idleRows(), rows + (alive ? 0 : 1));
+      assert.equal(status, alive ? 503 : 200);
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+
   it("an unconfirmed email cannot create a workspace", async () => {
     const email = `unconfirmed-${randomUUID()}@example.test`;
     const password = `U-${randomUUID()}`;

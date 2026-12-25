@@ -39,6 +39,8 @@ test("the way back stays on this site and never loops to sign-in", () => {
   for (const none of [null, "/", "//evil.test", "/\\evil.test", "https://evil.test", "/\t/evil.test", "/sign-in?next=/x", "/sign-up", `/${"a".repeat(600)}`]) {
     assert.equal(signInUrl(none), "/sign-in", String(none));
   }
+  assert.equal(safeNext(`/${"a".repeat(600)}`), null, "longer than the sign-in form accepts");
+  assert.equal(safeNext(`/${"ü".repeat(200)}`), null, "longer once encoded");
   assert.equal(safeNext("/a/..//evil.test"), null, "normalised into a protocol-relative address");
 });
 

@@ -257,6 +257,41 @@ BEGIN
 END;
 $function$;
 
+-- The same for browsers that never come back: without it a stolen refresh token would outlive the limit at Auth
+-- and the sign-out would never be logged. Called by a scheduled job (migration 031), owner only.
+CREATE FUNCTION app.session_sweep_idle()
+RETURNS integer
+LANGUAGE plpgsql
+SET search_path TO ''
+AS $function$
+DECLARE
+  r record;
+  v_user uuid;
+  v_tenant uuid;
+  v_count integer := 0;
+BEGIN
+  FOR r IN
+    DELETE FROM auth.sessions s
+    WHERE s.id IN (
+      SELECT i.id FROM auth.sessions i LEFT JOIN app.session_activity a ON a.session_id = i.id
+      WHERE coalesce(greatest(i.created_at, a.last_active_at), '-infinity'::timestamptz)
+            < pg_catalog.now() - (SELECT p.idle_timeout + p.idle_grace FROM app.session_policy p WHERE p.id)
+      ORDER BY i.created_at NULLS FIRST LIMIT 500
+      FOR UPDATE OF i SKIP LOCKED)
+    RETURNING s.user_id
+  LOOP
+    SELECT pu.id INTO v_user FROM public.users pu WHERE pu.auth_user_id = r.user_id;
+    SELECT tm.tenant_id INTO v_tenant FROM public.tenant_memberships tm WHERE tm.user_id = v_user ORDER BY tm.created_at LIMIT 1;
+    PERFORM app.audit_log_nonsession(
+      'system', 'auth.logout', 'auth_session', NULL, v_tenant,
+      'Signed out after inactivity', 'success', NULL, NULL,
+      pg_catalog.jsonb_build_object('reason', 'inactivity', 'user_ref', v_user));
+    v_count := v_count + 1;
+  END LOOP;
+  RETURN v_count;
+END;
+$function$;
+
 -- ===========================================================================
 -- B. A workspace needs a confirmed email
 -- ===========================================================================
@@ -482,7 +517,7 @@ $function$;
 -- D. Grants, assertions
 -- ===========================================================================
 GRANT EXECUTE ON FUNCTION app.audit_log_nonsession(text, text, text, text, uuid, text, text, jsonb, jsonb, jsonb, uuid) TO postgres;
-REVOKE ALL ON FUNCTION app.session_touch(text), app.session_end_idle(text, uuid, jsonb)
+REVOKE ALL ON FUNCTION app.session_touch(text), app.session_end_idle(text, uuid, jsonb), app.session_sweep_idle()
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION app.session_touch(text), app.session_end_idle(text, uuid, jsonb) TO app_login;
 
@@ -501,12 +536,18 @@ BEGIN
   IF has_schema_privilege('service_role', 'app', 'USAGE') THEN
     RAISE EXCEPTION 'service_role can still use schema app';
   END IF;
-  IF NOT has_table_privilege('postgres', 'auth.sessions', 'SELECT, DELETE') THEN
+  -- One call per right: a list is true as soon as one of them is held.
+  IF NOT (has_table_privilege('postgres', 'auth.sessions', 'SELECT') AND has_table_privilege('postgres', 'auth.sessions', 'UPDATE')
+          AND has_table_privilege('postgres', 'auth.sessions', 'DELETE')) THEN
     RAISE EXCEPTION 'the owner cannot end Auth sessions: app.session_end_idle would fail';
   END IF;
   -- Storage must keep working.
-  IF NOT has_table_privilege('service_role', 'storage.objects', 'SELECT, INSERT, UPDATE, DELETE') THEN
+  IF NOT (has_table_privilege('service_role', 'storage.objects', 'SELECT') AND has_table_privilege('service_role', 'storage.objects', 'INSERT')
+          AND has_table_privilege('service_role', 'storage.objects', 'UPDATE') AND has_table_privilege('service_role', 'storage.objects', 'DELETE')) THEN
     RAISE EXCEPTION 'service_role lost its Storage rights';
+  END IF;
+  IF has_function_privilege('app_login', 'app.session_sweep_idle()', 'EXECUTE') OR has_function_privilege('anon', 'app.session_sweep_idle()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'only the owner may sweep sessions';
   END IF;
   FOR r IN SELECT p.proname, pg_get_userbyid(p.proowner) AS owner, p.prosecdef,
                   has_function_privilege('app_login', p.oid, 'EXECUTE') AS login,

@@ -20,11 +20,11 @@ import { bootstrapSession, withVerifiedTenant } from "@/lib/db/pool";
 import { withTenant } from "@/lib/db";
 import { IMPERSONATION_COOKIE } from "@/lib/platform/impersonation-cookie";
 import { endImpersonation } from "@/lib/platform/impersonation";
-import { safeNext } from "@/lib/auth/sign-in-url";
+import { NEXT_MAX_LENGTH, safeNext } from "@/lib/auth/sign-in-url";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export type AuthFormState = {
-  error?: "invalid_credentials" | "invalid_input" | "signup_failed" | "audit_unavailable" | "rate_limited";
+  error?: "invalid_credentials" | "invalid_input" | "signup_failed" | "signup_closed" | "audit_unavailable" | "rate_limited";
   info?: "check_email";
   fieldErrors?: Record<string, string[] | undefined>;
   /** Echoed back on failure so React 19's post-action form reset doesn't wipe them. Never the password. */
@@ -45,7 +45,7 @@ const emailSchema = z.string().trim().toLowerCase().email().max(254);
 const signInSchema = z.object({
   email: emailSchema,
   password: z.string().min(1).max(128),
-  next: z.string().max(512).optional(),
+  next: z.string().max(NEXT_MAX_LENGTH).optional(),
 });
 
 const signUpSchema = z.object({
@@ -156,7 +156,8 @@ export async function signUpAction(_prev: AuthFormState, formData: FormData): Pr
     options: { data: { full_name: fullName } },
   });
   if (error) {
-    return { error: error.status === 429 ? "rate_limited" : "signup_failed", values: echo(formData, "email", "fullName") };
+    const reason = error.status === 429 ? "rate_limited" : error.code === "signup_disabled" ? "signup_closed" : "signup_failed";
+    return { error: reason, values: echo(formData, "email", "fullName") };
   }
   if (!data.session) {
     // Email confirmation required (production): nothing to log until they sign in.

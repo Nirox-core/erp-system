@@ -5,6 +5,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 
 import { signOutAction } from "@/app/(auth)/actions";
 import { InvitationList } from "@/components/onboarding/invitation-list";
+import { ConfirmEmailActions } from "@/components/onboarding/confirm-email-actions";
 import { CreateWorkspace } from "@/components/onboarding/create-workspace";
 import { IdleSignOut } from "@/components/shell/idle-sign-out";
 import { WorkspaceSuspendedNotice } from "@/components/shell/workspace-suspended-notice";
@@ -120,6 +121,7 @@ export default async function OnboardingPage({ searchParams }: Props) {
         <Alert>
           <h2 className="text-base font-semibold">{t("confirmEmailTitle")}</h2>
           <p className="mt-1 text-sm">{t("confirmEmailBody", { email: session.email ?? "" })}</p>
+          <ConfirmEmailActions />
         </Alert>
       )}
       <IdleSignOut />

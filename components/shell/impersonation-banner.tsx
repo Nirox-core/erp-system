@@ -8,6 +8,7 @@ import { useEffect, useTransition } from "react";
 import { stopImpersonationAction } from "@/app/admin/actions";
 import type { ImpersonationState } from "@/lib/auth/server";
 import { formatDateTime } from "@/lib/format";
+import { reloadUnattended } from "@/lib/session/auto-reload";
 import { announceSupportSessionChange } from "@/components/shell/support-session-sync";
 import { Button } from "@/components/ui/button";
 import { useActionErrorToast } from "@/components/ui/toaster";
@@ -21,7 +22,7 @@ export function ImpersonationBanner({ impersonation }: { impersonation: Imperson
   // A lapsed session must not leave the customer's screens open for typing. The floor avoids a reload loop on a fast client clock.
   useEffect(() => {
     const delay = Math.max(new Date(impersonation.expiresAt).getTime() - Date.now(), 30_000);
-    const timer = window.setTimeout(() => window.location.reload(), delay);
+    const timer = window.setTimeout(reloadUnattended, delay);
     return () => window.clearTimeout(timer);
   }, [impersonation.expiresAt]);
   const expiresLabel = formatDateTime(impersonation.expiresAt, locale);

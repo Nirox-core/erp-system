@@ -15,6 +15,9 @@ const NO_STORE = { "cache-control": "private, no-store", "x-content-type-options
  */
 export async function POST(): Promise<Response> {
   const session = await getServerSessionContext();
+  if (session.uncertain && !session.endedByInactivity) {
+    return NextResponse.json({ error: "unexpected" }, { status: 503, headers: NO_STORE });
+  }
   if (!session.accessToken) {
     return NextResponse.json({ error: "session_invalid", idle: session.endedByInactivity }, { status: 401, headers: NO_STORE });
   }

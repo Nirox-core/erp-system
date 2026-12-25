@@ -6,12 +6,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { signInUrl, type SignInReason } from "@/lib/auth/sign-in-url";
+import { wasReloadedUnattended } from "@/lib/session/auto-reload";
 import {
   countdown,
   idlePhase,
   LAST_ACTIVITY_KEY,
   LAST_REPORT_KEY,
+  LIMIT_KEY,
   parseStamp,
+  REPORT_AGAIN_FOR_MS,
   shouldReport,
   SIGNED_OUT_KEY,
 } from "@/lib/session/idle";
@@ -35,15 +38,23 @@ function writeStamp(key: string, value: number): void {
   }
 }
 
+/** Any request may be the first to notice that the session is gone. The shared clock then still knows why. */
+function reasonFromClock(): SignInReason | null {
+  const limit = readStamp(LIMIT_KEY);
+  const at = readStamp(LAST_ACTIVITY_KEY);
+  return limit !== null && at !== null && idlePhase(Date.now(), at, limit).phase === "expired" ? "idle" : null;
+}
+
 /** Leaves for the sign-in page and remembers this page for afterwards. */
-export function leaveForSignIn(reason: SignInReason | null = null): void {
+export function leaveForSignIn(reason: SignInReason | null = reasonFromClock()): void {
   window.location.replace(signInUrl(window.location.pathname + window.location.search, reason));
 }
 
 /**
  * Signs the browser out after inactivity, with a warning five minutes before. Only a click, a tap, a key press,
  * scrolling with the wheel or opening a page counts; timers and background checks do not. All tabs share one
- * clock, so work in one keeps the others signed in. The server enforces the same limit by itself.
+ * clock, so work in one keeps the others signed in. While the warning is open only its own button (or Escape) counts,
+ * so a stray tap neither keeps the session nor lands on the page underneath. The server enforces the same limit by itself.
  */
 export function IdleSignOut() {
   const t = useTranslations("session");
@@ -53,7 +64,9 @@ export function IdleSignOut() {
   const lastActivityRef = useRef(0);
   const lastReportRef = useRef<number | null>(null);
   const reportingRef = useRef(false);
+  const reportOwedRef = useRef(false);
   const retryAtRef = useRef(0);
+  const warningRef = useRef(false);
   const endingRef = useRef(false);
 
   const lastActivity = useCallback(() => Math.max(lastActivityRef.current, readStamp(LAST_ACTIVITY_KEY) ?? 0), []);
@@ -67,15 +80,18 @@ export function IdleSignOut() {
       if (res.status === 401) {
         const body = (await res.json()) as { idle?: boolean };
         endingRef.current = true;
-        leaveForSignIn(body.idle ? "idle" : null);
+        leaveForSignIn(body.idle ? "idle" : undefined);
         return;
       }
       if (!res.ok) throw new Error(`status ${res.status}`);
       const body = (await res.json()) as { idleTimeoutSeconds: number };
       timeoutRef.current = body.idleTimeoutSeconds * 1000;
+      writeStamp(LIMIT_KEY, timeoutRef.current);
+      reportOwedRef.current = false;
       lastReportRef.current = startedAt;
       writeStamp(LAST_REPORT_KEY, startedAt);
     } catch (err) {
+      reportOwedRef.current = true;
       retryAtRef.current = Date.now() + RETRY_MS;
       console.warn("[idle] activity could not be reported", err);
     } finally {
@@ -90,6 +106,7 @@ export function IdleSignOut() {
     if (timeoutRef.current !== null && idlePhase(now, lastActivity(), timeoutRef.current).phase === "expired") return;
     lastActivityRef.current = now;
     writeStamp(LAST_ACTIVITY_KEY, now);
+    warningRef.current = false;
     setRemainingMs(null);
     const lastReport = Math.max(lastReportRef.current ?? 0, readStamp(LAST_REPORT_KEY) ?? 0) || null;
     if (timeoutRef.current === null || shouldReport(now, lastReport)) void report();
@@ -119,15 +136,24 @@ export function IdleSignOut() {
   }, []);
 
   useEffect(() => {
-    // Opening a page is activity, and the answer carries the limit.
-    lastActivityRef.current = Date.now();
-    writeStamp(LAST_ACTIVITY_KEY, lastActivityRef.current);
-    void report();
+    const known = wasReloadedUnattended() ? { at: readStamp(LAST_ACTIVITY_KEY), limit: readStamp(LIMIT_KEY) } : null;
+    if (known?.at && known.limit) {
+      lastActivityRef.current = known.at;
+      timeoutRef.current = known.limit;
+    } else {
+      // Opening a page is activity, and the answer carries the limit.
+      lastActivityRef.current = Date.now();
+      writeStamp(LAST_ACTIVITY_KEY, lastActivityRef.current);
+      void report();
+    }
 
     const tick = () => {
+      if (endingRef.current) return;
       const timeoutMs = timeoutRef.current;
-      if (timeoutMs === null || endingRef.current) return;
+      if (reportOwedRef.current && (timeoutMs === null || Date.now() - lastActivity() < REPORT_AGAIN_FOR_MS)) void report();
+      if (timeoutMs === null) return;
       const phase = idlePhase(Date.now(), lastActivity(), timeoutMs);
+      warningRef.current = phase.phase === "warning";
       if (phase.phase === "expired") void end();
       else setRemainingMs(phase.phase === "warning" ? phase.remainingMs : null);
     };
@@ -137,14 +163,17 @@ export function IdleSignOut() {
         leaveForSignIn();
       }
     };
+    const onInput = () => {
+      if (!warningRef.current) markActive();
+    };
     const timer = window.setInterval(tick, TICK_MS);
     const events = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
-    for (const name of events) window.addEventListener(name, markActive, { capture: true, passive: true });
+    for (const name of events) window.addEventListener(name, onInput, { capture: true, passive: true });
     window.addEventListener("storage", onStorage);
     document.addEventListener("visibilitychange", tick);
     return () => {
       window.clearInterval(timer);
-      for (const name of events) window.removeEventListener(name, markActive, { capture: true });
+      for (const name of events) window.removeEventListener(name, onInput, { capture: true });
       window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", tick);
     };
@@ -159,11 +188,17 @@ export function IdleSignOut() {
   const covered = state !== "running";
   if (!covered && remainingMs === null) return null;
   return (
-    // Any click or key press keeps the session, so closing the dialog means the same as the button.
-    <Dialog open onOpenChange={() => markActive()}>
-      {covered ? <div aria-hidden="true" className="fixed inset-0 z-50 bg-background" /> : null}
-      <DialogContent className="max-w-md space-y-4 p-5" role="alertdialog">
-        <DialogTitle className="text-base font-semibold">{covered ? t("signedOutTitle") : t("warningTitle")}</DialogTitle>
+    // Escape means the same as the button. The layer is above drawers, dialogs and toasts, and opaque once time is up.
+    <Dialog open onOpenChange={() => (covered ? undefined : markActive())}>
+      <DialogContent
+        className="z-[71] max-w-md space-y-4 p-5"
+        overlayClassName={covered ? "z-[70] bg-background" : "z-[70]"}
+        role="alertdialog"
+        onInteractOutside={(event) => event.preventDefault()}
+      >
+        <DialogTitle className="text-base font-semibold">
+          {state === "failed" ? t("lockedTitle") : covered ? t("signingOutTitle") : t("warningTitle")}
+        </DialogTitle>
         <DialogDescription className="text-sm text-muted-foreground">
           {state === "failed" ? t("signOutFailed") : covered ? t("signingOut") : t("warningBody")}
         </DialogDescription>

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { cache } from "react";
 import { z } from "zod";
@@ -58,6 +59,8 @@ export type SessionContext = {
   impersonationHash: string | null;
   /** Not signed in any more: this request found the session idle and ended it. */
   endedByInactivity: boolean;
+  /** Auth or the database did not answer, so "signed out" is not certain: do not clean up on the strength of it. */
+  uncertain: boolean;
 };
 
 const ANONYMOUS: SessionContext = {
@@ -74,6 +77,7 @@ const ANONYMOUS: SessionContext = {
   workspaceSuspended: false,
   impersonationHash: null,
   endedByInactivity: false,
+  uncertain: false,
 };
 
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
@@ -139,6 +143,7 @@ export const getServerSessionContext = cache(async (): Promise<SessionContext> =
   const supabase = await createSupabaseServerClient();
   const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
   const claims = claimsData?.claims;
+  if (claimsError && isAuthRetryableFetchError(claimsError)) return { ...ANONYMOUS, uncertain: true };
   if (claimsError || !claims?.sub) return ANONYMOUS;
 
   const { data: sessionData } = await supabase.auth.getSession();
@@ -159,8 +164,9 @@ export const getServerSessionContext = cache(async (): Promise<SessionContext> =
     try {
       await closeIdleSession(accessToken);
     } catch (closeErr) {
-      // Postgres refuses the idle session either way; only the clean-up and its log line are retried later.
+      // Postgres refuses the idle session either way. The next request, or the sweep job, ends and logs it.
       console.error("[auth] idle session could not be closed", closeErr);
+      return { ...ANONYMOUS, endedByInactivity: true, uncertain: true };
     }
     return { ...ANONYMOUS, endedByInactivity: true };
   }

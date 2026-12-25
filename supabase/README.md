@@ -112,11 +112,12 @@ model call, no credits. Server env:
 `AI_SINGLE_POOL=true npm run dev:local` leaves `AI_READONLY_DATABASE_URL` out and grants `ai_readonly` to `app_login`;
 the next start without it revokes the grant.
 
-**Stage 1 sign-in and jobs** (migrations 030, 031): `service_role` (the secret key) has rights on Storage only.
+**Stage 1 sign-in and jobs** (migrations 030, 031): `service_role` (the secret key) has no rights on
+business data; it keeps Storage, and Supabase itself lets it administer Auth and read Vault (not exposed over the API).
 `app.rpc_onboard_tenant` needs a confirmed email. Sessions end after two hours without activity: the browser reports
 real activity to `POST /api/session/activity` (`app.session_touch`), `app.verify_access_token` refuses an idle session
-in every request and transaction, and `app.session_end_idle` deletes it and writes `auth.logout` once. Background
-checks never count. To change the limit, run as the owner (15 minutes to 8 hours):
+in every request and transaction, and `app.session_end_idle` deletes it and writes `auth.logout` once. The job
+`oms-idle-sessions` does the same every 15 minutes for browsers that never come back. Background checks never count. To change the limit, run as the owner (15 minutes to 8 hours):
 
 ```sql
 UPDATE app.session_policy SET idle_timeout = interval '3 hours';

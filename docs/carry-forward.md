@@ -27,6 +27,7 @@
 ## Before Public Launch / Multi-Instance Deploy
 - [Due: Launch] [From: Stage 1] KNOWN BOUNDARY: `SUPABASE_SECRET_KEY` no longer reads business tables (migration 030), but it can still administer Supabase Auth (create users, reset passwords). Move Storage to its own S3 access keys and take the secret key out of Vercel.
 - [Due: Launch] [From: Stage 1] Live setup: fill in `~/.oms-backup/backup.env`, run `node scripts/backup/run.mjs` once by hand, then `scripts/backup/register-task.ps1`; run `restore-local.mjs --replace-local` on a real backup every quarter.
+- [Due: Launch] [From: Stage 1] With sign-ups turned off in Supabase, an invited teammate without an account cannot create one: add an account-creating invitation (or open sign-ups for the moment) before the first teammate joins.
 - [Due: Launch] [From: Stage 1] The inactivity limit is one row for the whole platform (`app.session_policy`, 2 hours). Add a per-workspace setting with a screen if a customer asks for another value.
 - [Due: Launch] [From: Stage 1] Signing in on a second device or browser keeps the first one signed in; `Sign out` ends all of them. Add a list of active sessions to My profile.
 - [Due: Launch] [From: Phase 6.5] Catalog import drawer: show errors first / add an errors-only toggle (only the first 50 preview rows render), and use `t.has()` for unknown error codes in import and business-profile forms.

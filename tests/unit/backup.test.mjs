@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { readArchive, writeArchive } from "../../scripts/backup/archive.mjs";
-import { archiveDate, archiveName, expiredArchives } from "../../scripts/backup/config.mjs";
+import { abandonedPartials, archiveDate, archiveName, expiredArchives } from "../../scripts/backup/config.mjs";
 
 const PASS = "correct horse battery staple";
 let dir;
@@ -30,6 +30,16 @@ test("round trip: large, empty and oddly named entries come back byte for byte",
   assert.equal(manifest.source, "test");
   assert.deepEqual(Object.keys(got), Object.keys(files));
   for (const [name, body] of Object.entries(files)) assert.ok(Buffer.concat(got[name]).equals(body), name);
+});
+
+test("many files: a list of contents larger than one chunk", async () => {
+  async function* many() {
+    for (let i = 0; i < 9_000; i++) yield { name: `files/product-images/b0000000-0000-4000-8000-000000000001/${i}.png`, content: [Buffer.from("x")] };
+  }
+  const path = join(dir, "many.omsbk");
+  const written = await writeArchive(path, PASS, many(), {});
+  assert.ok(JSON.stringify(written).length > 1 << 20, "the case is really covered");
+  assert.equal((await readArchive(path, PASS)).entries.length, 9_000);
 });
 
 test("a wrong passphrase, a changed byte and a cut file are refused", async () => {
@@ -61,4 +71,10 @@ test("old backups go, the newest seven stay, other files are never touched", () 
   const names = [...Array.from({ length: 12 }, (_, i) => day(i * 10)), "photo.jpg", "oms-backup-old.omsbk", "oms-backup-20200101-000000.omsbk.partial"];
   assert.deepEqual(expiredArchives(names, now, 30), [70, 80, 90, 100, 110].map(day));
   assert.deepEqual(expiredArchives(names.slice(0, 7), now, 7), []);
+});
+
+test("leftovers of a stopped run go after three hours", () => {
+  const now = Date.UTC(2026, 5, 30, 12);
+  const partial = (h) => `${archiveName(new Date(now - h * 3_600_000))}.partial`;
+  assert.deepEqual(abandonedPartials([partial(1), partial(4), "photo.partial", archiveName(new Date(0))], now), [partial(4)]);
 });

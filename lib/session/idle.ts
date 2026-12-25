@@ -9,6 +9,10 @@ export const ACTIVITY_REPORT_MS = 2 * 60_000;
 /** Shared by all tabs of this browser. */
 export const LAST_ACTIVITY_KEY = "oms_last_activity";
 export const LAST_REPORT_KEY = "oms_last_activity_report";
+/** The limit the server last answered with. */
+export const LIMIT_KEY = "oms_idle_limit";
+/** In sessionStorage: this tab is being reloaded by a timer or by another tab, which is not activity. */
+export const AUTO_RELOAD_KEY = "oms_auto_reload";
 /** Written by the sign-in page, which only renders its form when nobody is signed in. */
 export const SIGNED_OUT_KEY = "oms_signed_out";
 
@@ -24,6 +28,12 @@ export function idlePhase(now: number, lastActivity: number, timeoutMs: number):
 export function shouldReport(now: number, lastReport: number | null): boolean {
   return lastReport === null || now - lastReport >= ACTIVITY_REPORT_MS || lastReport > now;
 }
+
+/**
+ * A report that did not arrive is sent again by itself, but only for a while: a late one would count as activity
+ * now, and stretch the session by the time in between.
+ */
+export const REPORT_AGAIN_FOR_MS = 10 * 60_000;
 
 /** `4:05` */
 export function countdown(ms: number): string {

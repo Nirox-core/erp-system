@@ -2,6 +2,8 @@
 
 import { useEffect } from "react";
 
+import { reloadUnattended } from "@/lib/session/auto-reload";
+
 const CHANNEL = "oms-support-session";
 /** One per document, so the tab that made the change does not reload itself mid-navigation. */
 const TAB_ID = Math.random().toString(36).slice(2);
@@ -20,7 +22,7 @@ export function SupportSessionSync() {
     if (typeof BroadcastChannel === "undefined") return;
     const channel = new BroadcastChannel(CHANNEL);
     channel.onmessage = (event: MessageEvent) => {
-      if (event.data !== TAB_ID) window.location.reload();
+      if (event.data !== TAB_ID) reloadUnattended();
     };
     return () => channel.close();
   }, []);

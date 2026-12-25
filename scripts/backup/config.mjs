@@ -34,6 +34,14 @@ export function expiredArchives(names, now, keepDays, keepAtLeast = 7) {
     .map((f) => f.name);
 }
 
+/** Unfinished files of a run that was stopped (a run may take one hour at most). */
+export function abandonedPartials(names, now) {
+  return names.filter((name) => {
+    const date = name.endsWith(".partial") ? archiveDate(name.slice(0, -".partial".length)) : null;
+    return date !== null && now - date > 3 * 3_600_000;
+  });
+}
+
 const inside = (dir, parent) => {
   const rel = relative(parent, dir);
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));

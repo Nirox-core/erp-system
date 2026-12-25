@@ -62,6 +62,10 @@ test("no activity: warning, stay signed in, then every tab signs out and comes b
   await expect(warning(page)).toBeVisible();
   await expect(page.getByRole("timer")).toHaveText(/^[34]:\d\d$/);
   await screenCheck(page);
+  // A stray tap beside the dialog neither keeps the session nor reaches the page underneath.
+  await page.mouse.click(5, 5);
+  await page.clock.runFor(2_000);
+  await expect(warning(page)).toBeVisible();
   await page.getByRole("button", { name: "Stay signed in" }).click();
   await expect(warning(page)).toHaveCount(0);
 

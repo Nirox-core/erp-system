@@ -33,3 +33,7 @@ bot/state.json
 # Playwright
 test-results/
 playwright-report/
+# Backups never belong in the repository
+backup.env
+*.omsbk
+*.omsbk.partial

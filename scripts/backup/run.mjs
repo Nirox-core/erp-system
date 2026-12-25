@@ -9,7 +9,7 @@
  * The dump streams straight into one encrypted file, is read back completely, and is copied to BACKUP_COPY_DIR.
  * Needs Docker Desktop running and `npx supabase login` + `npx supabase link` done once.
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -21,10 +21,10 @@ import { createClient } from "@supabase/supabase-js";
 
 import { localStatus } from "../local-stack.mjs";
 import { readArchive, writeArchive } from "./archive.mjs";
-import { ARCHIVE_DIR, archiveName, expiredArchives, HOME_DIR, loadConfig, REPO, STATUS_FILE } from "./config.mjs";
+import { abandonedPartials, ARCHIVE_DIR, archiveDate, archiveName, expiredArchives, HOME_DIR, loadConfig, REPO, STATUS_FILE } from "./config.mjs";
 
 const HOUR = 3_600_000;
-const ALERT_FILE = join(homedir(), "Desktop", "ERP BACKUP FAILED.txt");
+const ALERT_NAME = "ERP BACKUP FAILED.txt";
 const flags = new Set(process.argv.slice(2));
 for (const f of flags) if (!["--if-due", "--local"].includes(f)) throw new Error(`unknown option ${f}`);
 const local = flags.has("--local");
@@ -92,8 +92,62 @@ async function sha256(path) {
   return hash.digest("hex");
 }
 
-async function removeExpired(dir, keepDays) {
-  for (const name of expiredArchives(await readdir(dir), Date.now(), keepDays)) await rm(join(dir, name));
+async function cleanUp(dir, keepDays) {
+  const names = await readdir(dir);
+  for (const name of [...expiredArchives(names, Date.now(), keepDays), ...abandonedPartials(names, Date.now())]) await rm(join(dir, name));
+}
+
+/** Windows may have moved the desktop into OneDrive, so ask it. */
+function desktop() {
+  if (process.platform === "win32") {
+    try {
+      const path = execFileSync("powershell", ["-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"], { encoding: "utf8", windowsHide: true }).trim();
+      if (path) return path;
+    } catch (err) {
+      console.error(`Could not ask Windows for the desktop folder: ${err.message}`);
+    }
+  }
+  return join(homedir(), "Desktop");
+}
+
+async function writeNotice(message) {
+  const text = `${new Date().toLocaleString()}\r\nThe ERP backup did not work:\r\n${message}\r\n`;
+  try {
+    await writeFile(join(desktop(), ALERT_NAME), text);
+  } catch (err) {
+    console.error(`Could not write the notice on the desktop: ${err.message}`);
+    await mkdir(HOME_DIR, { recursive: true });
+    await writeFile(join(HOME_DIR, ALERT_NAME), text);
+  }
+}
+
+/** A live backup of the last 20 hours whose second copy failed: copy that one instead of downloading it all again. */
+async function uncopiedArchive(passphrase) {
+  const names = (await readdir(ARCHIVE_DIR)).filter((n) => archiveDate(n) && Date.now() - archiveDate(n) < 20 * HOUR).sort().reverse();
+  for (const name of names) {
+    try {
+      const manifest = await readArchive(join(ARCHIVE_DIR, name), passphrase);
+      if (manifest.source === "live") return { name, manifest };
+    } catch (err) {
+      console.error(`${name} cannot be used again: ${err.message}`);
+    }
+  }
+  return null;
+}
+
+async function create(name, config, source) {
+  const path = join(ARCHIVE_DIR, name);
+  const partial = `${path}.partial`;
+  try {
+    await writeArchive(partial, config.passphrase, entries(source), { createdAt: new Date().toISOString(), source: local ? "local" : "live" });
+    // Read all of it back: an unreadable backup is worse than none, because nobody looks for another.
+    const manifest = await readArchive(partial, config.passphrase);
+    await rename(partial, path);
+    return { name, manifest };
+  } catch (err) {
+    await rm(partial, { force: true });
+    throw err;
+  }
 }
 
 async function lastSuccess() {
@@ -115,19 +169,10 @@ async function main() {
   const source = status ? { url: status.API_URL, key: status.SECRET_KEY ?? status.SERVICE_ROLE_KEY } : { url: config.supabaseUrl, key: config.supabaseKey };
 
   await mkdir(ARCHIVE_DIR, { recursive: true });
-  const name = archiveName(new Date());
+  await cleanUp(ARCHIVE_DIR, config.keepDays);
+  const { name, manifest } =
+    (flags.has("--if-due") && !local ? await uncopiedArchive(config.passphrase) : null) ?? (await create(archiveName(new Date()), config, source));
   const path = join(ARCHIVE_DIR, name);
-  const partial = `${path}.partial`;
-  let manifest;
-  try {
-    await writeArchive(partial, config.passphrase, entries(source), { createdAt: new Date().toISOString(), source: local ? "local" : "live" });
-    // Read all of it back: an unreadable backup is worse than none, because nobody looks for another.
-    manifest = await readArchive(partial, config.passphrase);
-    await rename(partial, path);
-  } catch (err) {
-    await rm(partial, { force: true });
-    throw err;
-  }
 
   await stat(config.copyDir).catch(() => {
     throw new Error(`The backup was made (${path}), but its second copy was not: ${config.copyDir} is not available.`);
@@ -140,12 +185,11 @@ async function main() {
   }
   await rename(`${copy}.partial`, copy);
 
-  await removeExpired(ARCHIVE_DIR, config.keepDays);
-  await removeExpired(config.copyDir, config.keepDays);
+  await cleanUp(config.copyDir, config.keepDays);
   const files = manifest.entries.filter((e) => e.name.startsWith("files/")).length;
   if (!local) {
     await writeFile(STATUS_FILE, JSON.stringify({ finishedAt: new Date().toISOString(), name }));
-    await rm(ALERT_FILE, { force: true });
+    for (const dir of [desktop(), HOME_DIR]) await rm(join(dir, ALERT_NAME), { force: true });
   }
   console.log(`Backup done and checked: ${name} (${((await stat(path)).size / 1e6).toFixed(1)} MB, ${files} uploaded files). Second copy: ${copy}`);
 }
@@ -156,10 +200,7 @@ try {
   console.error(`Backup failed: ${err.message}`);
   // A scheduled task has no window. Say it where it is seen, once a day has really been missed.
   if (!local && (!flags.has("--if-due") || Date.now() - (await lastSuccess()) > 36 * HOUR)) {
-    await mkdir(HOME_DIR, { recursive: true });
-    await writeFile(ALERT_FILE, `${new Date().toLocaleString()}\r\nThe ERP backup did not work:\r\n${err.message}\r\n`).catch((e) =>
-      console.error(`Could not write the notice on the desktop: ${e.message}`)
-    );
+    await writeNotice(err.message);
   }
   process.exitCode = 1;
 }
