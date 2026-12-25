@@ -25,17 +25,23 @@ export type AdjustPreset = {
   quantityDelta: string;
   reason: string;
   notes?: string;
+  movementType?: "opening" | "receipt" | "adjustment";
 };
 
 export function StockAdjustSheet({
   open,
   row,
   preset,
+  warehouses,
+  onAdjusted,
   onClose,
 }: {
   open: boolean;
   row: StockLevelDTO | null;
   preset?: AdjustPreset | null;
+  /** With a preset: let the user pick the location (starts at the preset's). */
+  warehouses?: { id: string; code: string; name: string }[];
+  onAdjusted?: () => void;
   onClose: () => void;
 }) {
   const t = useTranslations("catalog");
@@ -80,7 +86,7 @@ export function StockAdjustSheet({
     setFieldErrors({});
     startTransition(async () => {
       const res = await adjustStockAction({
-        warehouseId: target.warehouseId,
+        warehouseId: String(fd.get("warehouseId") ?? "") || target.warehouseId,
         productId: target.productId,
         bucket: (String(fd.get("bucket") ?? "available") as "available" | "damaged"),
         movementType: String(fd.get("movementType") ?? "adjustment") as "opening" | "receipt" | "adjustment",
@@ -92,6 +98,7 @@ export function StockAdjustSheet({
       if (res.ok) {
         setSuccess(res.data.replayed ? t("idempotentReplay") : t("stockUpdated"));
         router.refresh();
+        onAdjusted?.();
         if (!res.data.replayed) close();
         return;
       }
@@ -120,9 +127,19 @@ export function StockAdjustSheet({
         {target ? (
           <form onSubmit={onSubmit} className="mt-4 space-y-3" noValidate>
             <fieldset disabled={pending} className="space-y-3">
+              {warehouses && !row ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="adj-warehouse">{t("adjustLocation")}</Label>
+                  <NativeSelect id="adj-warehouse" name="warehouseId" defaultValue={target.warehouseId} className="min-h-11">
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>{w.code} — {w.name}</option>
+                    ))}
+                  </NativeSelect>
+                </div>
+              ) : null}
               <div className="space-y-1.5">
                 <Label htmlFor="adj-type">{t("movementType")}</Label>
-                <NativeSelect id="adj-type" name="movementType" defaultValue="adjustment" className="min-h-11">
+                <NativeSelect id="adj-type" name="movementType" defaultValue={preset?.movementType ?? "adjustment"} className="min-h-11">
                   <option value="adjustment">{t("movAdjustment")}</option>
                   <option value="receipt">{t("movReceipt")}</option>
                   <option value="opening">{t("movOpening")}</option>

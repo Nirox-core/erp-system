@@ -2,9 +2,13 @@ import "server-only";
 
 import { sql, type SQL } from "drizzle-orm";
 
+import { AUDIT_ACTIONS } from "@/lib/audit/actions";
+import { csvCell } from "@/lib/audit/csv";
+import { logAction } from "@/lib/audit/log-action";
 import { can, type Permission } from "@/lib/auth/rbac";
 import { NoTenantSessionError, withTenant, type DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
+import { loadOversoldStores } from "@/lib/marketplace/store-queries";
 import { isMembershipRole, type MembershipRole } from "@/types";
 
 import {
@@ -21,15 +25,15 @@ import {
   type OrderDetail,
   type OrderItemComponentDto,
   type OrderItemDto,
-  type OrderListFilters,
   type OrderListItem,
   type PartyDto,
   type PaymentDto,
   type PosRegisterDto,
   type PosSessionDto,
+  type StoreSalesDto,
   type TaxComponentDto,
 } from "./dto";
-import { ORDER_CHANNELS, ORDER_STATUSES, PAYMENT_TYPES } from "./schemas";
+import type { OrderListFilters } from "./schemas";
 
 export class OrdersForbiddenError extends Error {
   readonly permission: Permission;
@@ -93,6 +97,9 @@ type OrderRow = {
   sla_due_at: DbTimestamp | null;
   stock_short: boolean;
   latest_invoice_id: string | null;
+  manual_store_id: string | null;
+  store_name: string | null;
+  store_order_ref: string | null;
   tax_to_check: boolean;
   updated_at: DbTimestamp;
 };
@@ -109,6 +116,8 @@ const ORDER_LIST_COLUMNS = sql`
     where inv.order_id = o.id and inv.deleted_at is null
     order by coalesce(inv.issued_at, inv.created_at) desc, inv.id
     limit 1) as latest_invoice_id,
+  o.manual_store_id, o.store_order_ref,
+  (select ms.name from public.manual_stores ms where ms.tenant_id = o.tenant_id and ms.id = o.manual_store_id) as store_name,
   ${TAX_TO_CHECK} as tax_to_check,
   o.updated_at`;
 
@@ -118,6 +127,7 @@ function toOrderListItem(r: OrderRow, canViewMoney: boolean): OrderListItem {
     orderNumber: r.order_number,
     externalOrderId: r.external_order_id,
     channel: r.channel,
+    store: r.manual_store_id && r.store_name && r.store_order_ref ? { id: r.manual_store_id, name: r.store_name, orderRef: r.store_order_ref } : null,
     source: r.source,
     status: r.status,
     paymentStatus: r.payment_status,
@@ -134,35 +144,40 @@ function toOrderListItem(r: OrderRow, canViewMoney: boolean): OrderListItem {
   };
 }
 
+/** For `orders o`. */
+function orderWhere(f: OrderListFilters): SQL {
+  const conds: SQL[] = [sql`o.deleted_at is null`];
+  if (f.status) conds.push(sql`o.status = ${f.status}`);
+  if (f.channel) conds.push(sql`o.channel = ${f.channel}`);
+  if (f.store) conds.push(sql`o.manual_store_id = ${f.store}::uuid`);
+  if (f.paymentType) conds.push(sql`o.payment_type = ${f.paymentType}`);
+  if (f.sla === "due_soon") {
+    conds.push(sql`
+      o.sla_due_at is not null and o.sla_due_at > now() and o.sla_due_at <= now() + interval '4 hours'
+      and o.status not in ('cancelled', 'delivered', 'return_rto')
+    `);
+  }
+  if (f.sla === "overdue") {
+    conds.push(sql`
+      o.sla_due_at is not null and o.sla_due_at < now()
+      and o.status not in ('cancelled', 'delivered', 'return_rto')
+    `);
+  }
+  if (f.tax === "check") conds.push(TAX_TO_CHECK);
+  const q = f.q?.trim();
+  if (q) {
+    const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+    conds.push(sql`(o.order_number ilike ${like} or o.external_order_id ilike ${like} or o.store_order_ref ilike ${like}
+      or o.customer_name ilike ${like})`);
+  }
+  return sql.join(conds, sql` and `);
+}
+
 export async function listOrders(
   f: OrderListFilters
 ): Promise<{ rows: OrderListItem[]; total: number; page: number; pageSize: number }> {
   return withOrdersRead("orders.view", async (tx, ctx) => {
-    const conds: SQL[] = [sql`o.deleted_at is null`];
-    if (f.status && (ORDER_STATUSES as readonly string[]).includes(f.status)) conds.push(sql`o.status = ${f.status}`);
-    if (f.channel && (ORDER_CHANNELS as readonly string[]).includes(f.channel)) conds.push(sql`o.channel = ${f.channel}`);
-    if (f.paymentType && (PAYMENT_TYPES as readonly string[]).includes(f.paymentType)) {
-      conds.push(sql`o.payment_type = ${f.paymentType}`);
-    }
-    if (f.sla === "due_soon") {
-      conds.push(sql`
-        o.sla_due_at is not null and o.sla_due_at > now() and o.sla_due_at <= now() + interval '4 hours'
-        and o.status not in ('cancelled', 'delivered', 'return_rto')
-      `);
-    }
-    if (f.sla === "overdue") {
-      conds.push(sql`
-        o.sla_due_at is not null and o.sla_due_at < now()
-        and o.status not in ('cancelled', 'delivered', 'return_rto')
-      `);
-    }
-    if (f.tax === "check") conds.push(TAX_TO_CHECK);
-    const q = f.q?.trim();
-    if (q) {
-      const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-      conds.push(sql`(o.order_number ilike ${like} or o.external_order_id ilike ${like} or o.customer_name ilike ${like})`);
-    }
-    const where = sql.join(conds, sql` and `);
+    const where = orderWhere(f);
     const pageSize = Math.min(Math.max(f.pageSize, 1), 100);
     const page = Math.max(f.page, 1);
     const rows = await tx.execute<OrderRow>(sql`
@@ -173,6 +188,71 @@ export async function listOrders(
     `);
     const total = await tx.execute<{ n: number }>(sql`select count(*)::int as n from public.orders o where ${where}`);
     return { rows: rows.map((r) => toOrderListItem(r, ctx.canViewMoney)), total: total[0]?.n ?? 0, page, pageSize };
+  });
+}
+
+/** Per manual store, archived ones included. Row access follows RLS: a sales rep sums only their own orders. */
+export async function listStoreSales(): Promise<StoreSalesDto[]> {
+  return withOrdersRead("orders.view_money", async (tx) => {
+    const rows = await tx.execute<{ id: string; name: string; archived: boolean; orders: number; total: string; currency: string | null }>(sql`
+      select s.id, s.name, s.deleted_at is not null as archived, count(*)::int as orders,
+             coalesce(sum(o.base_grand_total), 0)::text as total, max(o.base_currency)::text as currency
+      from public.orders o
+      join public.manual_stores s on s.tenant_id = o.tenant_id and s.id = o.manual_store_id
+      where o.deleted_at is null and o.status not in ('cancelled', 'return_rto')
+      group by s.id, s.name, s.deleted_at
+      order by sum(o.base_grand_total) desc nulls last, lower(s.name)`);
+    return rows.map((r) => ({ storeId: r.id, name: r.name, archived: r.archived, orders: r.orders, total: r.total, currency: r.currency?.trim() ?? null }));
+  });
+}
+
+export const ORDER_EXPORT_ROW_CAP = 10_000;
+
+/** The filtered orders as formula-safe CSV; the read and its export.csv log share one transaction. */
+export async function exportOrdersCsv(f: OrderListFilters): Promise<{ csv: string; rowCount: number; truncated: boolean }> {
+  return withOrdersRead("orders.export", async (tx, ctx) => {
+    const rows = await tx.execute<
+      OrderRow & { placed_local: string; subtotal: string; tax_total: string; base_currency: string | null; base_grand_total: string | null }
+    >(sql`
+      select ${ORDER_LIST_COLUMNS}, o.subtotal::text as subtotal, o.tax_total::text as tax_total,
+             o.base_currency::text as base_currency, o.base_grand_total::text as base_grand_total,
+             to_char(coalesce(o.placed_at, o.created_at) at time zone
+               coalesce((select t.timezone from public.tenants t where t.id = o.tenant_id), 'UTC'), 'YYYY-MM-DD HH24:MI') as placed_local
+      from public.orders o
+      where ${orderWhere(f)}
+      order by coalesce(o.placed_at, o.created_at) desc, o.id
+      limit ${ORDER_EXPORT_ROW_CAP + 1}`);
+    const truncated = rows.length > ORDER_EXPORT_ROW_CAP;
+    const kept = truncated ? rows.slice(0, ORDER_EXPORT_ROW_CAP) : rows;
+    const m = ctx.canViewMoney;
+    const lines = [
+      [
+        "order_number", "placed_at", "sold_on", "website_order_number", "channel", "channel_order_id", "status", "payment_type",
+        "payment_status", "customer_name", ...(m ? ["currency", "subtotal", "tax_total", "grand_total", "base_currency", "base_grand_total"] : []),
+      ].join(","),
+      ...kept.map((r) =>
+        [
+          r.order_number, r.placed_local, r.store_name, r.store_order_ref, r.channel, r.external_order_id, r.status, r.payment_type,
+          r.payment_status, r.customer_name,
+          ...(m ? [r.currency.trim(), r.subtotal, r.tax_total, r.grand_total, r.base_currency?.trim() ?? null, r.base_grand_total] : []),
+        ]
+          .map((v) => csvCell(v ?? ""))
+          .join(",")
+      ),
+    ];
+    await logAction(tx, {
+      action: AUDIT_ACTIONS.exportCsv,
+      entityType: "order",
+      summary: truncated ? `Exported orders CSV (truncated at ${ORDER_EXPORT_ROW_CAP} rows)` : "Exported orders CSV",
+      metadata: {
+        export: "orders",
+        row_count: kept.length,
+        row_cap: ORDER_EXPORT_ROW_CAP,
+        truncated,
+        filters: { q: f.q ?? "", status: f.status ?? "", channel: f.channel ?? "", store: f.store ?? "", payment_type: f.paymentType ?? "", sla: f.sla ?? "", tax: f.tax ?? "" },
+      },
+    });
+    return { csv: lines.join("\r\n") + "\r\n", rowCount: kept.length, truncated };
   });
 }
 
@@ -304,6 +384,7 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
   const fixed = ["marketplace", "pos"].includes(r.source) || ["cancelled", "return_rto"].includes(r.status);
   return {
     ...toOrderListItem(r, m),
+    oversoldStores: [],
     warehouseId: r.warehouse_id,
     b2bAccountId: r.b2b_account_id,
     channelConnectionId: r.channel_connection_id,
@@ -369,7 +450,12 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
 }
 
 export async function getOrder(orderId: string): Promise<OrderDetail | null> {
-  return withOrdersRead("orders.view", (tx, ctx) => loadOrderDetail(tx, orderId, ctx));
+  return withOrdersRead("orders.view", async (tx, ctx) => {
+    const order = await loadOrderDetail(tx, orderId, ctx);
+    // Stock leaves "available" on confirmation, so that is when a hand-listed site can show too many.
+    if (order && ["confirmed", "packed", "shipped"].includes(order.status)) order.oversoldStores = await loadOversoldStores(tx, orderId);
+    return order;
+  });
 }
 
 // ---------------------------------------------------------------------------

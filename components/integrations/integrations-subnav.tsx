@@ -13,6 +13,11 @@ const TABS = [
     match: (p: string) => p.startsWith("/integrations/listings"),
     key: "tabListings" as const,
   },
+  {
+    href: "/integrations/stores",
+    match: (p: string) => p.startsWith("/integrations/stores"),
+    key: "tabStores" as const,
+  },
   { href: "/integrations/sync", match: (p: string) => p.startsWith("/integrations/sync"), key: "tabSync" as const },
 ];
 

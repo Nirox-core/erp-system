@@ -60,6 +60,7 @@ const UNIQUE_FIELD: Record<string, string> = {
   product_bundle_items_unique: "items",
   price_lists_tenant_id_name_key: "name",
   price_lists_one_default_key: "isDefault",
+  orders_tenant_store_ref_key: "storeOrderRef",
 };
 
 function constraintName(err: unknown): string | null {

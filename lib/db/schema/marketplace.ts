@@ -68,6 +68,36 @@ export const channelListings = pgTable("channel_listings", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
 });
 
+/** Migration 029. Websites without a connection; archived = !isActive with deletedAt set. */
+export const manualStores = pgTable("manual_stores", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  name: text("name").notNull(),
+  url: text("url"),
+  isActive: boolean("is_active").notNull(),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  createdBy: uuid("created_by"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+});
+
+/** Migration 029. A SKU ticked by hand on one store: exactly one of manualStoreId / channelConnectionId is set. */
+export const storeListings = pgTable("store_listings", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  productId: uuid("product_id").notNull(),
+  manualStoreId: uuid("manual_store_id"),
+  channelConnectionId: uuid("channel_connection_id"),
+  isListed: boolean("is_listed").notNull(),
+  itemUrl: text("item_url"),
+  websiteQty: integer("website_qty"),
+  lastCheckedBy: uuid("last_checked_by"),
+  lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
+  createdBy: uuid("created_by"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+});
+
 export const syncJobs = pgTable("sync_jobs", {
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id").notNull(),

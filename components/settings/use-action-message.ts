@@ -15,6 +15,7 @@ const KNOWN_DETAILS = [
   "order_invoiced",
   "session_closed",
   "session_currency",
+  "store_archived",
   "tax_override",
   "tax_unchanged",
   "unknown_tax_code",

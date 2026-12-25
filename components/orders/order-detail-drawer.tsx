@@ -220,6 +220,24 @@ export function OrderDetailDrawer({
           {order.stockShort ? <StatusBadge tone="danger">{t("stockShort")}</StatusBadge> : null}
           {order.taxToCheck ? <StatusBadge tone="warning">{t("tagTax")}</StatusBadge> : null}
         </div>
+        {order.store ? (
+          <p className="mt-3 text-sm">
+            <span className="text-muted-foreground">{t("soldOn")}</span> {order.store.name} ·{" "}
+            <span className="text-muted-foreground">{t("storeRef")}</span> <span className="font-mono tabular-nums">{order.store.orderRef}</span>
+          </p>
+        ) : null}
+        {order.oversoldStores.length > 0 ? (
+          <Alert className="mt-3 space-y-1 border-amber-600/40 text-amber-800 dark:text-amber-300">
+            <p className="font-medium">{t("oversoldTitle")}</p>
+            <ul className="space-y-0.5 text-sm tabular-nums">
+              {order.oversoldStores.map((s) => (
+                <li key={`${s.store}:${s.sku}`}>
+                  {t("oversoldLine", { store: s.store, sku: s.sku, shown: formatNumber(String(s.websiteQty), locale), left: formatNumber(s.available, locale) })}
+                </li>
+              ))}
+            </ul>
+          </Alert>
+        ) : null}
         {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
         {notice ? <Alert variant="success" className="mt-3">{notice}</Alert> : null}
 

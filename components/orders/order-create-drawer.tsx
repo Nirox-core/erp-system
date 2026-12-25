@@ -51,6 +51,7 @@ export function OrderCreateDrawer({
   warehouses,
   accounts,
   taxProfiles,
+  stores,
   presetAccountId,
   baseCurrency,
   onClose,
@@ -58,6 +59,8 @@ export function OrderCreateDrawer({
   warehouses: WarehouseDTO[];
   accounts: B2bAccountDto[];
   taxProfiles: TaxOption[];
+  /** Active My stores. */
+  stores: { id: string; name: string }[];
   presetAccountId: string | null;
   baseCurrency: string | null;
   onClose: () => void;
@@ -77,6 +80,15 @@ export function OrderCreateDrawer({
   const [channel, setChannel] = useState<(typeof MANUAL_ORDER_CHANNELS)[number]>(presetAccountId ? "b2b_wholesale" : "manual");
   const [accountId, setAccountId] = useState(presetAccountId ?? "");
   const [error, setError] = useState<string | null>(null);
+  // Create is at the end of a long form and the message at its start, so bring the message into view.
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: "center" });
+  }, [error]);
+  const [storeId, setStoreId] = useState("");
+  const [storeRef, setStoreRef] = useState("");
+  /** The order that already has this website number. */
+  const [existing, setExisting] = useState<{ id: string; number: string } | null>(null);
   const [needsTaxRate, setNeedsTaxRate] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewDocumentResult | null>(null);
@@ -134,6 +146,7 @@ export function OrderCreateDrawer({
           return;
         }
         setError(null);
+        setExisting(null);
         setPreview(result.data);
       });
     }, 300);
@@ -175,11 +188,20 @@ export function OrderCreateDrawer({
       setNeedsTaxRate(false);
       return;
     }
+    setExisting(null);
+    if (storeId && !storeRef.trim()) {
+      setError(t("storeRefRequired"));
+      setNeedsTaxRate(false);
+      document.getElementById("ord-store-ref")?.focus();
+      return;
+    }
     setError(null);
     setNotice(null);
     startTransition(async () => {
       const result = await createOrderAction({
         channel,
+        manualStoreId: storeId || null,
+        storeOrderRef: storeId ? storeRef : null,
         warehouseId,
         b2bAccountId: accountId || null,
         paymentType,
@@ -210,8 +232,15 @@ export function OrderCreateDrawer({
         idempotencyKey: idempotencyKey.current,
       });
       if (!result.ok) {
-        setError(message(result));
         setNeedsTaxRate(result.error === "tax_config");
+        if (result.existingOrder) {
+          setExisting(result.existingOrder);
+          setError(t("storeRefTaken", { number: result.existingOrder.number }));
+          return;
+        }
+        // No link: the other order was cancelled or removed between the save and the lookup.
+        const refError = result.fieldErrors?.storeOrderRef;
+        setError(refError ? t(result.error === "duplicate" ? "storeRefTakenNow" : "storeRefInvalid") : message(result));
         reportError(result);
         return;
       }
@@ -232,15 +261,22 @@ export function OrderCreateDrawer({
         <form onSubmit={onSubmit} className="mt-4 space-y-4" noValidate>
           <fieldset disabled={pending} className="space-y-4">
             {error ? (
-              <Alert variant="destructive">
-                {error}
-                {needsTaxRate ? (
-                  // New tab: the order being typed stays open.
-                  <Link href="/settings/tax" target="_blank" rel="noopener noreferrer" className="ml-1 inline-flex min-h-11 items-center underline underline-offset-4">
-                    {t("openTaxRates")}
-                  </Link>
-                ) : null}
-              </Alert>
+              <div ref={errorRef}>
+                <Alert variant="destructive">
+                  {error}
+                  {existing ? (
+                    <Link href={`/orders?orderId=${existing.id}`} target="_blank" rel="noopener noreferrer" className="ml-1 inline-flex min-h-11 items-center underline underline-offset-4">
+                      {t("openExistingOrder", { number: existing.number })}
+                    </Link>
+                  ) : null}
+                  {needsTaxRate ? (
+                    // New tab: the order being typed stays open.
+                    <Link href="/settings/tax" target="_blank" rel="noopener noreferrer" className="ml-1 inline-flex min-h-11 items-center underline underline-offset-4">
+                      {t("openTaxRates")}
+                    </Link>
+                  ) : null}
+                </Alert>
+              </div>
             ) : null}
             {notice ? <Alert variant="success">{notice}</Alert> : null}
             <div className="grid gap-3 sm:grid-cols-2">
@@ -277,6 +313,25 @@ export function OrderCreateDrawer({
                   ))}
                 </NativeSelect>
               </div>
+              {stores.length > 0 ? (
+                <>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="ord-store">{t("soldOn")}</Label>
+                    <NativeSelect id="ord-store" className="min-h-11" value={storeId} onChange={(e) => { setStoreId(e.target.value); setExisting(null); }}>
+                      <option value="">{t("noStore")}</option>
+                      {stores.map((store) => (
+                        <option key={store.id} value={store.id}>{store.name}</option>
+                      ))}
+                    </NativeSelect>
+                  </div>
+                  {storeId ? (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="ord-store-ref">{t("storeRef")}</Label>
+                      <Input id="ord-store-ref" value={storeRef} onChange={(e) => setStoreRef(e.target.value)} required maxLength={120} className="min-h-11 font-mono tabular-nums" autoComplete="off" />
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
             </div>
             <SkuCombobox label={t("addSku")} warehouseId={warehouseId} onPick={addHit} />
             <ul className="divide-y rounded-md border text-sm">

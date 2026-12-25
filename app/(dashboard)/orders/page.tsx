@@ -11,25 +11,15 @@ import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import { CatalogForbiddenError, listTaxProfileOptions, listWarehouses } from "@/lib/catalog/queries";
 import { MarketplaceForbiddenError, listChannelConnections } from "@/lib/marketplace/queries";
+import { listManualStores } from "@/lib/marketplace/store-queries";
 import { listB2bAccounts } from "@/lib/orders/queries";
-import { OrdersForbiddenError, getOrder, listOrders } from "@/lib/orders/queries";
-import { ORDER_CHANNELS, ORDER_STATUSES, PAYMENT_TYPES } from "@/lib/orders/schemas";
+import { OrdersForbiddenError, getOrder, listOrders, listStoreSales } from "@/lib/orders/queries";
+import { orderListFiltersSchema } from "@/lib/orders/schemas";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
 
 const optional = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) || undefined;
-
-const filtersSchema = z.object({
-  status: z.enum(ORDER_STATUSES).optional(),
-  channel: z.enum(ORDER_CHANNELS).optional(),
-  paymentType: z.enum(PAYMENT_TYPES).optional(),
-  sla: z.enum(["due_soon", "overdue"]).optional(),
-  tax: z.enum(["check"]).optional(),
-  q: z.string().trim().max(200).optional(),
-  page: z.coerce.number().int().min(1).max(10_000).default(1),
-  pageSize: z.coerce.number().int().min(1).max(100).default(25),
-});
 
 export default async function OrdersPage({
   searchParams,
@@ -48,9 +38,10 @@ export default async function OrdersPage({
 
   let filters;
   try {
-    filters = filtersSchema.parse({
+    filters = orderListFiltersSchema.parse({
       status: optional(raw.status),
       channel: optional(raw.channel),
+      store: optional(raw.store),
       paymentType: optional(raw.paymentType),
       sla: optional(raw.sla),
       tax: optional(raw.tax),
@@ -77,7 +68,7 @@ export default async function OrdersPage({
   const detail = orderId ? await getOrder(orderId) : null;
   if (orderId && !detail) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
-  const [warehouses, accounts, taxProfiles, connections, shell] = await Promise.all([
+  const [warehouses, accounts, taxProfiles, connections, stores, storeSales, shell] = await Promise.all([
     listWarehouses().catch((err: unknown) => {
       if (err instanceof CatalogForbiddenError) return [];
       throw err;
@@ -99,6 +90,8 @@ export default async function OrdersPage({
       if (err instanceof MarketplaceForbiddenError) return [];
       throw err;
     }),
+    listManualStores(),
+    can(session.role, "orders.view_money") ? listStoreSales() : Promise.resolve([]),
     getShellData(),
   ]);
 
@@ -130,6 +123,9 @@ export default async function OrdersPage({
         accounts={accounts}
         taxProfiles={taxProfiles}
         connections={connections}
+        stores={stores}
+        storeSales={storeSales}
+        canExport={can(session.role, "orders.export")}
         sandbox={shell.tenant.sandboxMode}
         baseCurrency={shell.tenant.baseCurrency}
         timeZone={shell.tenant.timezone ?? "UTC"}

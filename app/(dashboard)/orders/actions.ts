@@ -10,7 +10,7 @@ import { guardTenantAction } from "@/lib/auth/guards";
 import { can, PERMISSIONS, type Permission } from "@/lib/auth/rbac";
 import { invalidInput, requireRoleLocked } from "@/lib/catalog/action-helpers";
 import { withTenant } from "@/lib/db";
-import type { ActionResultWith } from "@/lib/db/errors";
+import type { ActionFailure, ActionResultWith } from "@/lib/db/errors";
 import { ordersFailure } from "@/lib/orders/action-helpers";
 import { toRpcAddress } from "@/lib/orders/dto";
 import { loadB2bBuyer, priceForDocument, repriceOrderLine, tenantBaseCurrency, type BuyerContext } from "@/lib/orders/pricing";
@@ -46,9 +46,25 @@ export type OrderCreateResult = {
   replayed: boolean;
 };
 
+export type OrderCreateFailure = ActionFailure & {
+  /** The order that already has this store's order number. */
+  existingOrder?: { id: string; number: string };
+};
+
+/** A cancelled order frees its number (orders_tenant_store_ref_key), so only a live one is named. */
+async function findStoreOrder(storeId: string, orderRef: string): Promise<{ id: string; number: string } | undefined> {
+  const rows = await withTenant((tx) =>
+    tx.execute<{ id: string; order_number: string | null }>(sql`
+      select id, order_number from public.orders
+      where manual_store_id = ${storeId}::uuid and lower(btrim(store_order_ref)) = lower(btrim(${orderRef})) and status <> 'cancelled'
+      limit 1`)
+  );
+  return rows[0] ? { id: rows[0].id, number: rows[0].order_number ?? orderRef } : undefined;
+}
+
 export async function createOrderAction(
   input: z.input<typeof orderCreateSchema>
-): Promise<ActionResultWith<OrderCreateResult>> {
+): Promise<{ ok: true; data: OrderCreateResult } | OrderCreateFailure> {
   const guard = await guardTenantAction("orders.manage", "orders.create");
   if (!guard.ok) return guard.failure;
   const parsed = orderCreateSchema.safeParse(input);
@@ -74,6 +90,8 @@ export async function createOrderAction(
       });
       const payload = {
         channel: v.channel,
+        manual_store_id: v.manualStoreId,
+        store_order_ref: v.storeOrderRef,
         confirm: v.confirm,
         currency,
         warehouse_id: v.warehouseId,
@@ -120,6 +138,7 @@ export async function createOrderAction(
             grand_total: priced.totals.grand_total,
             lines: priced.lines.length,
             b2b_account_id: v.b2bAccountId,
+            ...(v.manualStoreId ? { manual_store_id: v.manualStoreId, store_order_ref: v.storeOrderRef } : {}),
             stock_short: row.stock_short,
             ...(taxNotes.length ? { tax_notes: taxNotes } : {}),
           },
@@ -136,7 +155,11 @@ export async function createOrderAction(
     revalidateOrders();
     return { ok: true, data };
   } catch (err) {
-    return ordersFailure(err, "orders-create");
+    const failure = ordersFailure(err, "orders-create");
+    if (failure.error === "duplicate" && failure.fieldErrors?.storeOrderRef && v.manualStoreId && v.storeOrderRef) {
+      return { ...failure, existingOrder: await findStoreOrder(v.manualStoreId, v.storeOrderRef) };
+    }
+    return failure;
   }
 }
 

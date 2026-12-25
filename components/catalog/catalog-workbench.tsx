@@ -13,6 +13,8 @@ import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useMemo, useState, useTransition } from "react";
 
 import { deleteProductAction, setProductTaxCodesAction } from "@/app/(dashboard)/catalog/actions";
+import { setStoreListedAction } from "@/app/(dashboard)/integrations/store-actions";
+import { useStoreLabel } from "@/components/integrations/store-label";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
@@ -34,6 +36,7 @@ import type { ProductDTO, ProductListResult } from "@/lib/catalog/dto";
 import type { CatalogFacets } from "@/lib/catalog/queries";
 import type { ProductListFilters } from "@/lib/catalog/schemas";
 import { formatMoney, formatNumber } from "@/lib/format";
+import type { StoreOption } from "@/lib/marketplace/store-dto";
 import { normalizeTaxCode } from "@/lib/tax/engine";
 import { taxCodeState } from "@/lib/tax/rates";
 
@@ -48,6 +51,8 @@ export function CatalogWorkbench({
   list,
   facets,
   filters,
+  stores,
+  canManageListings,
   canManage,
   canAdjust,
   canExport,
@@ -64,6 +69,8 @@ export function CatalogWorkbench({
   list: ProductListResult;
   facets: CatalogFacets;
   filters: ProductListFilters;
+  stores: StoreOption[];
+  canManageListings: boolean;
   canManage: boolean;
   canAdjust: boolean;
   canExport: boolean;
@@ -90,6 +97,10 @@ export function CatalogWorkbench({
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   /** "" = nothing chosen, "none" = remove the code, "code:X" = that code. */
   const [bulkTax, setBulkTax] = useState("");
+  const tStores = useTranslations("stores");
+  const storeLabel = useStoreLabel();
+  const [bulkStore, setBulkStore] = useState("");
+  const [bulkVariants, setBulkVariants] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
 
   const currency = list.meta.currency;
@@ -310,6 +321,22 @@ export function CatalogWorkbench({
     });
   }
 
+  function onBulkListed(listed: boolean) {
+    if (!canManageListings || !bulkStore || selectedIds.length === 0) return;
+    setActionError(null);
+    setActionNotice(null);
+    startTransition(async () => {
+      const res = await setStoreListedAction({ store: bulkStore, listed, productIds: selectedIds, includeVariants: bulkVariants });
+      if (!res.ok) setActionError(tErrors(res));
+      else {
+        setActionNotice(tStores("bulkDone", { count: res.data.changed }));
+        setRowSelection({});
+        setBulkVariants(false);
+      }
+      router.refresh();
+    });
+  }
+
   const drawerOpen = openNew || Boolean(openProductId);
 
   function closeDrawer() {
@@ -367,6 +394,9 @@ export function CatalogWorkbench({
             brand: String(fd.get("brand") ?? ""),
             kind: String(fd.get("kind") ?? "all"),
             tax: String(fd.get("tax") ?? ""),
+            store: String(fd.get("store") ?? ""),
+            listing: String(fd.get("listing") ?? ""),
+            stockAttention: fd.get("stockAttention") === "on" ? "true" : undefined,
             lowStockOnly: fd.get("lowStockOnly") === "on" ? "true" : undefined,
             sort: String(fd.get("sort") ?? "sku"),
             dir: String(fd.get("dir") ?? "asc"),
@@ -445,6 +475,24 @@ export function CatalogWorkbench({
           </NativeSelect>
         </div>
         <div className="space-y-1.5">
+          <Label htmlFor="cat-store">{tStores("filterStore")}</Label>
+          <NativeSelect id="cat-store" name="store" defaultValue={filters.store ?? ""} className="min-h-11">
+            <option value="">{tStores("anyStore")}</option>
+            {stores.map((s) => (
+              <option key={s.ref} value={s.ref}>{storeLabel(s)}</option>
+            ))}
+          </NativeSelect>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="cat-listing">{tStores("filterListing")}</Label>
+          <NativeSelect id="cat-listing" name="listing" defaultValue={filters.listing ?? ""} className="min-h-11">
+            <option value="">{t("filterAny")}</option>
+            <option value="listed">{tStores("filterListed")}</option>
+            <option value="unlisted">{tStores("filterUnlisted")}</option>
+            <option value="nowhere">{tStores("filterNowhere")}</option>
+          </NativeSelect>
+        </div>
+        <div className="space-y-1.5">
           <Label htmlFor="cat-dir">{t("filterDirection")}</Label>
           <NativeSelect id="cat-dir" name="dir" defaultValue={filters.dir} className="min-h-11">
             <option value="asc">{t("dirAsc")}</option>
@@ -464,6 +512,10 @@ export function CatalogWorkbench({
         <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm sm:col-span-2">
           <input name="lowStockOnly" type="checkbox" className="size-4" defaultChecked={filters.lowStockOnly} />
           {t("filterLowStock")}
+        </label>
+        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm sm:col-span-2">
+          <input name="stockAttention" type="checkbox" className="size-4" defaultChecked={filters.stockAttention} />
+          {tStores("filterAttention")}
         </label>
         <div className="flex flex-wrap items-end gap-2 sm:col-span-2">
           <Button type="submit" className="min-h-11 cursor-pointer">
@@ -540,6 +592,32 @@ export function CatalogWorkbench({
               >
                 {t("bulkTaxApply")}
               </Button>
+            </div>
+          ) : null}
+          {canManageListings && stores.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <NativeSelect
+                aria-label={tStores("bulkStore")}
+                value={bulkStore}
+                onChange={(e) => setBulkStore(e.target.value)}
+                disabled={pending}
+                className="min-h-11 w-auto max-w-full"
+              >
+                <option value="">{tStores("bulkPick")}</option>
+                {stores.map((s) => (
+                  <option key={s.ref} value={s.ref}>{storeLabel(s)}</option>
+                ))}
+              </NativeSelect>
+              <Button type="button" variant="outline" size="sm" className="min-h-11 cursor-pointer" disabled={pending || !bulkStore} onClick={() => onBulkListed(true)}>
+                {tStores("bulkTick")}
+              </Button>
+              <Button type="button" variant="outline" size="sm" className="min-h-11 cursor-pointer" disabled={pending || !bulkStore} onClick={() => onBulkListed(false)}>
+                {tStores("bulkUntick")}
+              </Button>
+              <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+                <input type="checkbox" className="size-4" checked={bulkVariants} disabled={pending} onChange={(e) => setBulkVariants(e.target.checked)} />
+                {tStores("bulkVariants")}
+              </label>
             </div>
           ) : null}
           {canManage ? (

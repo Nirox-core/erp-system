@@ -14,6 +14,7 @@ const UNIQUE_FIELD: Record<string, string> = {
   sku_mappings_one_per_product: "productId",
   channel_listings_one_per_mapping: "externalSku",
   sync_jobs_idempotency_key: "idempotencyKey",
+  manual_stores_tenant_name_live_key: "name",
 };
 
 /** DETAIL values our own RAISEs use (safe to show; Postgres FK / CHECK DETAIL never is). */
@@ -31,6 +32,7 @@ const OUR_DETAILS = new Set([
   "listing_active",
   "idempotency_key",
   "job_type",
+  "store_archived",
 ]);
 
 function constraintName(err: unknown): string | null {

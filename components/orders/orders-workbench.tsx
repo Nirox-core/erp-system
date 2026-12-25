@@ -26,8 +26,9 @@ import { useActionErrorToast } from "@/components/ui/toaster";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
-import type { B2bAccountDto, OrderDetail, OrderListItem } from "@/lib/orders/dto";
-import { ORDER_CHANNELS, ORDER_STATUSES, PAYMENT_TYPES } from "@/lib/orders/schemas";
+import type { B2bAccountDto, OrderDetail, OrderListItem, StoreSalesDto } from "@/lib/orders/dto";
+import { ORDER_CHANNELS, ORDER_STATUSES, PAYMENT_TYPES, type OrderListFilters } from "@/lib/orders/schemas";
+import type { ManualStoreDTO } from "@/lib/marketplace/store-dto";
 import type { ConnectionDTO } from "@/lib/marketplace/dto";
 import type { TaxCodeTable } from "@/lib/tax/rates";
 
@@ -36,17 +37,6 @@ import { OrderDetailDrawer } from "./order-detail-drawer";
 import { orderTags } from "./urgency";
 
 type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean; taxCodes: TaxCodeTable };
-
-type Filters = {
-  status?: string;
-  channel?: string;
-  paymentType?: string;
-  sla?: "due_soon" | "overdue";
-  tax?: "check";
-  q?: string;
-  page: number;
-  pageSize: number;
-};
 
 export function OrdersWorkbench({
   rows,
@@ -68,6 +58,9 @@ export function OrdersWorkbench({
   accounts,
   taxProfiles,
   connections,
+  stores,
+  storeSales,
+  canExport,
   sandbox,
   baseCurrency,
   timeZone,
@@ -75,7 +68,7 @@ export function OrdersWorkbench({
 }: {
   rows: OrderListItem[];
   total: number;
-  filters: Filters;
+  filters: OrderListFilters;
   nowMs: number;
   canManage: boolean;
   canFulfil: boolean;
@@ -92,6 +85,9 @@ export function OrdersWorkbench({
   accounts: B2bAccountDto[];
   taxProfiles: TaxOption[];
   connections: ConnectionDTO[];
+  stores: ManualStoreDTO[];
+  storeSales: StoreSalesDto[];
+  canExport: boolean;
   sandbox: boolean;
   baseCurrency: string | null;
   timeZone: string;
@@ -148,6 +144,19 @@ export function OrdersWorkbench({
         id: "channel",
         header: t("channel"),
         cell: ({ row }) => <StatusBadge tone="neutral">{tChannels(channelKey(row.original.channel))}</StatusBadge>,
+      },
+      {
+        id: "store",
+        header: t("soldOn"),
+        cell: ({ row }) =>
+          row.original.store ? (
+            <span className="block">
+              {row.original.store.name}
+              <span className="block font-mono text-xs tabular-nums text-muted-foreground">{row.original.store.orderRef}</span>
+            </span>
+          ) : (
+            "—"
+          ),
       },
       {
         id: "customer",
@@ -210,6 +219,9 @@ export function OrdersWorkbench({
   });
 
   const selected = table.getSelectedRowModel().rows.map((row) => row.original);
+  const exportQuery = new URLSearchParams(
+    Object.entries(filters).filter(([key, value]) => value && key !== "page" && key !== "pageSize").map(([key, value]) => [key, String(value)])
+  ).toString();
   const sandboxConnections = connections.filter((connection) => connection.mode === "sandbox" && connection.syncable);
 
   function simulate() {
@@ -255,6 +267,7 @@ export function OrdersWorkbench({
           pushFilters({
             q: String(fd.get("q") ?? ""),
             channel: String(fd.get("channel") ?? ""),
+            store: String(fd.get("store") ?? ""),
             status: String(fd.get("status") ?? ""),
             paymentType: String(fd.get("paymentType") ?? ""),
             sla: String(fd.get("sla") ?? ""),
@@ -268,6 +281,9 @@ export function OrdersWorkbench({
           <Input id="ord-q" name="q" defaultValue={filters.q ?? ""} className="min-h-11" />
         </div>
         <FilterSelect id="ord-channel" name="channel" label={t("channel")} value={filters.channel} options={ORDER_CHANNELS.map((id) => ({ id, label: tChannels(channelKey(id)) }))} anyLabel={t("any")} />
+        {stores.length > 0 ? (
+          <FilterSelect id="ord-store-filter" name="store" label={t("soldOn")} value={filters.store} options={stores.map((s) => ({ id: s.id, label: s.archived ? t("storeArchived", { name: s.name }) : s.name }))} anyLabel={t("any")} />
+        ) : null}
         <FilterSelect id="ord-status" name="status" label={t("statusLabel")} value={filters.status} options={ORDER_STATUSES.map((id) => ({ id, label: t(`status.${id}`) }))} anyLabel={t("any")} />
         <FilterSelect id="ord-pay" name="paymentType" label={t("paymentType")} value={filters.paymentType} options={PAYMENT_TYPES.map((id) => ({ id, label: t(`pay.${id}`) }))} anyLabel={t("any")} />
         <FilterSelect id="ord-sla" name="sla" label={t("sla")} value={filters.sla} options={[{ id: "due_soon", label: t("tagSla") }, { id: "overdue", label: t("tagOverdue") }]} anyLabel={t("any")} />
@@ -278,6 +294,24 @@ export function OrdersWorkbench({
           <Button type="submit" className="min-h-11 w-full">{t("applyFilters")}</Button>
         </div>
       </form>
+
+      {storeSales.length > 0 ? (
+        <section aria-labelledby="store-sales" className="space-y-2 rounded-md border p-3">
+          <div>
+            <h2 id="store-sales" className="text-sm font-medium">{t("storeSales")}</h2>
+            <p className="text-xs text-muted-foreground">{t("storeSalesHint")}</p>
+          </div>
+          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {storeSales.map((s) => (
+              <li key={s.storeId} className="rounded-md border px-3 py-2 text-sm">
+                <p className="truncate text-muted-foreground">{s.archived ? t("storeArchived", { name: s.name }) : s.name}</p>
+                <p className="font-medium tabular-nums">{formatMoney(s.total, s.currency, locale)}</p>
+                <p className="text-xs text-muted-foreground tabular-nums">{t("storeOrders", { count: s.orders })}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <DropdownMenu>
@@ -292,6 +326,11 @@ export function OrdersWorkbench({
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+        {canExport ? (
+          <Button type="button" variant="outline" className="min-h-11" asChild>
+            <a href={`/orders/export?${exportQuery}`}>{t("exportCsv")}</a>
+          </Button>
+        ) : null}
         {canDocuments && selected.length > 0 ? (
           <>
             <Button type="button" variant="outline" className="min-h-11" onClick={() => openDocs(selected, "picklist")}>{t("bulkPicklist")}</Button>
@@ -357,6 +396,7 @@ export function OrdersWorkbench({
           warehouses={warehouses}
           accounts={accounts}
           taxProfiles={taxProfiles}
+          stores={stores.filter((s) => !s.archived)}
           presetAccountId={presetAccountId}
           baseCurrency={baseCurrency}
           onClose={() => pushFilters({ new: undefined })}

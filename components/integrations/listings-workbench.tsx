@@ -60,6 +60,7 @@ export function ListingsWorkbench({
   initialWizard = false,
   initialProductId = null,
   canManage,
+  warehouses,
   detail,
   catalogByConnector,
   historySlot,
@@ -74,6 +75,8 @@ export function ListingsWorkbench({
   initialWizard?: boolean;
   initialProductId?: string | null;
   canManage: boolean;
+  /** Locations for Add stock in the wizard; empty when this role cannot adjust stock. */
+  warehouses: { id: string; code: string; name: string }[];
   detail: ListingDTO | null;
   catalogByConnector: Map<string, ConnectorCatalogEntry>;
   historySlot: React.ReactNode;
@@ -389,6 +392,7 @@ export function ListingsWorkbench({
         initialProductId={initialProductId}
         defaultCurrency={defaultCurrency}
         aiListingCost={aiListingCost}
+        warehouses={warehouses}
       />
 
       <ListingDetailDrawer

@@ -9,6 +9,7 @@ import { z } from "zod";
 import { BARCODE_TYPES, isValidGtin } from "./barcode.ts";
 import { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS } from "./bundle-limits.ts";
 import { CATEGORY_MAX_LENGTH, normalizeCategory } from "./category.ts";
+import { STORE_REF_PATTERN } from "../marketplace/store-ref.ts";
 import { DIMENSION_UNITS, WEIGHT_UNITS } from "./units.ts";
 
 const decimal = (pattern: RegExp) =>
@@ -352,6 +353,12 @@ export const productListFiltersSchema = z.object({
   kind: z.enum(["all", "simple", "parent", "variant", "bundle"]).default("all"),
   /** "none" = no code, "unknown" = a code without a rate, "code:GST5" = that code (capitals ignored). */
   tax: z.string().trim().regex(/^(none|unknown|code:[A-Za-z0-9._ -]{1,40})$/, "invalid_tax_filter").optional(),
+  /** `manual:<id>` or `channel:<id>`: narrows `listing` and `stockAttention` to one store. */
+  store: z.string().trim().regex(STORE_REF_PATTERN, "invalid_store").optional(),
+  /** "nowhere" ignores the store. */
+  listing: z.enum(["listed", "unlisted", "nowhere"]).optional(),
+  /** A site shows more than we have, or differs from what sync should have sent, or the SKU runs low. */
+  stockAttention: flagSchema,
   lowStockOnly: flagSchema,
   sort: z.enum(PRODUCT_SORTS).default("sku"),
   dir: z.enum(["asc", "desc"]).default("asc"),

@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AI_CREDIT_COST } from "@/lib/ai/runtime";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
-import { getProductDetail, listProducts } from "@/lib/catalog/queries";
+import { getProductDetail, listProducts, listWarehouses } from "@/lib/catalog/queries";
 import {
   MarketplaceForbiddenError,
   getChannelListing,
@@ -95,6 +95,8 @@ export default async function IntegrationsListingsPage({ searchParams }: PagePro
     }
   }
 
+  const warehouses = canManage && can(session.role, "inventory.adjust") ? await listWarehouses().then((rows) => rows.map((w) => ({ id: w.id, code: w.code, name: w.name }))) : [];
+
   const historySlot =
     listingId && detail ? (
       <Suspense fallback={<Skeleton className="h-16 w-full" />}>
@@ -113,6 +115,7 @@ export default async function IntegrationsListingsPage({ searchParams }: PagePro
       initialWizard={canManage && openWizard}
       initialProductId={presetProductId ?? null}
       canManage={canManage}
+      warehouses={warehouses}
       aiListingCost={AI_CREDIT_COST.listing_optimizer}
       detail={detail}
       catalogByConnector={catalogByConnector}

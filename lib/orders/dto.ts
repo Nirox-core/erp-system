@@ -62,6 +62,8 @@ export type OrderListItem = {
   orderNumber: string | null;
   externalOrderId: string | null;
   channel: string;
+  /** The manual store it was sold on, and that website's order number. */
+  store: { id: string; name: string; orderRef: string } | null;
   source: string;
   status: string;
   paymentStatus: string;
@@ -116,6 +118,8 @@ export type OrderItemComponentDto = {
 };
 
 export type OrderDetail = OrderListItem & {
+  /** Hand-listed stores that now show more than is left of these SKUs. Filled by getOrder for confirmed orders. */
+  oversoldStores: { store: string; sku: string; websiteQty: number; available: string }[];
   warehouseId: string | null;
   b2bAccountId: string | null;
   channelConnectionId: string | null;
@@ -353,20 +357,10 @@ export type ExchangeRateDto = {
   createdAt: string;
 };
 
-export type OrderListFilters = {
-  status?: string;
-  channel?: string;
-  paymentType?: string;
-  /** `due_soon` = dispatch deadline inside 4 hours; `overdue` = deadline already passed. */
-  sla?: "due_soon" | "overdue";
-  /** `check` = has a tax note nobody has checked. */
-  tax?: "check";
-  q?: string;
-  page: number;
-  pageSize: number;
-};
-
 export type CreditNoteListItem = CreditNoteDto & {
   invoiceNumber: string;
   buyerName: string | null;
 };
+
+/** Sales on one manual store in the workspace currency, without cancelled and returned orders. */
+export type StoreSalesDto = { storeId: string; name: string; archived: boolean; orders: number; total: string; currency: string | null };

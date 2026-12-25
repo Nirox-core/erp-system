@@ -143,6 +143,9 @@ export const orders = pgTable("orders", {
   cancelledAt: ts("cancelled_at"),
   returnedAt: ts("returned_at"),
   supplyType: text("supply_type"),
+  /** A sale on a manual store and that website's own order number: both set or both null. */
+  manualStoreId: uuid("manual_store_id"),
+  storeOrderRef: text("store_order_ref"),
 });
 
 export const orderItems = pgTable("order_items", {

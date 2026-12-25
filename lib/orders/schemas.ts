@@ -132,6 +132,9 @@ const lines = z.array(documentLineSchema).min(1).max(200);
 export const orderCreateSchema = z
   .object({
     channel: z.enum(MANUAL_ORDER_CHANNELS),
+    /** One of My stores and that website's order number; both or neither. */
+    manualStoreId: nullable(uuid),
+    storeOrderRef: nullable(z.string().trim().regex(/^[\x20-\x7E]{1,120}$/, "invalid_reference")),
     warehouseId: uuid,
     b2bAccountId: nullable(uuid),
     paymentType: z.enum(PAYMENT_TYPES).default("prepaid"),
@@ -149,6 +152,9 @@ export const orderCreateSchema = z
     idempotencyKey: idempotencyKeySchema,
   })
   .superRefine((v, ctx) => {
+    if ((v.manualStoreId === null) !== (v.storeOrderRef === null)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [v.manualStoreId ? "storeOrderRef" : "manualStoreId"], message: "required" });
+    }
     if (v.channel === "b2b_wholesale" && !v.b2bAccountId) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["b2bAccountId"], message: "required" });
     }
@@ -156,6 +162,23 @@ export const orderCreateSchema = z
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["paymentType"], message: "credit_needs_account" });
     }
   });
+
+/** Orders list and its CSV export. */
+export const orderListFiltersSchema = z.object({
+  status: z.enum(ORDER_STATUSES).optional(),
+  channel: z.enum(ORDER_CHANNELS).optional(),
+  /** A manual store, archived ones included. */
+  store: uuid.optional(),
+  paymentType: z.enum(PAYMENT_TYPES).optional(),
+  /** `due_soon` = dispatch deadline inside 4 hours; `overdue` = deadline already passed. */
+  sla: z.enum(["due_soon", "overdue"]).optional(),
+  /** `check` = has a tax note nobody has checked. */
+  tax: z.enum(["check"]).optional(),
+  q: z.string().trim().max(200).optional(),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+export type OrderListFilters = z.infer<typeof orderListFiltersSchema>;
 
 /** Allowed transitions (mirrors app.rpc_order_transition; the database is the authority). */
 export const ORDER_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {

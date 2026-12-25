@@ -110,7 +110,8 @@
       "session_currency": "This register counts a different currency than the invoice.",
       "tax_override": "Only a Tenant Admin or an Operations Manager can change the tax on a line.",
       "tax_unchanged": "This line already has this tax code and rate.",
-      "unknown_tax_code": "That tax code has no rate any more. Pick another one from the list."
+      "unknown_tax_code": "That tax code has no rate any more. Pick another one from the list.",
+      "store_archived": "That store is archived. Restore it in Integrations → My stores first."
     },
     "tax_code_in_use": "Products still use a code you removed{detail}. Put the code back, or give those products another code first."
   },
@@ -1405,7 +1406,8 @@
     "bulkTaxLabel": "Tax code for the selected products",
     "bulkTaxPick": "Choose a tax code",
     "bulkTaxApply": "Set tax code",
-    "bulkTaxDone": "{count, plural, =0 {Nothing to change: these products already had this tax code.} one {Tax code set on # product.} other {Tax code set on # products.}}"
+    "bulkTaxDone": "{count, plural, =0 {Nothing to change: these products already had this tax code.} one {Tax code set on # product.} other {Tax code set on # products.}}",
+    "adjustLocation": "Location"
   },
   "integrations": {
     "subnav": "Integrations sections",
@@ -1582,7 +1584,8 @@
       "failed": "Failed",
       "dead": "Dead",
       "cancelled": "Cancelled"
-    }
+    },
+    "tabStores": "My stores"
   },
   "lineTax": {
     "withCode": "Tax {code} · {rate}%",
@@ -1750,7 +1753,22 @@
       "proforma": "Proforma invoice",
       "delivery_challan": "Delivery challan"
     },
-    "openTaxRates": "Open tax rates"
+    "openTaxRates": "Open tax rates",
+    "soldOn": "Sold on",
+    "noStore": "No store",
+    "storeRef": "Website order number",
+    "storeRefRequired": "Enter the website order number for this store.",
+    "storeRefInvalid": "Check the website order number. It can have up to 120 characters.",
+    "storeRefTaken": "This store already has that website order number, on order {number}.",
+    "storeRefTakenNow": "This store already had an order with that website order number. Try again.",
+    "openExistingOrder": "Open order {number}",
+    "storeArchived": "{name} (archived)",
+    "exportCsv": "Export CSV",
+    "storeSales": "Sales by store",
+    "storeSalesHint": "Orders you can see from My stores. Cancelled and returned orders are not counted.",
+    "storeOrders": "{count, plural, one {# order} other {# orders}}",
+    "oversoldTitle": "These stores now show more than you have. Update them on the website.",
+    "oversoldLine": "{store}: {sku} shows {shown}, {left} available"
   },
   "pos": {
     "title": "Quick POS",
@@ -3399,5 +3417,80 @@
       "applyHint": "Fills this channel's title and attributes. Nothing is saved or published.",
       "applied": "Applied. Continue to check the attributes."
     }
+  },
+  "stores": {
+    "title": "My stores",
+    "subtitle": "Websites and marketplaces you list on by hand because they are not connected here. They do not use your plan's channel limit.",
+    "add": "Add store",
+    "editTitle": "Edit store",
+    "formHint": "The name appears on products and orders.",
+    "name": "Store name",
+    "url": "Website link (optional)",
+    "edit": "Edit",
+    "editNamed": "Edit {name}",
+    "archive": "Archive",
+    "archiveNamed": "Archive {name}",
+    "restore": "Restore",
+    "restoreNamed": "Restore {name}",
+    "archived": "Archived",
+    "archiveConfirm": "Archive {name}? You cannot pick it for new orders or listings. Past orders keep it, and you can restore it later.",
+    "archivedDone": "{name} archived.",
+    "restoredDone": "{name} restored.",
+    "saved": "Store saved.",
+    "empty": "No stores yet. Add the first website you sell on by hand.",
+    "listedSkus": "{count, plural, one {{n} SKU listed} other {{n} SKUs listed}}",
+    "nameTaken": "You already have a store with that name.",
+    "nameInvalid": "Enter a store name of up to 80 characters.",
+    "urlInvalid": "Enter a full link that starts with https://",
+    "sandboxChannel": "{name} (sandbox)",
+    "addStock": "Add stock",
+    "manageStores": "Manage my stores",
+    "comboStockHint": "This is a combo. Its stock comes from its parts, so add stock to those products.",
+    "noStores": "No stores yet. Connect a channel, or add a website in My stores.",
+    "manualNote": "Website quantities are typed in by your team. This app cannot read or change those websites, so check the quantity again after each sale there.",
+    "notListed": "Not listed",
+    "weHave": "Available",
+    "onWebsite": "On website",
+    "lastChecked": "Last checked",
+    "never": "Never",
+    "syncTitle": "Automatic sync",
+    "lastSent": "Last sent",
+    "shouldSend": "Should be",
+    "lastSentAt": "Last sent on",
+    "openItem": "Open the item page",
+    "listedHere": "Listed on {name}",
+    "listedByHand": "Also listed by hand on {name}",
+    "websiteQty": "Quantity on website",
+    "itemUrl": "Item link (optional)",
+    "qtyInvalid": "Enter a whole number, 0 or more.",
+    "saveListing": "Save",
+    "listingSaved": "{name} saved.",
+    "tickAllVariants": "Tick all {count} variants",
+    "bulkDone": "{count, plural, =0 {Nothing to change} one {# SKU changed} other {# SKUs changed}}.",
+    "status": {
+      "not_checked": "Not checked",
+      "out_of_stock": "Out of stock",
+      "too_many": "Too many on website",
+      "mismatch": "Mismatch",
+      "low_stock": "Low stock",
+      "fewer": "Fewer on website",
+      "ok": "OK"
+    },
+    "filterStore": "Store",
+    "anyStore": "Any store",
+    "filterListing": "Listing",
+    "filterListed": "Listed",
+    "filterUnlisted": "Not listed",
+    "filterNowhere": "Not listed anywhere",
+    "filterAttention": "Stock needs attention",
+    "bulkStore": "Store to tick or untick",
+    "bulkPick": "Choose a store",
+    "bulkTick": "Mark as listed",
+    "bulkUntick": "Mark as not listed",
+    "bulkVariants": "Include all variants",
+    "buffer": "Kept back",
+    "willSend": "Will send",
+    "syncOff": "Sync is off",
+    "stockLoading": "Loading stock"
   }
 }

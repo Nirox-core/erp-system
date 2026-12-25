@@ -44,6 +44,7 @@ import {
   type StockLevelFilters,
   type TransferListFilters,
 } from "./schemas";
+import { LISTING_SUMMARY_SQL, listedOnSql, stockAttentionSql } from "@/lib/marketplace/store-queries";
 import { loadTaxCodes, UNKNOWN_TAX_CODE } from "@/lib/tax/codes";
 import { normalizeTaxCode, regimeUsesTaxCodes } from "@/lib/tax/engine";
 import { readTaxRates, type TaxCodeTable } from "@/lib/tax/rates";
@@ -173,6 +174,12 @@ function productWhere(f: ProductListFilters): SQL {
   if (f.tax === "none") parts.push(sql`p.tax_code is null`);
   else if (f.tax === "unknown") parts.push(UNKNOWN_TAX_CODE);
   else if (f.tax) parts.push(sql`lower(btrim(p.tax_code)) = ${normalizeTaxCode(f.tax.slice("code:".length))}`);
+  // A store alone means "listed there".
+  const listing = f.listing ?? (f.store && !f.stockAttention ? "listed" : null);
+  if (listing === "listed") parts.push(listedOnSql(f.store ?? null));
+  if (listing === "unlisted") parts.push(sql`not ${listedOnSql(f.store ?? null)}`);
+  if (listing === "nowhere") parts.push(sql`not ${listedOnSql(null)}`);
+  if (f.stockAttention) parts.push(stockAttentionSql(f.store ?? null));
   if (f.lowStockOnly) {
     parts.push(sql`exists (
       select 1 from public.stock_alerts a
@@ -822,14 +829,17 @@ export async function exportProductsCsv(
 ): Promise<CsvExport> {
   const f = productListFiltersSchema.parse({ ...input, page: 1, pageSize: 1 });
   return withCatalogRead("catalog.export", async (tx, ctx) => {
-    const rows = await tx.execute<ProductRow & { parent_sku: string | null }>(sql`
-      select q.*, parent.sku as parent_sku from (
+    const rows = await tx.execute<
+      ProductRow & { parent_sku: string | null; listed_on: string | null; website_quantities: string | null; stock_attention: boolean | null }
+    >(sql`
+      select q.*, parent.sku as parent_sku, st.listed_on, st.website_quantities, st.stock_attention from (
         ${productSelect(ctx.costVisible)}
         where ${productWhere(f)}
         order by p.sku
         limit ${CATALOG_EXPORT_ROW_CAP + 1}
       ) q
       left join public.products parent on parent.id = q.variant_of
+      left join (${LISTING_SUMMARY_SQL}) st on st.product_id = q.id
       order by q.sku
     `);
     const truncated = rows.length > CATALOG_EXPORT_ROW_CAP;
@@ -842,6 +852,7 @@ export async function exportProductsCsv(
       ...(ctx.costVisible ? ["cost_price", "margin_pct"] : []),
       "weight_kg", "length_cm", "width_cm", "height_cm", "reorder_point",
       "is_bundle", "parent_sku", "available", "reserved", "damaged", "in_transit",
+      "listed_on", "website_quantities", "stock_needs_attention",
     ];
     const lines = [header.join(",")];
     for (const r of kept) {
@@ -854,6 +865,7 @@ export async function exportProductsCsv(
           numericCell(r.weight_kg), numericCell(r.length_cm), numericCell(r.width_cm), numericCell(r.height_cm),
           numericCell(r.reorder_point ?? 0), r.is_bundle ? "true" : "false", textCell(r.parent_sku),
           numericCell(r.available), numericCell(r.reserved), numericCell(r.damaged), numericCell(r.in_transit),
+          textCell(r.listed_on), textCell(r.website_quantities), r.stock_attention ? "true" : "false",
         ].join(",")
       );
     }
@@ -869,7 +881,7 @@ export async function exportProductsCsv(
         row_cap: CATALOG_EXPORT_ROW_CAP,
         truncated,
         cost_included: ctx.costVisible,
-        filters: { q: f.q ?? null, category: f.category ?? null, brand: f.brand ?? null, kind: f.kind, tax: f.tax ?? null, low_stock_only: f.lowStockOnly },
+        filters: { q: f.q ?? null, category: f.category ?? null, brand: f.brand ?? null, kind: f.kind, tax: f.tax ?? null, store: f.store ?? null, listing: f.listing ?? null, stock_attention: f.stockAttention, low_stock_only: f.lowStockOnly },
       },
     });
     return { csv: lines.join("\r\n") + "\r\n", rowCount: kept.length, truncated };

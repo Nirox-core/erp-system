@@ -8,11 +8,12 @@ import { CatalogWorkbench } from "@/components/catalog/catalog-workbench";
 import { ProductChannelsTab } from "@/components/integrations/product-channels-tab";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
-import { CatalogForbiddenError, getProductDetail, listCatalogFacets, listProducts } from "@/lib/catalog/queries";
+import { CatalogForbiddenError, getProductDetail, listCatalogFacets, listProducts, listWarehouses } from "@/lib/catalog/queries";
 import { productListFiltersSchema } from "@/lib/catalog/schemas";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
-import { MarketplaceForbiddenError, listProductChannelListings } from "@/lib/marketplace/queries";
+import { MarketplaceForbiddenError } from "@/lib/marketplace/queries";
+import { listProductStores, listStoreOptions } from "@/lib/marketplace/store-queries";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,7 @@ export default async function CatalogPage({ searchParams }: PageProps) {
   let filters;
   let list;
   let facets;
+  let stores;
   try {
     filters = productListFiltersSchema.parse({
       q: pickOne(raw.q),
@@ -43,13 +45,16 @@ export default async function CatalogPage({ searchParams }: PageProps) {
       brand: pickOne(raw.brand),
       kind: pickOne(raw.kind),
       tax: pickOne(raw.tax) || undefined,
+      store: pickOne(raw.store) || undefined,
+      listing: pickOne(raw.listing) || undefined,
+      stockAttention: pickOne(raw.stockAttention),
       lowStockOnly: pickOne(raw.lowStockOnly),
       sort: pickOne(raw.sort),
       dir: pickOne(raw.dir),
       page: pickOne(raw.page),
       pageSize: pickOne(raw.pageSize),
     });
-    [list, facets] = await Promise.all([listProducts(filters), listCatalogFacets()]);
+    [list, facets, stores] = await Promise.all([listProducts(filters), listCatalogFacets(), listStoreOptions()]);
   } catch (err) {
     if (err instanceof CatalogForbiddenError) forbidden();
     if (err instanceof ZodError) {
@@ -92,13 +97,20 @@ export default async function CatalogPage({ searchParams }: PageProps) {
   let channelsSlot: React.ReactNode | null = null;
   if (productId && detail) {
     try {
-      const listings = await listProductChannelListings(productId);
+      const [data, warehouses] = await Promise.all([listProductStores(productId), listWarehouses()]);
+      const { id, sku, isBundle, trackInventory } = detail.product;
       channelsSlot = (
-        <ProductChannelsTab listings={listings} canManage={can(session.role, "listings.manage")} productId={productId} />
+        <ProductChannelsTab
+          product={{ id, sku, isBundle, trackInventory }}
+          data={data}
+          warehouses={warehouses.map((w) => ({ id: w.id, code: w.code, name: w.name }))}
+          canManage={can(session.role, "listings.manage")}
+          canAdjust={canAdjust}
+        />
       );
     } catch (err) {
       if (!(err instanceof MarketplaceForbiddenError)) {
-        console.error("[catalog] product channel listings failed", err);
+        console.error("[catalog] product stores failed", err);
       }
     }
   }
@@ -109,6 +121,8 @@ export default async function CatalogPage({ searchParams }: PageProps) {
         list={list}
         facets={facets}
         filters={filters}
+        stores={stores}
+        canManageListings={can(session.role, "listings.manage")}
         canManage={canManage}
         canAdjust={canAdjust}
         canExport={canExport}

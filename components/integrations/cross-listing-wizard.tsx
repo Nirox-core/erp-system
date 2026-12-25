@@ -7,6 +7,8 @@ import { useMemo, useRef, useState, useTransition } from "react";
 
 import type { ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
 import { publishListingAction, saveListingDraftAction } from "@/app/(dashboard)/integrations/actions";
+import { getPublishStockAction } from "@/app/(dashboard)/integrations/store-actions";
+import { StockAdjustSheet } from "@/components/inventory/stock-adjust-sheet";
 import { ListingOptimizer } from "@/components/ai/listing-optimizer";
 import { useAiRequest } from "@/components/ai/use-ai-request";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
@@ -21,6 +23,9 @@ import { CONNECTORS } from "@/adapters/marketplace/registry";
 import type { ListingDraftDto } from "@/lib/ai/dto";
 import { LISTING_MARKETPLACES } from "@/lib/ai/schemas";
 import type { ConnectionDTO, ConnectorCatalogEntry } from "@/lib/marketplace/dto";
+import type { PublishStockDTO } from "@/lib/marketplace/store-dto";
+
+import { PublishStock } from "./publish-stock";
 
 type ProductPick = { id: string; sku: string; name: string; sellingPrice: string | null; currency: string | null };
 
@@ -59,6 +64,7 @@ export function CrossListingWizard({
   initialProductId,
   defaultCurrency,
   aiListingCost,
+  warehouses,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -68,6 +74,7 @@ export function CrossListingWizard({
   initialProductId?: string | null;
   defaultCurrency: string | null;
   aiListingCost: number;
+  warehouses: { id: string; code: string; name: string }[];
 }) {
   const t = useTranslations("integrations");
   const tCommon = useTranslations("common");
@@ -94,6 +101,30 @@ export function CrossListingWizard({
     [connections]
   );
   const product = products.find((p) => p.id === productId) ?? (picked?.id === productId ? picked : null);
+
+  const [stock, setStock] = useState<{ productId: string; data: PublishStockDTO } | null>(null);
+  const [stockError, setStockError] = useState<string | null>(null);
+  const [adjusting, setAdjusting] = useState(false);
+  const stockSeq = useRef(0);
+  async function loadStock(id: string) {
+    const seq = ++stockSeq.current;
+    setStockError(null);
+    try {
+      const res = await getPublishStockAction({ productId: id });
+      if (seq !== stockSeq.current) return;
+      if (res.ok) setStock({ productId: id, data: res.data });
+      else setStockError(message(res));
+    } catch (err) {
+      console.error("[listings] stock for the wizard did not load", err);
+      if (seq === stockSeq.current) setStockError(tErrors("noReply"));
+    }
+  }
+  /** Step 2 shows quantities, so every visit reads the stock again. */
+  function goToStep(next: number) {
+    setStep(next);
+    if (next === 2 && productId) void loadStock(productId);
+  }
+  const productStock = stock?.productId === productId ? stock.data : null;
 
   const catalogByConnector = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
 
@@ -217,7 +248,7 @@ export function CrossListingWizard({
         else if (!pending || step === 4) close();
       }}
     >
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[90vh] space-y-3 overflow-y-auto p-4 sm:max-w-xl">
         <div className="space-y-1">
           <DialogTitle>{t("wizardTitle")}</DialogTitle>
           <DialogDescription>{t("wizardSubtitle")}</DialogDescription>
@@ -271,7 +302,7 @@ export function CrossListingWizard({
                 </li>
               ))}
             </ul>
-            <WizardStepFooter step={step} setStep={setStep} canNext={selectedConnections.length > 0} />
+            <WizardStepFooter step={step} setStep={goToStep} canNext={selectedConnections.length > 0} />
           </div>
         ) : null}
 
@@ -288,6 +319,14 @@ export function CrossListingWizard({
                   <legend className="px-1 text-sm font-medium">
                     <ChannelLabel channel={connection.channel} region={connection.region} connectorId={connection.connectorId} />
                   </legend>
+                  <PublishStock
+                    stock={productStock?.connections[cid] ?? null}
+                    error={stockError}
+                    bufferStock={draft.bufferStock}
+                    maxListingQty={draft.maxListingQty}
+                    isBundle={productStock?.isBundle ?? false}
+                    onAddStock={warehouses.length > 0 ? () => setAdjusting(true) : null}
+                  />
                   {marketplace && connection.connectorId ? (
                     <ListingOptimizer
                       key={`${product.id}:${cid}`}
@@ -417,7 +456,7 @@ export function CrossListingWizard({
               );
             })}
             <div className="flex flex-col gap-2 pt-2">
-              <Button type="button" variant="outline" className="min-h-11" disabled={pending} onClick={() => setStep(2)}>
+              <Button type="button" variant="outline" className="min-h-11" disabled={pending} onClick={() => goToStep(2)}>
                 {tCommon("back")}
               </Button>
               <Button type="button" variant="outline" className="min-h-11" disabled={pending} onClick={() => runPublish(true)}>
@@ -455,6 +494,16 @@ export function CrossListingWizard({
               {tCommon("close")}
             </Button>
           </div>
+        ) : null}
+        {product ? (
+          <StockAdjustSheet
+            open={adjusting}
+            row={null}
+            preset={{ warehouseId: warehouses[0]?.id ?? "", productId: product.id, sku: product.sku, bucket: "available", quantityDelta: "", reason: "", movementType: "receipt" }}
+            warehouses={warehouses}
+            onAdjusted={() => void loadStock(product.id)}
+            onClose={() => setAdjusting(false)}
+          />
         ) : null}
       </DialogContent>
     </Dialog>
