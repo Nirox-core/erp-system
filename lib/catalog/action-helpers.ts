@@ -6,6 +6,7 @@ import type { ZodError } from "zod";
 import { toActionFailure } from "@/lib/auth/guards";
 import type { DbTx } from "@/lib/db";
 import type { ActionFailure } from "@/lib/db/errors";
+import { UnknownTaxCodeError } from "@/lib/tax/codes";
 import type { MembershipRole } from "@/types";
 
 export const CATALOG_WRITERS = ["tenant_admin", "operations_manager"] as const satisfies readonly MembershipRole[];
@@ -81,6 +82,9 @@ function constraintName(err: unknown): string | null {
  */
 export function catalogFailure(err: unknown, context: string): ActionFailure {
   if (err instanceof StaleRecordError) return { ok: false, error: "stale" };
+  if (err instanceof UnknownTaxCodeError) {
+    return { ok: false, error: "invalid_input", fieldErrors: { taxCode: ["unknown_tax_code"] } };
+  }
   const failure = toActionFailure(err, context);
   if (failure.error === "duplicate") {
     const field = UNIQUE_FIELD[constraintName(err) ?? ""];

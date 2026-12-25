@@ -239,7 +239,9 @@
     "signOutSuspended": "Sign out",
     "copilot": "AI Copilot",
     "askCopilot": "Ask AI Copilot...",
-    "groupAssistant": "Assistant"
+    "groupAssistant": "Assistant",
+    "unknownTaxBanner": "{count, plural, one {# product uses a tax code with no rate} other {# products use a tax code with no rate}}",
+    "unknownTaxBannerCta": "Show products"
   },
   "channels": {
     "amazon": "Amazon",
@@ -1061,14 +1063,13 @@
     "ledgerReadOnly": "Read-only",
     "newProduct": "Add product",
     "product": "Product",
-    "createProductHint": "Create a master SKU. Stock is adjusted per warehouse after saving.",
+    "createProductHint": "Create a master SKU. You can add stock right after saving.",
     "productTabs": "Product drawer sections",
     "tab_details": "Details",
     "tab_inventory": "Inventory",
     "tab_history": "History",
     "tab_channels": "Channels",
     "readOnlyProduct": "Your role can view this product but cannot change it.",
-    "historyAfterSave": "Save the product first to see change history.",
     "invalidFilters": "Those filters are not valid. Check search text and page numbers.",
     "productNotFound": "That product is missing or was deleted.",
     "filterSearch": "Search",
@@ -1147,7 +1148,7 @@
     "sectionBarcode": "Barcodes",
     "sectionPricing": "Pricing",
     "sectionDimensions": "Weight & dimensions",
-    "sectionTax": "Tax codes",
+    "sectionTax": "Tax",
     "sectionVariantsBundles": "Variants & bundles",
     "sectionImages": "Images",
     "fieldCost": "Cost price",
@@ -1160,8 +1161,7 @@
     "fieldHeight": "Height ({unit})",
     "unitsImperial": "Imperial (lb, in)",
     "fieldHsnSac": "HSN / SAC",
-    "fieldTaxCode": "Regional tax code",
-    "fieldTaxProfile": "Tax profile",
+    "fieldTaxCode": "Tax code",
     "fieldIsBundle": "This SKU is a bundle / kit",
     "fieldTrackInventory": "Track inventory for this SKU",
     "fieldReorderPoint": "Reorder point (default)",
@@ -1226,7 +1226,7 @@
       "action_noop": "No-op",
       "action_error": "Error"
     },
-    "stockByWarehouseHint": "Availability by warehouse (read-only here; use Inventory to adjust).",
+    "stockByWarehouseHint": "Stock at each location.",
     "bucketAvailable": "Available",
     "bucketReserved": "Reserved",
     "bucketDamaged": "Damaged",
@@ -1369,7 +1369,8 @@
         "component_is_bundle": "Bundles can't contain other bundles.",
         "component_not_stockable": "Components must be stock-tracked SKUs.",
         "component_deleted": "This component SKU was deleted.",
-        "component_not_found": "No product or earlier row has this component SKU."
+        "component_not_found": "No product or earlier row has this component SKU.",
+        "unknown_tax_code": "This tax code has no rate. Add it in Settings, Tax rates, or leave the cell blank."
       },
       "rowWarnings": {
         "metadata_ignored": "Existing SKU: product details in this row were ignored, only stock is added.",
@@ -1382,7 +1383,25 @@
       "too_large": "Each image must be 5 MB or smaller.",
       "unsupported_type": "Use PNG, JPEG or WebP images.",
       "limit_reached": "A product can have up to {max} images."
-    }
+    },
+    "addStock": "Add stock",
+    "colTax": "Tax",
+    "filterTax": "Tax code",
+    "taxFilterNone": "No code",
+    "taxFilterUnknown": "Code with no rate",
+    "taxCodeOption": "{code} · {rate}%",
+    "taxCodeNone": "No code · default {rate}%",
+    "taxCodeNoneNoRate": "No code · no default rate yet",
+    "taxDefaultCell": "Default · {rate}%",
+    "taxNoRate": "No rate",
+    "taxCodeUnknownOption": "{code} · no rate",
+    "taxCodeUnknownWarning": "{code} has no rate, so sales use the default rate ({rate}%). Pick a code from the list, or ask a Tenant Admin to add this one in Settings, Tax rates.",
+    "taxCodeUnknownWarningNoRate": "{code} has no rate and there is no default rate, so taxed sales can't be billed. A Tenant Admin can set rates in Settings, Tax rates.",
+    "taxCodeRejected": "This tax code has no rate. Pick one from the list.",
+    "bulkTaxLabel": "Tax code for the selected products",
+    "bulkTaxPick": "Choose a tax code",
+    "bulkTaxApply": "Set tax code",
+    "bulkTaxDone": "{count, plural, =0 {Nothing to change: these products already had this tax code.} one {Tax code set on # product.} other {Tax code set on # products.}}"
   },
   "integrations": {
     "subnav": "Integrations sections",

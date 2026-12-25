@@ -77,6 +77,19 @@ export function readTaxRates(config: Record<string, unknown> | null): { defaultR
   };
 }
 
+/** What product screens need to show a code with its rate. */
+export type TaxCodeTable = { usesCodes: boolean; defaultRate: string | null; codes: TaxCodeRate[] };
+
+/** none = default rate applies; unknown = the code has no rate; plain = this regime does not use codes. */
+export type TaxCodeState = { kind: "none" } | { kind: "known"; code: string; rate: string } | { kind: "unknown" | "plain"; code: string };
+
+export function taxCodeState(taxCode: string | null, table: TaxCodeTable | null): TaxCodeState {
+  if (!taxCode) return { kind: "none" };
+  if (!table?.usesCodes) return { kind: "plain", code: taxCode };
+  const known = table.codes.find((r) => normalizeTaxCode(r.code) === normalizeTaxCode(taxCode));
+  return known ? { kind: "known", ...known } : { kind: "unknown", code: taxCode };
+}
+
 /** Codes that no longer exist after a save. Capitals are ignored, so gst5 -> GST5 removes nothing. */
 export function removedTaxCodes(before: readonly TaxCodeRate[], after: readonly TaxCodeRate[]): string[] {
   const kept = new Set(after.map((r) => normalizeTaxCode(r.code)));

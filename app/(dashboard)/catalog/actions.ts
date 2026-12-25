@@ -25,6 +25,7 @@ import {
   productDeleteSchema,
   productImageOrderSchema,
   productImageRemoveSchema,
+  productTaxCodeBulkSchema,
   productUpdateSchema,
   warehouseCreateSchema,
   warehouseUpdateSchema,
@@ -46,7 +47,11 @@ import { PRODUCT_IMAGE_MAX_BYTES, PRODUCT_IMAGE_MAX_COUNT } from "@/lib/catalog/
 import { toCm, toKg } from "@/lib/catalog/units";
 import { withTenant, type DbTx } from "@/lib/db";
 import type { ActionFailure, ActionResult, ActionResultWith } from "@/lib/db/errors";
+import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
+import { formatUnits, parseUnits } from "@/lib/money/decimal";
 import { sniffImage } from "@/lib/storage/image-sniff";
+import { assignableTaxCode, lockedTaxCodeFinder, UnknownTaxCodeError } from "@/lib/tax/codes";
+import { normalizeTaxCode } from "@/lib/tax/engine";
 import { removeProductImageObjects, uploadProductImageObject } from "@/lib/supabase/storage";
 
 type ProductColumns = {
@@ -75,6 +80,9 @@ type ProductColumns = {
 };
 
 type ProductFieldsInput = z.infer<typeof productUpdateSchema>;
+
+const sameTaxCode = (a: string | null, b: string | null): boolean =>
+  a === b || (a !== null && b !== null && normalizeTaxCode(a) === normalizeTaxCode(b));
 
 /** Validated input -> DB columns (weights / dimensions converted to canonical kg / cm). */
 function toColumns(v: Omit<ProductFieldsInput, "productId" | "expectedUpdatedAt">): ProductColumns {
@@ -151,6 +159,7 @@ export async function createProductAction(
   try {
     productId = await withTenant(async (tx) => {
       await requireRoleLocked(tx, CATALOG_WRITERS);
+      c.tax_code = await assignableTaxCode(tx, c.tax_code);
       // Tenant from the verified context; validate + SKU-quota triggers run before RLS checks.
       const rows = await tx.execute<{ id: string }>(sql`
         insert into public.products (
@@ -208,7 +217,7 @@ function throwNotFound(): never {
 
 export async function updateProductAction(
   input: z.input<typeof productUpdateSchema>
-): Promise<ActionResultWith<{ productId: string }>> {
+): Promise<ActionResultWith<{ productId: string; updatedAt: string }>> {
   const guard = await guardTenantAction("catalog.manage", "catalog.product.update");
   if (!guard.ok) return guard.failure;
   const parsed = productUpdateSchema.safeParse(input);
@@ -216,12 +225,22 @@ export async function updateProductAction(
   const v = parsed.data;
   const c = toColumns(v);
 
+  let updatedAt: string;
   try {
-    await withTenant(async (tx) => {
+    updatedAt = await withTenant(async (tx) => {
       await requireRoleLocked(tx, CATALOG_WRITERS);
+      // Lock order: the tax code lock always comes before product rows (see lib/tax/codes.ts).
+      const findTaxCode = c.tax_code === null ? null : await lockedTaxCodeFinder(tx);
       const before = await lockLiveProduct(tx, v.productId);
       if (!before) throwNotFound();
       assertFresh(before.updated_at, v.expectedUpdatedAt);
+      if (sameTaxCode(c.tax_code, before.tax_code)) {
+        // An old code without a rate stays as it is, so other edits still save.
+        c.tax_code = before.tax_code;
+      } else if (c.tax_code !== null && findTaxCode) {
+        c.tax_code = findTaxCode(c.tax_code);
+        if (c.tax_code === null) throw new UnknownTaxCodeError();
+      }
       await tx.execute(sql`
         update public.products set
           sku = ${c.sku}, name = ${c.name}, description = ${c.description}, brand = ${c.brand},
@@ -235,23 +254,81 @@ export async function updateProductAction(
           track_inventory = ${c.track_inventory}
         where id = ${v.productId}::uuid and deleted_at is null
       `);
-      const after = await tx.execute<ProductColumns>(sql`
-        select ${PRODUCT_COLUMNS_SQL} from public.products where id = ${v.productId}::uuid
+      const rows = await tx.execute<ProductColumns & { updated_at: DbTimestamp }>(sql`
+        select ${PRODUCT_COLUMNS_SQL}, updated_at from public.products where id = ${v.productId}::uuid
       `);
+      const after = rows[0];
+      if (!after) throwNotFound();
       await logAction(tx, {
         action: AUDIT_ACTIONS.catalogProductUpdated,
         entityType: "product",
         entityId: v.productId,
         summary: `Product updated: ${c.sku}`,
         before: pickColumns(before),
-        after: pickColumns(after[0] ?? c),
+        after: pickColumns(after),
       });
+      return toIso(after.updated_at);
     });
   } catch (err) {
     return catalogFailure(err, "catalog-product-update");
   }
   revalidateCatalog();
-  return { ok: true, data: { productId: v.productId } };
+  return { ok: true, data: { productId: v.productId, updatedAt } };
+}
+
+/**
+ * Bulk "Set tax code" (null = no code): every chosen product or none, in one transaction with one audit
+ * row. A product that changed since the list loaded, or is gone, refuses the whole request.
+ */
+export async function setProductTaxCodesAction(
+  input: z.input<typeof productTaxCodeBulkSchema>
+): Promise<ActionResultWith<{ updated: number }>> {
+  const guard = await guardTenantAction("catalog.manage", "catalog.product.tax_code_bulk");
+  if (!guard.ok) return guard.failure;
+  const parsed = productTaxCodeBulkSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const { products } = parsed.data;
+
+  let updated: number;
+  try {
+    updated = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, CATALOG_WRITERS);
+      const taxCode = await assignableTaxCode(tx, parsed.data.taxCode);
+      const ids = (rows: { id: string }[]) => sql.join(rows.map((r) => sql`${r.id}::uuid`), sql`, `);
+      // Fixed lock order, so two overlapping bulk saves wait for each other instead of deadlocking.
+      const rows = await tx.execute<{ id: string; sku: string; tax_code: string | null; updated_at: DbTimestamp }>(sql`
+        select id, sku, tax_code, updated_at from public.products
+        where id in (${ids(products.map((p) => ({ id: p.productId })))}) and deleted_at is null
+        order by id for update
+      `);
+      const current = new Map(rows.map((r) => [r.id, r]));
+      for (const p of products) {
+        const row = current.get(p.productId.toLowerCase());
+        if (!row) throwNotFound();
+        assertFresh(row.updated_at, p.expectedUpdatedAt);
+      }
+      const changed = rows.filter((r) => r.tax_code !== taxCode);
+      if (changed.length === 0) return 0;
+      const res = await tx.execute(sql`
+        update public.products set tax_code = ${taxCode} where id in (${ids(changed)}) and deleted_at is null
+      `);
+      if (res.count !== changed.length) throw Object.assign(new Error("Bulk tax code update not permitted"), { code: "42501" });
+      await logAction(tx, {
+        action: AUDIT_ACTIONS.catalogTaxCodeBulkSet,
+        entityType: "product",
+        summary: `Tax code set to ${taxCode ?? "none"} on ${changed.length} product(s)`,
+        // "" = no code: the audit redaction in SQL stores a nested null as {}.
+        before: { products: changed.map((r) => ({ id: r.id, sku: r.sku, tax_code: r.tax_code ?? "" })) },
+        after: { products: changed.map((r) => ({ id: r.id, sku: r.sku, tax_code: taxCode ?? "" })) },
+        metadata: { count: changed.length },
+      });
+      return changed.length;
+    });
+  } catch (err) {
+    return catalogFailure(err, "catalog-product-tax-code-bulk");
+  }
+  revalidateCatalog();
+  return { ok: true, data: { updated } };
 }
 
 export async function deleteProductAction(input: z.input<typeof productDeleteSchema>): Promise<ActionResult> {
@@ -865,6 +942,23 @@ function mergeImportResult(
   };
 }
 
+/**
+ * New SKUs may not bring in a tax code without a rate. Existing SKUs ignore the tax_code column, so only
+ * `create` rows count. Marks them as errors on a dry-run result; returns how many.
+ */
+function rejectUnknownTaxCodes(res: SqlImportResult, unknown: ReadonlySet<number>): number {
+  const bad = res.rows.filter((r) => r.action === "create" && unknown.has(r.row));
+  for (const r of bad) {
+    r.action = "error";
+    r.errors = [...r.errors, { field: "tax_code", code: "unknown_tax_code" }];
+    res.summary.create -= 1;
+    res.summary.errors += 1;
+    if (r.is_bundle) res.summary.bundle_create -= 1;
+    if (r.stock_qty !== null) res.summary.units_in = formatUnits(parseUnits(res.summary.units_in) - parseUnits(r.stock_qty));
+  }
+  return bad.length;
+}
+
 async function runCatalogImport(
   formData: FormData,
   commit: boolean
@@ -898,13 +992,24 @@ async function runCatalogImport(
   }
 
   try {
-    const result = await withTenant(async (tx) => {
+    const { result, badTaxCodes } = await withTenant(async (tx) => {
       await requireRoleLocked(tx, CATALOG_WRITERS);
-      const rows = await tx.execute<{ result: SqlImportResult }>(sql`
-        select app.rpc_catalog_import(${JSON.stringify(toRpcRows(parsed.rows))}::jsonb, ${applyRows}, ${key}) as result
-      `);
-      const out = rows[0]?.result;
-      if (!out) throw new Error("Catalog import RPC returned no row");
+      const payload = JSON.stringify(toRpcRows(parsed.rows));
+      const importRows = async (apply: boolean): Promise<SqlImportResult> => {
+        const rows = await tx.execute<{ result: SqlImportResult }>(sql`
+          select app.rpc_catalog_import(${payload}::jsonb, ${apply}, ${key}) as result
+        `);
+        if (!rows[0]?.result) throw new Error("Catalog import RPC returned no row");
+        return rows[0].result;
+      };
+      // The lock is held to commit, so a code checked here cannot be removed before its products exist.
+      const coded = parsed.rows.filter((r) => r.tax_code !== null);
+      const findTaxCode = coded.length > 0 ? await lockedTaxCodeFinder(tx) : null;
+      const unknown = new Set(coded.filter((r) => r.tax_code && findTaxCode?.(r.tax_code) === null).map((r) => r.row));
+      // A dry run first tells which of those rows would create a product; nothing is written if any does.
+      let out = await importRows(applyRows && unknown.size === 0);
+      const badTaxCodes = rejectUnknownTaxCodes(out, unknown);
+      if (applyRows && unknown.size > 0 && badTaxCodes === 0) out = await importRows(true);
       if (out.status === "committed") {
         const warehouses = [...new Set(out.rows.map((r) => r.warehouse_code).filter((c): c is string => !!c))];
         // Counts and codes only: no prices, costs or row contents in the action log.
@@ -926,9 +1031,9 @@ async function runCatalogImport(
           },
         });
       }
-      return out;
+      return { result: out, badTaxCodes };
     });
-    const status = commit && !applyRows ? "rejected" : result.status;
+    const status = commit && (!applyRows || badTaxCodes > 0) ? "rejected" : result.status;
     if (result.status === "committed") revalidateCatalog();
     return { ok: true, data: mergeImportResult(result, parsed.invalid, parsed.totalRows, status) };
   } catch (err) {

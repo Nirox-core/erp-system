@@ -44,6 +44,10 @@ import {
   type StockLevelFilters,
   type TransferListFilters,
 } from "./schemas";
+import { loadTaxCodes, UNKNOWN_TAX_CODE } from "@/lib/tax/codes";
+import { normalizeTaxCode } from "@/lib/tax/engine";
+import type { TaxCodeTable } from "@/lib/tax/rates";
+
 import type { DimensionUnit, WeightUnit } from "./units";
 
 export class CatalogForbiddenError extends Error {
@@ -166,6 +170,9 @@ function productWhere(f: ProductListFilters): SQL {
   if (f.kind === "variant") parts.push(sql`p.variant_of is not null`);
   if (f.kind === "parent") parts.push(hasChildren);
   if (f.kind === "simple") parts.push(sql`not p.is_bundle and p.variant_of is null and not ${hasChildren}`);
+  if (f.tax === "none") parts.push(sql`p.tax_code is null`);
+  else if (f.tax === "unknown") parts.push(UNKNOWN_TAX_CODE);
+  else if (f.tax) parts.push(sql`lower(btrim(p.tax_code)) = ${normalizeTaxCode(f.tax.slice("code:".length))}`);
   if (f.lowStockOnly) {
     parts.push(sql`exists (
       select 1 from public.stock_alerts a
@@ -425,8 +432,10 @@ function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }
 
-/** Distinct categories / brands for filter dropdowns. */
-export async function listCatalogFacets(): Promise<{ categories: string[]; brands: string[] }> {
+export type CatalogFacets = { categories: string[]; brands: string[]; tax: TaxCodeTable | null };
+
+/** Distinct categories / brands and the tax codes with their rates, for filters and the product form. */
+export async function listCatalogFacets(): Promise<CatalogFacets> {
   return withCatalogRead("catalog.view", async (tx) => {
     // Categories are stored canonical (products_05_normalize_category), so DISTINCT is one entry
     // per category; sorted case-insensitively for the Creatable Category Combobox.
@@ -444,11 +453,12 @@ export async function listCatalogFacets(): Promise<{ categories: string[]; brand
     return {
       categories: rows.filter((r) => r.kind === "category").map((r) => r.value),
       brands: rows.filter((r) => r.kind === "brand").map((r) => r.value),
+      tax: await loadTaxCodes(tx),
     };
   });
 }
 
-/** Tax profile options for the product form (no config payload). */
+/** Tax profile options for order and quotation forms (no config payload). */
 export async function listTaxProfileOptions(): Promise<
   { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean }[]
 > {
@@ -857,7 +867,7 @@ export async function exportProductsCsv(
         row_cap: CATALOG_EXPORT_ROW_CAP,
         truncated,
         cost_included: ctx.costVisible,
-        filters: { q: f.q ?? null, category: f.category ?? null, brand: f.brand ?? null, kind: f.kind, low_stock_only: f.lowStockOnly },
+        filters: { q: f.q ?? null, category: f.category ?? null, brand: f.brand ?? null, kind: f.kind, tax: f.tax ?? null, low_stock_only: f.lowStockOnly },
       },
     });
     return { csv: lines.join("\r\n") + "\r\n", rowCount: kept.length, truncated };

@@ -66,6 +66,8 @@ const bundleItemSchema = z.object({
   quantity: bundleQuantitySchema,
 });
 
+const taxCodeSchema = emptyToNull(z.string().trim().regex(/^[A-Za-z0-9._ -]{1,40}$/));
+
 const productFields = {
   sku: skuSchema,
   name: z.string().trim().min(1).max(200),
@@ -86,7 +88,7 @@ const productFields = {
   height: emptyToNull(measurementSchema),
   dimensionUnit: z.enum(DIMENSION_UNITS).default("cm"),
   hsnSac: emptyToNull(z.string().trim().regex(/^[0-9]{2,8}$/, "invalid_hsn_sac")),
-  taxCode: emptyToNull(z.string().trim().regex(/^[A-Za-z0-9._ -]{1,40}$/)),
+  taxCode: taxCodeSchema,
   taxProfileId: emptyToNull(z.guid()),
   reorderPoint: z.coerce.number().int().min(0).max(1_000_000_000).default(0),
   variantOf: emptyToNull(z.guid()),
@@ -129,6 +131,18 @@ export const productCreateSchema = z
   })
   // Bundles are virtual: availability is derived from components.
   .transform((value) => ({ ...value, trackInventory: value.isBundle ? false : value.trackInventory }));
+
+export const BULK_TAX_CODE_MAX = 100;
+
+/** Bulk "Set tax code": null = no code (the default rate applies). */
+export const productTaxCodeBulkSchema = z.object({
+  taxCode: taxCodeSchema,
+  products: z
+    .array(z.object({ productId: z.guid(), expectedUpdatedAt: z.string().datetime({ offset: true }) }))
+    .min(1, "required")
+    .max(BULK_TAX_CODE_MAX, "too_many")
+    .refine((rows) => new Set(rows.map((r) => r.productId.toLowerCase())).size === rows.length, "duplicate"),
+});
 
 export const productUpdateSchema = z
   .object({
@@ -336,6 +350,8 @@ export const productListFiltersSchema = z.object({
   category: z.string().trim().max(120).optional(),
   brand: z.string().trim().max(120).optional(),
   kind: z.enum(["all", "simple", "parent", "variant", "bundle"]).default("all"),
+  /** "none" = no code, "unknown" = a code without a rate, "code:GST5" = that code (capitals ignored). */
+  tax: z.string().trim().regex(/^(none|unknown|code:[A-Za-z0-9._ -]{1,40})$/, "invalid_tax_filter").optional(),
   lowStockOnly: flagSchema,
   sort: z.enum(PRODUCT_SORTS).default("sku"),
   dir: z.enum(["asc", "desc"]).default("asc"),

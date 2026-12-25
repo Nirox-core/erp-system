@@ -12,7 +12,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useMemo, useState, useTransition } from "react";
 
-import { deleteProductAction } from "@/app/(dashboard)/catalog/actions";
+import { deleteProductAction, setProductTaxCodesAction } from "@/app/(dashboard)/catalog/actions";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
@@ -31,17 +31,16 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { ProductDTO, ProductListResult } from "@/lib/catalog/dto";
+import type { CatalogFacets } from "@/lib/catalog/queries";
 import type { ProductListFilters } from "@/lib/catalog/schemas";
 import { formatMoney, formatNumber } from "@/lib/format";
+import { normalizeTaxCode } from "@/lib/tax/engine";
+import { taxCodeState } from "@/lib/tax/rates";
 
 import { ComboBadge } from "@/components/catalog/combo-badge";
 
 import { CatalogImportDrawer } from "./catalog-import-drawer";
 import { ProductDrawer } from "./product-drawer";
-
-type Facets = { categories: string[]; brands: string[] };
-
-type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean };
 
 type PickerProduct = { id: string; sku: string; name: string };
 
@@ -56,14 +55,14 @@ export function CatalogWorkbench({
   detail,
   openProductId,
   openNew,
-  taxProfiles,
+  justCreated,
   pickerProducts,
   historySlot,
   channelsSlot,
   variantOf,
 }: {
   list: ProductListResult;
-  facets: Facets;
+  facets: CatalogFacets;
   filters: ProductListFilters;
   canManage: boolean;
   canAdjust: boolean;
@@ -72,7 +71,7 @@ export function CatalogWorkbench({
   detail: Awaited<ReturnType<typeof import("@/lib/catalog/queries").getProductDetail>> | null;
   openProductId: string | null;
   openNew: boolean;
-  taxProfiles: TaxOption[];
+  justCreated: "saved" | "images_pending" | null;
   pickerProducts: PickerProduct[];
   historySlot: React.ReactNode;
   channelsSlot: React.ReactNode | null;
@@ -88,9 +87,18 @@ export function CatalogWorkbench({
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  /** "" = nothing chosen, "none" = remove the code, "code:X" = that code. */
+  const [bulkTax, setBulkTax] = useState("");
   const [importOpen, setImportOpen] = useState(false);
 
   const currency = list.meta.currency;
+  const { tax } = facets;
+  const taxCodes = tax?.usesCodes ? tax.codes : [];
+  // A code in the URL that is not in the list any more still shows as the active filter.
+  const taxFilter = filters.tax ?? "";
+  const taxFilterOption =
+    taxCodes.map((c) => `code:${c.code}`).find((v) => normalizeTaxCode(v) === normalizeTaxCode(taxFilter)) ?? taxFilter;
 
   const pushFilters = useCallback(
     (patch: Record<string, string | undefined>) => {
@@ -186,6 +194,28 @@ export function CatalogWorkbench({
           <span className="tabular-nums">{formatMoney(row.original.sellingPrice, currency, locale)}</span>
         ),
       },
+      {
+        id: "tax",
+        header: t("colTax"),
+        cell: ({ row }) => {
+          const state = taxCodeState(row.original.taxCode, tax);
+          if (state.kind === "none") {
+            return (
+              <span className="whitespace-nowrap text-muted-foreground tabular-nums">
+                {tax?.defaultRate ? t("taxDefaultCell", { rate: tax.defaultRate }) : tCommon("notAvailable")}
+              </span>
+            );
+          }
+          return (
+            <span className="flex flex-wrap items-center gap-1.5 tabular-nums">
+              <span className="whitespace-nowrap">
+                {state.kind === "known" ? t("taxCodeOption", { code: state.code, rate: state.rate }) : state.code}
+              </span>
+              {state.kind === "unknown" ? <StatusBadge tone="warning">{t("taxNoRate")}</StatusBadge> : null}
+            </span>
+          );
+        },
+      },
     ];
     if (canViewCost) {
       cols.push(
@@ -219,7 +249,7 @@ export function CatalogWorkbench({
       ),
     });
     return cols;
-  }, [canViewCost, currency, locale, pushFilters, t, tCommon]);
+  }, [canViewCost, currency, locale, pushFilters, t, tax, tCommon]);
 
   const table = useReactTable({
     data: list.rows,
@@ -241,6 +271,7 @@ export function CatalogWorkbench({
     if (!canManage || selectedIds.length === 0) return;
     if (!window.confirm(t("bulkDeleteConfirm", { count: selectedIds.length }))) return;
     setActionError(null);
+    setActionNotice(null);
     startTransition(async () => {
       try {
         for (const row of selectedRows) {
@@ -259,13 +290,40 @@ export function CatalogWorkbench({
     });
   }
 
+  function onBulkTax() {
+    if (!canManage || !bulkTax || selectedRows.length === 0) return;
+    setActionError(null);
+    setActionNotice(null);
+    startTransition(async () => {
+      const res = await setProductTaxCodesAction({
+        taxCode: bulkTax === "none" ? null : bulkTax.slice("code:".length),
+        products: selectedRows.map((r) => ({ productId: r.id, expectedUpdatedAt: r.updatedAt })),
+      });
+      if (!res.ok) setActionError(res.fieldErrors?.taxCode ? t("taxCodeRejected") : tErrors(res));
+      else {
+        setActionNotice(t("bulkTaxDone", { count: res.data.updated }));
+        setRowSelection({});
+        setBulkTax("");
+      }
+      // Also after a refusal: it means the list or the codes on screen are out of date.
+      router.refresh();
+    });
+  }
+
   const drawerOpen = openNew || Boolean(openProductId);
 
   function closeDrawer() {
     const next = new URLSearchParams(searchParams.toString());
     next.delete("productId");
     next.delete("new");
+    next.delete("variantOf");
+    next.delete("created");
     router.push(`/catalog?${next.toString()}`);
+  }
+
+  /** Opens the new product in edit mode, where stock can be added. */
+  function openCreated(productId: string, outcome: "saved" | "images_pending") {
+    pushFilters({ new: undefined, variantOf: undefined, productId, created: outcome });
   }
 
   return (
@@ -308,6 +366,7 @@ export function CatalogWorkbench({
             category: String(fd.get("category") ?? ""),
             brand: String(fd.get("brand") ?? ""),
             kind: String(fd.get("kind") ?? "all"),
+            tax: String(fd.get("tax") ?? ""),
             lowStockOnly: fd.get("lowStockOnly") === "on" ? "true" : undefined,
             sort: String(fd.get("sort") ?? "sku"),
             dir: String(fd.get("dir") ?? "asc"),
@@ -366,6 +425,23 @@ export function CatalogWorkbench({
                 {b}
               </option>
             ))}
+          </NativeSelect>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="cat-tax">{t("filterTax")}</Label>
+          {/* Keyed: the banner link changes this filter while the page stays open. */}
+          <NativeSelect key={taxFilterOption} id="cat-tax" name="tax" defaultValue={taxFilterOption} className="min-h-11 tabular-nums">
+            <option value="">{t("filterAny")}</option>
+            <option value="none">{t("taxFilterNone")}</option>
+            <option value="unknown">{t("taxFilterUnknown")}</option>
+            {taxCodes.map((c) => (
+              <option key={c.code} value={`code:${c.code}`}>
+                {t("taxCodeOption", { code: c.code, rate: c.rate })}
+              </option>
+            ))}
+            {taxFilterOption.startsWith("code:") && !taxCodes.some((c) => `code:${c.code}` === taxFilterOption) ? (
+              <option value={taxFilterOption}>{taxFilterOption.slice("code:".length)}</option>
+            ) : null}
           </NativeSelect>
         </div>
         <div className="space-y-1.5">
@@ -435,6 +511,37 @@ export function CatalogWorkbench({
           role="status"
         >
           <span className="text-sm tabular-nums">{t("selectedCount", { count: selectedIds.length })}</span>
+          {canManage && taxCodes.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <NativeSelect
+                aria-label={t("bulkTaxLabel")}
+                value={bulkTax}
+                onChange={(e) => setBulkTax(e.target.value)}
+                disabled={pending}
+                className="min-h-11 w-auto tabular-nums"
+              >
+                <option value="">{t("bulkTaxPick")}</option>
+                <option value="none">
+                  {tax?.defaultRate ? t("taxCodeNone", { rate: tax.defaultRate }) : t("taxCodeNoneNoRate")}
+                </option>
+                {taxCodes.map((c) => (
+                  <option key={c.code} value={`code:${c.code}`}>
+                    {t("taxCodeOption", { code: c.code, rate: c.rate })}
+                  </option>
+                ))}
+              </NativeSelect>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="min-h-11 cursor-pointer"
+                disabled={pending || !bulkTax}
+                onClick={onBulkTax}
+              >
+                {t("bulkTaxApply")}
+              </Button>
+            </div>
+          ) : null}
           {canManage ? (
             <Button
               type="button"
@@ -452,6 +559,7 @@ export function CatalogWorkbench({
       ) : null}
 
       {actionError ? <Alert variant="destructive">{actionError}</Alert> : null}
+      {actionNotice ? <Alert variant="success">{actionNotice}</Alert> : null}
 
       <p className="text-sm text-muted-foreground tabular-nums">
         {t("resultCount", { from: list.total === 0 ? 0 : (list.page - 1) * list.pageSize + 1, to: Math.min(list.page * list.pageSize, list.total), total: list.total })}
@@ -528,7 +636,9 @@ export function CatalogWorkbench({
         canManage={canManage}
         canAdjust={canAdjust}
         canViewCost={canViewCost}
-        taxProfiles={taxProfiles}
+        tax={tax}
+        justCreated={justCreated}
+        onCreated={openCreated}
         pickerProducts={pickerProducts}
         historySlot={historySlot}
         channelsSlot={channelsSlot}

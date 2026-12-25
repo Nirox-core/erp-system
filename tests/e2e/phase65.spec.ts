@@ -66,8 +66,12 @@ test.describe("catalog: multi-image create, category normalisation, bulk CSV", (
       { name: "b.png", mimeType: "image/png", buffer: PNG },
     ]);
     await drawer.getByRole("button", { name: "Save changes" }).click();
-    // Create + sequential image uploads succeed -> the drawer closes itself.
-    await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 120_000 });
+    // Create + sequential image uploads succeed -> the drawer reopens on the saved product and offers stock.
+    await page.waitForURL(/created=saved/, { timeout: 120_000 });
+    await expect(drawer.getByRole("button", { name: "Add stock" })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
 
     await expect
       .poll(

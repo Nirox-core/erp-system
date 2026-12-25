@@ -398,7 +398,9 @@ export type CatalogImportRowErrorCode =
   | "component_is_bundle"
   | "component_not_stockable"
   | "component_deleted"
-  | "component_not_found";
+  | "component_not_found"
+  /** Added by the import action (not SQL): a new SKU names a tax code without a rate. */
+  | "unknown_tax_code";
 
 /** Shape-level bundle_items codes from parseCatalogImport (never sent to SQL). */
 export type CatalogImportBundleShapeCode =

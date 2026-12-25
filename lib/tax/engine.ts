@@ -39,7 +39,7 @@ export const TAX_REGIMES = [
 export type TaxRegime = (typeof TAX_REGIMES)[number];
 
 /** Regimes where the product's tax code picks the rate. The others use regions or groups. */
-const CODE_REGIMES: ReadonlySet<string> = new Set(["IN_GST", "UK_VAT", "EU_VAT", "AE_VAT", "GCC_VAT"]);
+export const CODE_REGIMES: ReadonlySet<string> = new Set(["IN_GST", "UK_VAT", "EU_VAT", "AE_VAT", "GCC_VAT"]);
 export const regimeUsesTaxCodes = (regime: string): boolean => CODE_REGIMES.has(regime);
 
 export type SupplyType = "intra_state" | "inter_state" | "export" | "domestic" | "cross_border";

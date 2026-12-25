@@ -1,10 +1,12 @@
 import { cookies } from "next/headers";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { NextIntlClientProvider } from "next-intl";
 import { getTranslations } from "next-intl/server";
 
 import { AppShell, SIDEBAR_COOKIE } from "@/components/shell/app-shell";
 import { NAV_ITEMS } from "@/components/shell/nav-config";
+import { Alert } from "@/components/ui/alert";
 import { can } from "@/lib/auth/rbac";
 import { getServerSessionContext, hasTenantSession, noWorkspacePath } from "@/lib/auth/server";
 import { accentStyle } from "@/lib/color";
@@ -24,10 +26,11 @@ export default async function DashboardLayout({ children }: { children: React.Re
   if (!hasTenantSession(session)) redirect(noWorkspacePath(session));
 
   const alertsEnabled = can(session.role, "alerts.view");
-  const [shell, cookieStore, tRoles, alertPrefs] = await Promise.all([
-    getShellData(),
+  const [shell, cookieStore, tRoles, tShell, alertPrefs] = await Promise.all([
+    getShellData({ countUnknownTax: true }),
     cookies(),
     getTranslations("roles"),
+    getTranslations("shell"),
     alertsEnabled ? getMyNotificationPreferences() : Promise.resolve(null),
   ]);
   const logoUrl = await signBrandingUrl(session.tenantId, shell.tenant.logoPath);
@@ -71,6 +74,14 @@ export default async function DashboardLayout({ children }: { children: React.Re
       copilotEnabled={can(session.role, "ai.copilot")}
       timeZone={shell.tenant.timezone}
     >
+      {shell.unknownTaxProducts > 0 ? (
+        <Alert className="mx-auto mb-4 flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 border-amber-600/40 text-amber-800 dark:text-amber-300 print:hidden">
+          <span className="tabular-nums">{tShell("unknownTaxBanner", { count: shell.unknownTaxProducts })}</span>
+          <Link href="/catalog?tax=unknown" className="inline-flex min-h-11 items-center font-medium underline underline-offset-2">
+            {tShell("unknownTaxBannerCta")}
+          </Link>
+        </Alert>
+      ) : null}
       {children}
     </AppShell>
     </NextIntlClientProvider>

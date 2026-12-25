@@ -19,6 +19,7 @@ import {
   type BusinessProfileUpdateInput,
   type MyProfileUpdateInput,
 } from "@/lib/tenant/business-profile";
+import { lockTaxCodes } from "@/lib/tax/codes";
 import { normalizeTaxCode, regimeUsesTaxCodes } from "@/lib/tax/engine";
 import { readTaxRates, removedTaxCodes, taxRateFieldErrors, taxRatesUpdateSchema, type TaxRatesUpdateInput } from "@/lib/tax/rates";
 import { validateTaxRegistration } from "@/lib/tenant/tax-registration";
@@ -375,6 +376,8 @@ export async function updateTaxRatesAction(input: TaxRatesUpdateInput): Promise<
   try {
     const updatedAt = await withTenant(async (tx) => {
       await requireRoleLocked(tx, ["tenant_admin"]);
+      // Waits for product saves that are assigning a code; the in-use check below then counts them.
+      await lockTaxCodes(tx, "edit");
       const rows = await tx.execute<TaxRow>(sql`
         select id, tax_regime, country_code, config, updated_at from public.tax_profiles
         where is_default order by created_at limit 1 for no key update

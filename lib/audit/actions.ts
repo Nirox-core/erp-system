@@ -28,6 +28,7 @@ export const AUDIT_ACTIONS = {
   catalogImageAdded: "catalog.image_added",
   catalogImageRemoved: "catalog.image_removed",
   catalogCsvImport: "catalog.csv_import",
+  catalogTaxCodeBulkSet: "catalog.tax_code_bulk_set",
   stockAdjusted: "stock.adjusted",
   stockBucketMoved: "stock.bucket_moved",
   stockTransferDispatched: "stock.transfer_dispatched",

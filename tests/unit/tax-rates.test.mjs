@@ -7,6 +7,7 @@ import {
   needsTaxSetup,
   readTaxRates,
   removedTaxCodes,
+  taxCodeState,
   taxRateFieldErrors,
   taxRatesUpdateSchema,
 } from "../../lib/tax/rates.ts";
@@ -74,4 +75,14 @@ test("setup notice: only when nothing can be charged", () => {
   assert.equal(needsTaxSetup("NONE", {}), false);
   assert.equal(needsTaxSetup("US_SALES_TAX", { rates_by_region: { NY: "8" } }), false);
   assert.equal(needsTaxSetup("US_SALES_TAX", { rates_by_region: {} }), true);
+});
+
+test("a product's code: known ignores capitals, unknown is kept as written, other regimes do not judge it", () => {
+  const table = { usesCodes: true, defaultRate: "18", codes: [{ code: "GST5", rate: "5" }] };
+  assert.deepEqual(taxCodeState(null, table), { kind: "none" });
+  assert.deepEqual(taxCodeState(" gst5", table), { kind: "known", code: "GST5", rate: "5" });
+  assert.deepEqual(taxCodeState("GST12", table), { kind: "unknown", code: "GST12" });
+  assert.deepEqual(taxCodeState("GST12", { ...table, codes: [] }), { kind: "unknown", code: "GST12" });
+  assert.deepEqual(taxCodeState("GST12", { ...table, usesCodes: false }), { kind: "plain", code: "GST12" });
+  assert.deepEqual(taxCodeState("GST12", null), { kind: "plain", code: "GST12" });
 });

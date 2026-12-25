@@ -8,7 +8,7 @@ import { CatalogWorkbench } from "@/components/catalog/catalog-workbench";
 import { ProductChannelsTab } from "@/components/integrations/product-channels-tab";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
-import { CatalogForbiddenError, getProductDetail, listCatalogFacets, listProducts, listTaxProfileOptions } from "@/lib/catalog/queries";
+import { CatalogForbiddenError, getProductDetail, listCatalogFacets, listProducts } from "@/lib/catalog/queries";
 import { productListFiltersSchema } from "@/lib/catalog/schemas";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
@@ -42,6 +42,7 @@ export default async function CatalogPage({ searchParams }: PageProps) {
       category: pickOne(raw.category),
       brand: pickOne(raw.brand),
       kind: pickOne(raw.kind),
+      tax: pickOne(raw.tax) || undefined,
       lowStockOnly: pickOne(raw.lowStockOnly),
       sort: pickOne(raw.sort),
       dir: pickOne(raw.dir),
@@ -75,17 +76,11 @@ export default async function CatalogPage({ searchParams }: PageProps) {
     );
   }
 
-  const [taxProfiles, pickerProducts] = canManage
-    ? await Promise.all([
-        listTaxProfileOptions().catch((err) => {
-          console.error("[catalog] tax profile options failed", err);
-          return [];
-        }),
-        listProducts({ page: 1, pageSize: 100, kind: "simple" }).then((r) =>
-          r.rows.map((p) => ({ id: p.id, sku: p.sku, name: p.name }))
-        ),
-      ])
-    : [[], []];
+  const pickerProducts = canManage
+    ? (await listProducts({ page: 1, pageSize: 100, kind: "simple" })).rows.map((p) => ({ id: p.id, sku: p.sku, name: p.name }))
+    : [];
+  const created = pickOne(raw.created);
+  const justCreated = canManage && detail && (created === "saved" || created === "images_pending") ? created : null;
 
   const historySlot =
     productId && detail ? (
@@ -121,7 +116,7 @@ export default async function CatalogPage({ searchParams }: PageProps) {
         detail={detail}
         openProductId={productId ?? null}
         openNew={openNew}
-        taxProfiles={taxProfiles}
+        justCreated={justCreated}
         pickerProducts={pickerProducts}
         historySlot={historySlot}
         channelsSlot={channelsSlot}

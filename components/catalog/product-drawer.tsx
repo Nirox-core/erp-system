@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
+import { Loader2, PackagePlus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
@@ -38,9 +38,9 @@ import { StockAdjustSheet } from "@/components/inventory/stock-adjust-sheet";
 import type { CatalogMeta, ProductDetailDTO, StockLevelDTO } from "@/lib/catalog/dto";
 import { fromCm, fromKg, toCm, toKg } from "@/lib/catalog/units";
 import { formatMoney, formatNumber } from "@/lib/format";
+import { taxCodeState, type TaxCodeTable } from "@/lib/tax/rates";
 import { cn } from "@/lib/utils";
 
-type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean };
 type PickerProduct = { id: string; sku: string; name: string };
 
 type BundleLine = { componentProductId: string; quantity: string };
@@ -53,7 +53,9 @@ export function ProductDrawer({
   canManage,
   canAdjust,
   canViewCost,
-  taxProfiles,
+  tax,
+  justCreated,
+  onCreated,
   pickerProducts,
   historySlot,
   channelsSlot,
@@ -70,7 +72,11 @@ export function ProductDrawer({
   /** inventory.adjust: shows per-location Adjust on the Inventory tab (first stock for a new SKU). */
   canAdjust: boolean;
   canViewCost: boolean;
-  taxProfiles: TaxOption[];
+  /** The workspace's tax codes and rates; null without a default tax profile. */
+  tax: TaxCodeTable | null;
+  /** The product was created a moment ago in this drawer: confirm it and offer its first stock. */
+  justCreated: "saved" | "images_pending" | null;
+  onCreated: (productId: string, outcome: "saved" | "images_pending") => void;
   pickerProducts: PickerProduct[];
   historySlot: React.ReactNode;
   channelsSlot: React.ReactNode | null;
@@ -88,7 +94,11 @@ export function ProductDrawer({
   const showChannels = channelsSlot !== null && mode === "edit";
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(
+    justCreated === "saved" ? tCommon("saved") : justCreated === "images_pending" ? t("productSavedImagesPending") : null
+  );
+  /** Created and opening in edit mode: a second Save here would only try to create it again. */
+  const [leaving, setLeaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [displayWeightUnit, setDisplayWeightUnit] = useState<"kg" | "lb">(meta.weightUnit);
   const [displayDimUnit, setDisplayDimUnit] = useState<"cm" | "in">(meta.dimensionUnit);
@@ -211,6 +221,16 @@ export function ProductDrawer({
 
   const product = detail?.product;
 
+  // The version the form was filled from, not the refreshed prop: the form keeps unsaved text while the
+  // page re-reads data, so a newer version must be refused as stale instead of overwritten.
+  const loadedUpdatedAt = useRef(product?.updatedAt ?? "");
+
+  const storedTax = taxCodeState(product?.taxCode ?? null, tax);
+  const [taxCode, setTaxCode] = useState(storedTax.kind === "none" ? "" : storedTax.code);
+  /** An old code without a rate (or any code where codes are not used) is not in the list: offer it as it is. */
+  const extraTaxCode = storedTax.kind === "unknown" || storedTax.kind === "plain" ? storedTax.code : null;
+  const keepsUnknownTax = storedTax.kind === "unknown" && taxCode === storedTax.code;
+
   const weightDisplay = useMemo(() => {
     if (!product?.weightKg) return "";
     return fromKg(product.weightKg, displayWeightUnit);
@@ -238,6 +258,12 @@ export function ProductDrawer({
     }
     setDisplayWeightUnit((u) => (u === "kg" ? "lb" : "kg"));
     setDisplayDimUnit((u) => (u === "cm" ? "in" : "cm"));
+  }
+
+  async function saveEdits(input: Parameters<typeof updateProductAction>[0]) {
+    const result = await updateProductAction(input);
+    if (result.ok) loadedUpdatedAt.current = result.data.updatedAt;
+    return result;
   }
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -274,8 +300,9 @@ export function ProductDrawer({
       height: String(fd.get("height") ?? "") || null,
       dimensionUnit: displayDimUnit,
       hsnSac: String(fd.get("hsnSac") ?? "") || null,
-      taxCode: String(fd.get("taxCode") ?? "") || null,
-      taxProfileId: String(fd.get("taxProfileId") ?? "") || null,
+      taxCode: taxCode || null,
+      // Not shown (sales use the workspace's default profile); the stored value is kept.
+      taxProfileId: product?.taxProfileId ?? null,
       reorderPoint: Number(fd.get("reorderPoint") ?? 0),
       variantOf: String(fd.get("variantOf") ?? "") || variantParentId || null,
       variantAttributes: Object.fromEntries(
@@ -292,27 +319,15 @@ export function ProductDrawer({
         mode === "create"
           ? await createProductAction(payload)
           : product
-            ? await updateProductAction({
-                ...payload,
-                productId: product.id,
-                expectedUpdatedAt: product.updatedAt,
-              })
+            ? await saveEdits({ ...payload, productId: product.id, expectedUpdatedAt: loadedUpdatedAt.current })
             : { ok: false as const, error: "not_found" as const };
 
       if (result.ok) {
         if (mode === "create" && "data" in result && result.data?.productId) {
           const productId = result.data.productId;
+          setLeaving(true);
           const uploadsOk = await uploadQueuedForProduct(productId, pendingImages);
-          router.refresh();
-          if (!uploadsOk) {
-            const next = new URLSearchParams();
-            next.set("productId", productId);
-            router.push(`/catalog?${next.toString()}`);
-            setSuccess(t("productSavedImagesPending"));
-            return;
-          }
-          setSuccess(tCommon("saved"));
-          onClose();
+          onCreated(productId, uploadsOk ? "saved" : "images_pending");
           return;
         }
         if (mode === "edit" && product && pendingImages.length > 0) {
@@ -375,31 +390,50 @@ export function ProductDrawer({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="flex shrink-0 gap-1 border-b px-4 py-2" role="tablist" aria-label={t("productTabs")}>
-          {(["details", "inventory", ...(showChannels ? (["channels"] as const) : []), "history"] as const).map((id) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              className={cn(
-                "min-h-11 flex-1 cursor-pointer rounded-md border px-2 text-sm font-medium",
-                tab === id ? "border-border bg-muted" : "border-transparent text-muted-foreground"
-              )}
-              onClick={() => setTab(id)}
-            >
-              {t(`tab_${id}`)}
-            </button>
-          ))}
-        </div>
+        {/* A new product has only its details: stock, channels and history start after it is saved. */}
+        {mode === "edit" ? (
+          <div className="flex shrink-0 gap-1 border-b px-4 py-2" role="tablist" aria-label={t("productTabs")}>
+            {(["details", "inventory", ...(showChannels ? (["channels"] as const) : []), "history"] as const).map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={`pd-tab-${id}`}
+                aria-controls="pd-panel"
+                aria-selected={tab === id}
+                className={cn(
+                  "min-h-11 flex-1 cursor-pointer rounded-md border px-2 text-sm font-medium",
+                  tab === id ? "border-border bg-muted" : "border-transparent text-muted-foreground"
+                )}
+                onClick={() => setTab(id)}
+              >
+                {t(`tab_${id}`)}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+        <div
+          className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
+          {...(mode === "edit" ? { id: "pd-panel", role: "tabpanel", "aria-labelledby": `pd-tab-${tab}` } : {})}
+        >
           {error ? <Alert variant="destructive" className="mb-3">{error}</Alert> : null}
-          {success ? <Alert variant="success" className="mb-3">{success}</Alert> : null}
+          {success ? (
+            <Alert variant="success" className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span>{success}</span>
+              {justCreated && canAdjustHere && tab !== "inventory" ? (
+                <Button type="button" className="min-h-11 cursor-pointer" onClick={() => setTab("inventory")}>
+                  <PackagePlus className="size-4" aria-hidden="true" />
+                  {t("addStock")}
+                </Button>
+              ) : null}
+            </Alert>
+          ) : null}
 
-          {tab === "details" ? (
+          {/* Hidden, not unmounted, on the other tabs, so typed but unsaved edits are kept. */}
+          <div hidden={tab !== "details"}>
             <form onSubmit={onSubmit} className="space-y-4" noValidate>
-              <fieldset disabled={readOnly || pending} className="space-y-4">
+              <fieldset disabled={readOnly || pending || leaving} className="space-y-4">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label htmlFor="pf-sku">{t("fieldSku")}</Label>
@@ -569,20 +603,45 @@ export function ProductDrawer({
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="pf-tax-code">{t("fieldTaxCode")}</Label>
-                    <Input id="pf-tax-code" name="taxCode" defaultValue={product?.taxCode ?? ""} className="min-h-11" />
+                    <NativeSelect
+                      id="pf-tax-code"
+                      value={taxCode}
+                      onChange={(e) => setTaxCode(e.target.value)}
+                      className="min-h-11 tabular-nums"
+                      aria-invalid={Boolean(fieldErrors.taxCode) || undefined}
+                      aria-describedby={cn(
+                        fieldErrors.taxCode && "pf-tax-code-error",
+                        keepsUnknownTax && "pf-tax-code-warning"
+                      ) || undefined}
+                    >
+                      <option value="">
+                        {tax?.defaultRate ? t("taxCodeNone", { rate: tax.defaultRate }) : t("taxCodeNoneNoRate")}
+                      </option>
+                      {extraTaxCode !== null ? (
+                        <option value={extraTaxCode}>
+                          {storedTax.kind === "unknown" ? t("taxCodeUnknownOption", { code: extraTaxCode }) : extraTaxCode}
+                        </option>
+                      ) : null}
+                      {(tax?.usesCodes ? tax.codes : []).map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {t("taxCodeOption", { code: c.code, rate: c.rate })}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                    <FieldError
+                      id="pf-tax-code-error"
+                      messages={fieldErrors.taxCode ? [t("taxCodeRejected")] : undefined}
+                    />
                   </div>
-                  {taxProfiles.length > 0 ? (
-                    <div className="space-y-1.5 sm:col-span-2">
-                      <Label htmlFor="pf-tax-profile">{t("fieldTaxProfile")}</Label>
-                      <NativeSelect id="pf-tax-profile" name="taxProfileId" defaultValue={product?.taxProfileId ?? ""} className="min-h-11">
-                        <option value="">{tCommon("optional")}</option>
-                        {taxProfiles.map((tp) => (
-                          <option key={tp.id} value={tp.id}>
-                            {tp.name} ({tp.taxRegime})
-                          </option>
-                        ))}
-                      </NativeSelect>
-                    </div>
+                  {keepsUnknownTax ? (
+                    <p
+                      id="pf-tax-code-warning"
+                      className="rounded-md border border-amber-600/40 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 sm:col-span-2"
+                    >
+                      {tax?.defaultRate
+                        ? t("taxCodeUnknownWarning", { code: taxCode, rate: tax.defaultRate })
+                        : t("taxCodeUnknownWarningNoRate", { code: taxCode })}
+                    </p>
                   ) : null}
                 </div>
 
@@ -758,16 +817,16 @@ export function ProductDrawer({
                   <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={onClose}>
                     {tCommon("cancel")}
                   </Button>
-                  <Button type="submit" className="min-h-11 cursor-pointer" disabled={pending}>
-                    {pending ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
-                    {pending ? tCommon("saving") : tCommon("save")}
+                  <Button type="submit" className="min-h-11 cursor-pointer" disabled={pending || leaving}>
+                    {pending || leaving ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+                    {pending || leaving ? tCommon("saving") : tCommon("save")}
                   </Button>
                 </div>
               ) : (
                 <p className="text-sm text-muted-foreground">{t("readOnlyProduct")}</p>
               )}
             </form>
-          ) : null}
+          </div>
 
           {tab === "inventory" && product ? (
             <div className="space-y-3">
@@ -867,7 +926,7 @@ export function ProductDrawer({
           ) : null}
 
           {tab === "channels" ? channelsSlot : null}
-          {tab === "history" ? historySlot ?? <p className="text-sm text-muted-foreground">{t("historyAfterSave")}</p> : null}
+          {tab === "history" ? historySlot : null}
         </div>
       </SheetContent>
       <StockAdjustSheet open={adjustRow !== null} row={adjustRow} onClose={() => setAdjustRow(null)} />
