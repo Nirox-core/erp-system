@@ -10,8 +10,10 @@ import { buildZip, crc32, safeZipName } from "../../lib/exports/zip.ts";
 import { parseUnits, sumUnits } from "../../lib/money/decimal.ts";
 import {
   formatDocumentNumber,
+  keepsSavedOverrides,
   priceDocument,
   PricingError,
+  taxNotesForAudit,
   validateSplitPayments,
 } from "../../lib/orders/pricing-core.ts";
 
@@ -469,4 +471,55 @@ test("sandbox invoices and credit notes: PDF bytes, amounts left to the ERP", as
   assert.ok(looksLikePdf(inv.data[0].pdf) && looksLikePdf(cn.data[0].pdf));
   const fulfil = await adapter.updateFulfillment({ externalOrderId: "O-1", trackingNumber: "" });
   assert.equal(fulfil.ok, false);
+});
+
+// ---------------------------------------------------------------------------
+// Tax codes on document lines
+// ---------------------------------------------------------------------------
+const TAX_LINE = { productId: "p1", quantity: "1", unitPrice: undefined, discount: undefined, taxCode: null, taxReason: null };
+const priceTax = (overrides, lines, code = null) =>
+  priceDocument({
+    profile: IN_PROFILE, context: CTX, products: new Map([["p1", { ...P1, taxCode: code }]]), allowPriceOverride: false, allowTaxOverride: true, ...overrides, lines,
+  });
+const pricingCode = (fn) => {
+  try {
+    fn();
+    return "no error";
+  } catch (err) {
+    assert.ok(err instanceof PricingError, String(err));
+    return err.code;
+  }
+};
+
+test("tax lines: own code, fallback and override each say how they were taxed", () => {
+  const own = priceTax({}, [TAX_LINE], "gst5").lines[0];
+  assert.deepEqual([own.tax_code, own.tax_rate, own.tax_note], ["GST5", "5", null], "spelled as in the table");
+  const plain = priceTax({}, [TAX_LINE]).lines[0];
+  assert.deepEqual([plain.tax_code, plain.tax_rate, plain.tax_note], [null, "18", null]);
+  const doc = priceTax({}, [TAX_LINE, { ...TAX_LINE, taxCode: "gst5", taxReason: "Agreed" }], "OLDVAT");
+  assert.deepEqual([doc.lines[0].tax_code, doc.lines[0].tax_rate, doc.lines[0].tax_note], ["OLDVAT", "18", { kind: "fallback" }]);
+  assert.deepEqual([doc.lines[1].tax_code, doc.lines[1].tax_rate, doc.lines[1].tax_note], ["GST5", "5", { kind: "override", reason: "Agreed" }]);
+  assert.deepEqual(taxNotesForAudit(doc.lines), [
+    { line_no: 1, kind: "fallback", tax_code: "OLDVAT", tax_rate: "18" },
+    { line_no: 2, kind: "override", tax_code: "GST5", tax_rate: "5", reason: "Agreed" },
+  ]);
+  assert.deepEqual(taxNotesForAudit(priceTax({}, [TAX_LINE], "GST5").lines), []);
+  // An export charges nothing, so an unknown code is no problem there.
+  assert.equal(priceTax({ context: { currency: "INR", buyerCountry: "US" } }, [TAX_LINE], "OLDVAT").lines[0].tax_note, null);
+});
+
+test("tax overrides need permission, a reason and a configured code", () => {
+  const change = { ...TAX_LINE, taxCode: "GST5", taxReason: "Agreed" };
+  assert.equal(pricingCode(() => priceTax({ allowTaxOverride: false }, [change])), "tax_override");
+  assert.equal(pricingCode(() => priceTax({}, [{ ...change, taxReason: null }])), "tax_override");
+  assert.equal(pricingCode(() => priceTax({}, [{ ...change, taxCode: "GST99" }])), "tax_code_unknown");
+  assert.equal(pricingCode(() => priceTax({}, [{ ...change, taxCode: "constructor" }])), "tax_code_unknown");
+});
+
+test("a sales rep keeps saved overrides but cannot add, change or copy one", () => {
+  const saved = [{ productId: "p1", taxCode: "GST5", reason: "Agreed" }];
+  assert.equal(keepsSavedOverrides([], saved), true);
+  assert.equal(keepsSavedOverrides([{ productId: "p1", taxCode: "gst5", reason: "Agreed" }], saved), true);
+  for (const patch of [{ productId: "p2" }, { taxCode: "GST12" }, { reason: "Mine" }]) assert.equal(keepsSavedOverrides([{ ...saved[0], ...patch }], saved), false);
+  assert.equal(keepsSavedOverrides([saved[0], saved[0]], saved), false);
 });

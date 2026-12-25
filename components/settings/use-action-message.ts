@@ -12,8 +12,12 @@ const KNOWN_DETAILS = [
   "listing_busy",
   "no_tracking_link",
   "nothing_to_refund",
+  "order_invoiced",
   "session_closed",
   "session_currency",
+  "tax_override",
+  "tax_unchanged",
+  "unknown_tax_code",
 ] as const;
 const isKnownDetail = (detail: string | null | undefined): detail is (typeof KNOWN_DETAILS)[number] =>
   (KNOWN_DETAILS as readonly string[]).includes(detail ?? "");

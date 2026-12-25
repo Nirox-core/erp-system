@@ -30,6 +30,7 @@ import { useActionErrorToast } from "@/components/ui/toaster";
 import type { QuoteDetail, QuoteListItem, QuoteSettingsDto } from "@/lib/crm/dto";
 import { QUOTE_STATUSES } from "@/lib/crm/schemas";
 import { formatDateTime, formatMoney } from "@/lib/format";
+import type { TaxCodeTable } from "@/lib/tax/rates";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import type { B2bAccountDto } from "@/lib/orders/dto";
 
@@ -81,6 +82,7 @@ export function QuotationsWorkbench({
   canApprove,
   canConvert,
   canAssign,
+  canOverrideTax,
   canSettings,
   historySlot,
 }: {
@@ -99,7 +101,7 @@ export function QuotationsWorkbench({
   accounts: B2bAccountDto[];
   priceLists: { id: string; name: string; currency: string }[];
   warehouses: WarehouseDTO[];
-  taxProfiles: { id: string; name: string }[];
+  taxProfiles: { id: string; name: string; isDefault: boolean; taxCodes: TaxCodeTable }[];
   assignees: { userId: string; name: string }[];
   settings: QuoteSettingsDto;
   baseCurrency: string | null;
@@ -108,6 +110,7 @@ export function QuotationsWorkbench({
   canApprove: boolean;
   canConvert: boolean;
   canAssign: boolean;
+  canOverrideTax: boolean;
   canSettings: boolean;
   historySlot: React.ReactNode;
 }) {
@@ -294,6 +297,7 @@ export function QuotationsWorkbench({
           canApprove={canApprove}
           canConvert={canConvert}
           canAssign={canAssign}
+          canOverrideTax={canOverrideTax}
           issuedLink={issuedLink}
           onIssued={(path) => { if (quote) setIssued({ id: quote.id, revision: quote.revision, path }); }}
           onBanner={setBanner}

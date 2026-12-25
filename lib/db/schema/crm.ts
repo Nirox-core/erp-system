@@ -125,6 +125,7 @@ export const quotationItems = pgTable("quotation_items", {
   taxableValue: numeric("taxable_value", { precision: 14, scale: 4 }).notNull(),
   taxRate: numeric("tax_rate", { precision: 7, scale: 4 }).notNull(),
   taxComponents: jsonb("tax_components").notNull(),
+  taxCode: text("tax_code"),
 });
 
 export const quotationRevisions = pgTable("quotation_revisions", {
@@ -203,6 +204,7 @@ export const quotations = pgTable("quotations", {
   convertedKind: text("converted_kind"),
   convertedInvoiceId: uuid("converted_invoice_id"),
   convertedAt: ts("converted_at"),
+  supplyType: text("supply_type"),
 });
 
 export const quoteSettings = pgTable("quote_settings", {

@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { idempotencyKeySchema, moneySchema, quantitySchema } from "@/lib/catalog/schemas";
 import { ACCOUNTING_EXPORT_KINDS } from "@/lib/exports/kinds";
+import { TAX_CODE_PATTERN } from "@/lib/tax/rates";
 
 export const ORDER_STATUSES = [
   "pending",
@@ -97,6 +98,8 @@ export const customerSchema = z
   })
   .prefault({});
 
+export const taxReasonSchema = z.string().trim().min(3, "reason_too_short").max(300);
+
 /** A document line as entered. Unit price is optional: the catalog price is used when omitted. */
 export const documentLineSchema = z
   .object({
@@ -107,10 +110,14 @@ export const documentLineSchema = z
     discount: moneySchema.optional(),
     hsnSac: nullable(z.string().trim().regex(/^[0-9]{2,8}$/, "invalid_hsn_sac")),
     uom: z.string().trim().toLowerCase().regex(/^[a-z]{1,10}$/).optional(),
-    /** Custom (non-catalog) lines only: tax code from the tenant's tax profile table. */
-    taxCode: nullable(z.string().trim().regex(/^[A-Za-z0-9._ -]{1,40}$/)),
+    /** Tax override: another code from the tenant's table, with the reason. Never a rate. */
+    taxCode: nullable(z.string().trim().regex(TAX_CODE_PATTERN)),
+    taxReason: nullable(taxReasonSchema),
   })
   .superRefine((line, ctx) => {
+    if ((line.taxCode === null) !== (line.taxReason === null)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [line.taxCode ? "taxReason" : "taxCode"], message: "required" });
+    }
     if (!line.productId && !line.description) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["description"], message: "required" });
     }
@@ -181,6 +188,22 @@ export const orderTransitionSchema = z
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["returnCondition"], message: "required" });
     }
   });
+
+/** Changes the tax of one line of an order without an issued invoice. The rate comes from the tax profile. */
+export const orderLineTaxSchema = z.object({
+  orderId: uuid,
+  lineNo: z.number().int().min(1).max(500),
+  taxCode: z.string().trim().regex(TAX_CODE_PATTERN),
+  reason: taxReasonSchema,
+  expectedUpdatedAt: iso,
+  idempotencyKey: idempotencyKeySchema,
+});
+
+/** Only the notes that were on screen are marked, so one added meanwhile stays on the list. */
+export const orderTaxCheckedSchema = z.object({
+  orderId: uuid,
+  noteIds: z.array(uuid).min(1).max(500),
+});
 
 // ---------------------------------------------------------------------------
 // POS

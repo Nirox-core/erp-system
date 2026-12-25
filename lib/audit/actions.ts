@@ -57,6 +57,8 @@ export const AUDIT_ACTIONS = {
   orderCreated: "order.created",
   orderStatusChanged: "order.status_changed",
   orderCancelled: "order.cancelled",
+  orderTaxOverridden: "order.tax_overridden",
+  orderTaxChecked: "order.tax_checked",
   orderSyncQueued: "order.sync_queued",
   posCheckout: "pos.checkout",
   posSessionOpened: "pos.session_opened",

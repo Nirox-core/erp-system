@@ -128,7 +128,7 @@ export default async function QuotationsPage({
         accounts={accounts}
         priceLists={priceLists.lists.filter((listItem) => listItem.isActive).map((listItem) => ({ id: listItem.id, name: listItem.name, currency: listItem.currency }))}
         warehouses={warehouses}
-        taxProfiles={taxProfiles.map((profile) => ({ id: profile.id, name: profile.name }))}
+        taxProfiles={taxProfiles.map((profile) => ({ id: profile.id, name: profile.name, isDefault: profile.isDefault, taxCodes: profile.taxCodes }))}
         assignees={assignees.map((person) => ({ userId: person.userId, name: person.name }))}
         settings={settings}
         baseCurrency={shell.tenant.baseCurrency}
@@ -137,6 +137,7 @@ export default async function QuotationsPage({
         canApprove={can(session.role, "quotes.approve_margin")}
         canConvert={can(session.role, "quotes.convert")}
         canAssign={canAssign}
+        canOverrideTax={can(session.role, "tax.override")}
         canSettings={can(session.role, "quotes.settings")}
         historySlot={history}
       />

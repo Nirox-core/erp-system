@@ -142,6 +142,7 @@ export const orders = pgTable("orders", {
   deliveredAt: ts("delivered_at"),
   cancelledAt: ts("cancelled_at"),
   returnedAt: ts("returned_at"),
+  supplyType: text("supply_type"),
 });
 
 export const orderItems = pgTable("order_items", {
@@ -169,6 +170,26 @@ export const orderItems = pgTable("order_items", {
   returnedQty: numeric("returned_qty", { precision: 14, scale: 4 }).notNull(),
   createdAt: ts("created_at").notNull(),
   updatedAt: ts("updated_at").notNull(),
+  taxCode: text("tax_code"),
+});
+
+/** Why a line's tax is not simply its product's code. Append-only: only the review columns change, once. */
+export const documentTaxNotes = pgTable("document_tax_notes", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  /** Exactly one of order / quotation is set. */
+  orderId: uuid("order_id"),
+  quotationId: uuid("quotation_id"),
+  lineNo: integer("line_no").notNull(),
+  productId: uuid("product_id"),
+  kind: text("kind").$type<"fallback" | "override">().notNull(),
+  taxCode: text("tax_code").notNull(),
+  rateUsed: numeric("rate_used", { precision: 8, scale: 4 }).notNull(),
+  reason: text("reason"),
+  createdBy: uuid("created_by"),
+  createdAt: ts("created_at").notNull(),
+  reviewedBy: uuid("reviewed_by"),
+  reviewedAt: ts("reviewed_at"),
 });
 
 export const invoices = pgTable("invoices", {
@@ -247,6 +268,7 @@ export const invoiceItems = pgTable("invoice_items", {
   taxRate: numeric("tax_rate", { precision: 7, scale: 4 }).notNull(),
   taxComponents: jsonb("tax_components").notNull(),
   creditedQty: numeric("credited_qty", { precision: 14, scale: 4 }).notNull(),
+  taxCode: text("tax_code"),
 });
 
 export const creditNotes = pgTable("credit_notes", {

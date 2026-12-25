@@ -497,6 +497,9 @@ type QuoteItemRow = {
   tax_amount: string;
   tax_components: { code?: unknown; rate?: unknown; amount?: unknown }[] | null;
   line_total: string;
+  tax_code: string | null;
+  note_kind: "fallback" | "override" | null;
+  note_reason: string | null;
 };
 
 const toQuoteLine = (r: QuoteItemRow): QuoteLineDto => ({
@@ -522,6 +525,8 @@ const toQuoteLine = (r: QuoteItemRow): QuoteLineDto => ({
     amount: String(c.amount ?? "0"),
   })),
   lineTotal: r.line_total,
+  taxCode: r.tax_code,
+  taxNote: r.note_kind ? { kind: r.note_kind, reason: r.note_reason } : null,
 });
 
 /** Full quote for one role. Cost / margin keys exist only in the admin / operations_manager shape. */
@@ -540,11 +545,14 @@ export async function loadQuotation(tx: DbTx, id: string, role: MembershipRole):
   const r = rows[0];
   if (!r) return null;
   const items = await tx.execute<QuoteItemRow>(sql`
-    select id, line_no, product_id, sku, description, hsn_sac, uom, quantity::text as quantity, mrp::text as mrp,
-      list_unit_price::text as list_unit_price, price_source, buyer_unit_price::text as buyer_unit_price,
-      discount::text as discount, taxable_value::text as taxable_value, tax_rate::text as tax_rate,
-      tax_amount::text as tax_amount, tax_components, line_total::text as line_total
-    from public.quotation_items where quotation_id = ${id}::uuid order by line_no
+    select i.id, i.line_no, i.product_id, i.sku, i.description, i.hsn_sac, i.uom, i.quantity::text as quantity, i.mrp::text as mrp,
+      i.list_unit_price::text as list_unit_price, i.price_source, i.buyer_unit_price::text as buyer_unit_price,
+      i.discount::text as discount, i.taxable_value::text as taxable_value, i.tax_rate::text as tax_rate,
+      i.tax_amount::text as tax_amount, i.tax_components, i.line_total::text as line_total, i.tax_code,
+      n.kind as note_kind, n.reason as note_reason
+    from public.quotation_items i
+    left join public.document_tax_notes n on n.tenant_id = i.tenant_id and n.quotation_id = i.quotation_id and n.line_no = i.line_no
+    where i.quotation_id = ${id}::uuid order by i.line_no
   `);
   const breakdown = await tx.execute<{ code: string; rate: string; taxable_value: string; amount: string }>(sql`
     select c->>'code' as code, c->>'rate' as rate, sum(i.taxable_value)::text as taxable_value, sum((c->>'amount')::numeric)::text as amount

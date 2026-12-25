@@ -25,6 +25,7 @@ const filtersSchema = z.object({
   channel: z.enum(ORDER_CHANNELS).optional(),
   paymentType: z.enum(PAYMENT_TYPES).optional(),
   sla: z.enum(["due_soon", "overdue"]).optional(),
+  tax: z.enum(["check"]).optional(),
   q: z.string().trim().max(200).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
@@ -52,6 +53,7 @@ export default async function OrdersPage({
       channel: optional(raw.channel),
       paymentType: optional(raw.paymentType),
       sla: optional(raw.sla),
+      tax: optional(raw.tax),
       q: optional(raw.q),
       page: optional(raw.page),
       pageSize: optional(raw.pageSize),
@@ -117,6 +119,7 @@ export default async function OrdersPage({
         canFulfil={can(session.role, "orders.fulfil")}
         canDocuments={can(session.role, "orders.documents")}
         canViewMoney={can(session.role, "orders.view_money")}
+        canOverrideTax={can(session.role, "tax.override")}
         canLogisticsView={canLogisticsView}
         canLogisticsDispatch={canLogisticsDispatch}
         canManageShippingMode={canManageShippingMode}

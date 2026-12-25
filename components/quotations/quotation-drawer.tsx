@@ -17,6 +17,14 @@ import {
 } from "@/app/(dashboard)/quotations/actions";
 import { AddressFields, readAddress } from "@/components/commerce/address-fields";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
+import {
+  LineTax,
+  LineTaxOverride,
+  NO_TAX_CHOICE,
+  taxChoiceIncomplete,
+  taxChoicePayload,
+  type TaxChoice,
+} from "@/components/commerce/line-tax";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
@@ -36,6 +44,7 @@ import type { ActionFailure } from "@/lib/db/errors";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
 import type { AddressDto, B2bAccountDto } from "@/lib/orders/dto";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
+import type { TaxCodeTable } from "@/lib/tax/rates";
 
 type DraftLine = {
   key: string;
@@ -47,10 +56,10 @@ type DraftLine = {
   discount: string;
   available: string | null;
   uom: string;
-};
+} & TaxChoice;
 
 type LeadOption = { id: string; title: string; companyName: string | null; priceListId: string | null };
-type TaxOption = { id: string; name: string };
+type TaxOption = { id: string; name: string; isDefault: boolean; taxCodes: TaxCodeTable };
 type ListOption = { id: string; name: string; currency: string };
 type Assignee = { userId: string; name: string };
 
@@ -69,6 +78,7 @@ function linesFrom(quote: QuoteDetail | null): DraftLine[] {
     discount: /^0+(\.0+)?$/.test(line.discount) ? "" : line.discount,
     available: null,
     uom: line.uom,
+    ...(line.taxNote?.kind === "override" ? { taxCode: line.taxCode ?? "", taxReason: line.taxNote.reason ?? "" } : NO_TAX_CHOICE),
   }));
 }
 
@@ -97,6 +107,7 @@ export function QuotationDrawer({
   canApprove,
   canConvert,
   canAssign,
+  canOverrideTax,
   issuedLink,
   onIssued,
   onBanner,
@@ -120,6 +131,7 @@ export function QuotationDrawer({
   canApprove: boolean;
   canConvert: boolean;
   canAssign: boolean;
+  canOverrideTax: boolean;
   issuedLink: string | null;
   onIssued: (path: string) => void;
   onBanner: (message: string) => void;
@@ -130,6 +142,7 @@ export function QuotationDrawer({
 }) {
   const t = useTranslations("quotations");
   const tCrm = useTranslations("crm");
+  const tTax = useTranslations("lineTax");
   const tCommon = useTranslations("common");
   const locale = useLocale();
   const router = useRouter();
@@ -183,6 +196,8 @@ export function QuotationDrawer({
 
   const currencyCode = /^[A-Za-z]{3}$/.test(currency) ? currency.toUpperCase() : "";
   const account = accounts.find((item) => item.id === accountId);
+  const taxCodes = taxProfiles.find((p) => (taxProfileId ? p.id === taxProfileId : p.isDefault))?.taxCodes;
+  const taxIncomplete = lines.some(taxChoiceIncomplete);
   const documentCurrency = currencyCode || account?.currency || baseCurrency || "";
   const locked = !canManage || quote?.status === "converted" || quote?.status === "cancelled";
   const needsRevise = quote != null && ["sent", "revision_requested", "accepted"].includes(quote.status);
@@ -275,6 +290,7 @@ export function QuotationDrawer({
         ...(line.unitPrice.trim() ? { unitPrice: line.unitPrice.trim() } : {}),
         ...(line.discount.trim() && !/^0+(\.0+)?$/.test(line.discount.trim()) ? { discount: line.discount.trim() } : {}),
         uom: line.uom || undefined,
+        ...taxChoicePayload(line),
       })),
     };
   }
@@ -303,7 +319,7 @@ export function QuotationDrawer({
 
   useEffect(() => {
     // A read-only quote shows its saved figures: re-pricing it would use today's rates and tax.
-    if (locked || lines.length === 0 || lines.some((line) => !qtyOk(line.quantity) || (!line.productId && !line.unitPrice.trim()))) {
+    if (locked || lines.length === 0 || taxIncomplete || lines.some((line) => !qtyOk(line.quantity) || (!line.productId && !line.unitPrice.trim()))) {
       previewSeq.current += 1;
       setPreview(null);
       return;
@@ -311,7 +327,7 @@ export function QuotationDrawer({
     const seq = ++previewSeq.current;
     const timer = setTimeout(() => {
       startPreview(async () => {
-        const result = await previewQuotationAction(payload());
+        const result = await previewQuotationAction({ ...payload(), quotationId: quote?.id });
         if (seq !== previewSeq.current) return;
         if (!result.ok) {
           setError(message(result));
@@ -356,6 +372,7 @@ export function QuotationDrawer({
         discount: "",
         available: hit.available,
         uom: hit.uom || "ea",
+        ...NO_TAX_CHOICE,
       },
     ]);
   }
@@ -489,7 +506,11 @@ export function QuotationDrawer({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="q-tax">{t("taxProfile")}</Label>
-                <NativeSelect id="q-tax" className="min-h-11" value={taxProfileId} onChange={(event) => setTaxProfileId(event.target.value)}>
+                <NativeSelect id="q-tax" className="min-h-11" value={taxProfileId} onChange={(event) => {
+                  setTaxProfileId(event.target.value);
+                  // Codes belong to one tax profile.
+                  setLines((current) => current.map((line) => ({ ...line, ...NO_TAX_CHOICE })));
+                }}>
                   <option value="">{t("none")}</option>
                   {taxProfiles.map((profile) => (
                     <option key={profile.id} value={profile.id}>
@@ -539,7 +560,7 @@ export function QuotationDrawer({
                     setDirty(true);
                     setLines((current) => [
                       ...current,
-                      { key: crypto.randomUUID(), productId: null, sku: null, description: "", quantity: "1", unitPrice: "", discount: "", available: null, uom: "ea" },
+                      { key: crypto.randomUUID(), productId: null, sku: null, description: "", quantity: "1", unitPrice: "", discount: "", available: null, uom: "ea", ...NO_TAX_CHOICE },
                     ]);
                   }}
                 >
@@ -550,6 +571,7 @@ export function QuotationDrawer({
             <ul className="space-y-3">
               {lines.map((line, index) => {
                 const resolved = live ? live.lines[index] : quote && !dirty ? quote.lines[index] : undefined;
+                const taxFallback = resolved ? ("taxNote" in resolved ? resolved.taxNote?.kind === "fallback" : resolved.taxFallback) : false;
                 const available = preview?.lines[index] ? preview.lines[index]!.available : line.available;
                 const savedLine = savedStaff && lines.length === savedStaff.lines.length ? savedStaff.lines[index] : undefined;
                 const cost = liveMargin ? (liveMargin.lines[index] ?? null) : savedLine ? { costPrice: savedLine.costPrice, marginPct: savedLine.marginPct } : null;
@@ -591,6 +613,24 @@ export function QuotationDrawer({
                       <p className="text-sm tabular-nums text-muted-foreground">
                         {t("resolved")}: {formatMoney(resolved.unitPrice, totals?.currency, locale)} · {formatMoney(resolved.lineTotal, totals?.currency, locale)}
                       </p>
+                    ) : null}
+                    {resolved ? (
+                      <LineTax code={resolved.taxCode} rate={resolved.taxRate} fallback={taxFallback}>
+                        {/* Managers see the reason in the field below. */}
+                        {line.taxCode && (locked || !canOverrideTax) ? <span className="block text-xs">{tTax("changed", { reason: line.taxReason })}</span> : null}
+                      </LineTax>
+                    ) : null}
+                    {!locked && canOverrideTax && taxCodes?.usesCodes && taxCodes.codes.length > 0 ? (
+                      <LineTaxOverride
+                        id={`tax-${line.key}`}
+                        table={taxCodes}
+                        value={line}
+                        ownLabel={line.productId ? tTax("ownProduct") : tTax("ownDefault")}
+                        onChange={(next) => {
+                          setDirty(true);
+                          setLines((current) => current.map((item) => (item.key === line.key ? { ...item, taxCode: next.taxCode, taxReason: next.taxReason } : item)));
+                        }}
+                      />
                     ) : null}
                     {cost ? (
                       <p className="text-sm tabular-nums">
@@ -689,7 +729,7 @@ export function QuotationDrawer({
               <Button
                 type="button"
                 className="min-h-11 cursor-pointer"
-                disabled={pending || lines.length === 0}
+                disabled={pending || lines.length === 0 || taxIncomplete}
                 onClick={() =>
                   startTransition(async () => {
                     const result = await saveQuotationAction({

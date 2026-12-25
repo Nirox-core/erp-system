@@ -104,9 +104,13 @@
       "insufficient_cash": "The register doesn't hold enough cash for this refund. Choose another register or refund another way.",
       "listing_busy": "A marketplace update for this listing is still running. Try again when it finishes.",
       "no_tracking_link": "This shipment has no tracking link yet.",
+      "order_invoiced": "This order already has an issued invoice or challan, so it can't be changed. Correct it with a credit note.",
       "nothing_to_refund": "There is nothing to pay back on this invoice. Issue the credit note without a cash refund.",
       "session_closed": "This register has no open session. Open the register first.",
-      "session_currency": "This register counts a different currency than the invoice."
+      "session_currency": "This register counts a different currency than the invoice.",
+      "tax_override": "Only a Tenant Admin or an Operations Manager can change the tax on a line.",
+      "tax_unchanged": "This line already has this tax code and rate.",
+      "unknown_tax_code": "That tax code has no rate any more. Pick another one from the list."
     },
     "tax_code_in_use": "Products still use a code you removed{detail}. Put the code back, or give those products another code first."
   },
@@ -1580,6 +1584,21 @@
       "cancelled": "Cancelled"
     }
   },
+  "lineTax": {
+    "withCode": "Tax {code} · {rate}%",
+    "noCode": "Tax {rate}%",
+    "fallback": "{code} has no rate, so the default {rate}% is used. The sale can continue; the order will show under Check tax.",
+    "change": "Tax code",
+    "ownProduct": "Use the product's tax code",
+    "ownDefault": "Use the default rate",
+    "option": "{code} · {rate}%",
+    "optionNoRate": "{code} · no rate",
+    "reason": "Reason for the change",
+    "reasonHint": "Write at least 3 characters.",
+    "changed": "Changed by hand: {reason}",
+    "usedDefault": "Its code had no rate, so the default rate was used.",
+    "checked": "Checked {date}"
+  },
   "orders": {
     "title": "Orders",
     "subtitle": "Every channel, counter sale, and wholesale order in one register.",
@@ -1661,6 +1680,17 @@
     "tagSla": "Dispatch SLA < 4h",
     "tagOverdue": "Overdue",
     "tagCod": "COD",
+    "tagTax": "Check tax",
+    "taxFilter": "Tax",
+    "taxChange": "Change tax",
+    "taxChangeCurrent": "Pick a tax code",
+    "taxSave": "Save tax",
+    "taxSaved": "Tax changed. The order total is updated.",
+    "taxInvoicedHint": "An invoice is issued, so the tax can't change here. Use a credit note on the invoice.",
+    "taxCheckTitle": "Check the tax on this order",
+    "taxCheckHint": "A line used the default rate or was changed by hand. Marking it as checked does not change the order.",
+    "taxMarkChecked": "Mark as checked",
+    "taxCheckedNotice": "Marked as checked.",
     "addSku": "Add SKU",
     "available": "Available",
     "qty": "Quantity",

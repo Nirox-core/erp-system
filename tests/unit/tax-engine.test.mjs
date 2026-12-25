@@ -11,7 +11,8 @@ import {
   parseUnits,
   roundToCurrency,
 } from "../../lib/money/decimal.ts";
-import { TaxEngineError, computeDocumentTax, taxBreakdown, zatcaQrPayload } from "../../lib/tax/engine.ts";
+import { TaxEngineError, computeDocumentTax,
+  knownTaxCode, taxBreakdown, zatcaQrPayload } from "../../lib/tax/engine.ts";
 
 const IN_PROFILE = {
   regime: "IN_GST",
@@ -284,4 +285,16 @@ test("tax codes match whatever their capitals; an unknown code is charged the de
   // Without a default rate there is nothing to charge.
   const none = { ...IN_PROFILE, config: { home_region: "27", rates: { GST5: "5" } } };
   assert.throws(() => computeDocumentTax(none, ctx, [lines[2]]), (e) => e instanceof TaxEngineError && e.code === "rate_missing");
+});
+
+test("a stored supply type decides the split; knownTaxCode answers with the tenant's spelling", () => {
+  const line = [{ quantity: "1", unitPrice: "100", taxCode: "GST5" }];
+  // Place of supply says Maharashtra, but the order was sold as inter-state.
+  const r = computeDocumentTax(IN_PROFILE, { currency: "INR", placeOfSupply: "27", supplyType: "inter_state" }, line);
+  assert.deepEqual([r.supplyType, r.lines[0].tax_components], ["inter_state", [{ code: "IGST", rate: "5", amount: "5" }]]);
+  assert.equal(computeDocumentTax(IN_PROFILE, { currency: "INR", placeOfSupply: "27", supplyType: null }, line).supplyType, "intra_state");
+  assert.equal(knownTaxCode(IN_PROFILE, " gst5 "), "GST5");
+  assert.equal(knownTaxCode(IN_PROFILE, "GST99"), null);
+  assert.equal(knownTaxCode(IN_PROFILE, "toString"), null);
+  assert.equal(knownTaxCode({ ...IN_PROFILE, regime: "US_SALES_TAX" }, "GST5"), null);
 });

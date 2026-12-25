@@ -2,10 +2,13 @@ import "server-only";
 
 import { sql } from "drizzle-orm";
 
+import { can } from "@/lib/auth/rbac";
 import type { DbTx } from "@/lib/db";
 import { toRpcAddress, type AddressDto } from "@/lib/orders/dto";
-import { PricingError, type RpcLine } from "@/lib/orders/pricing-core";
+import { keepsSavedOverrides, PricingError, type RpcLine } from "@/lib/orders/pricing-core";
 import { loadB2bBuyer, loadPricedProducts, priceForDocument, tenantBaseCurrency } from "@/lib/orders/pricing";
+
+import type { MembershipRole } from "@/types";
 
 import type { QuotePreview } from "./dto";
 import { evaluateMargin } from "./margin-core";
@@ -88,7 +91,7 @@ type BuyerDefaults = {
 };
 
 export type PricedQuote = {
-  payload: Record<string, unknown>;
+  payload: Record<string, unknown> & { lines: RpcLine[] };
   preview: Omit<QuotePreview, "margin">;
   products: ReadonlyMap<string, { sellingPrice: string | null }>;
   pricesIncludeTax: boolean;
@@ -109,12 +112,29 @@ async function loadAvailable(tx: DbTx, warehouseId: string | null | undefined, i
   return new Map(rows.flatMap((r) => (r.available === null ? [] : [[r.id, r.available] as const])));
 }
 
+/** Admin / operations may change a line's tax; a sales rep may only keep what they saved on this quotation. */
+async function mayOverrideTax(tx: DbTx, d: QuoteDraftInput, role: MembershipRole): Promise<boolean> {
+  if (can(role, "tax.override")) return true;
+  const requested = d.lines.flatMap((l) =>
+    l.taxCode && l.taxReason ? [{ productId: l.productId, taxCode: l.taxCode, reason: l.taxReason }] : []
+  );
+  if (requested.length === 0 || !d.quotationId) return false;
+  const saved = await tx.execute<{ product_id: string | null; tax_code: string; reason: string }>(sql`
+    select product_id, tax_code, reason from public.document_tax_notes
+    where quotation_id = ${d.quotationId}::uuid and kind = 'override'
+  `);
+  return keepsSavedOverrides(
+    requested,
+    saved.map((r) => ({ productId: r.product_id, taxCode: r.tax_code, reason: r.reason }))
+  );
+}
+
 /**
  * Prices a quotation draft inside the caller's tenant transaction. Prices, tax and the FX rate are
  * resolved here from RLS-scoped rows; the client only supplies quantities, overrides and discounts.
  * app.rpc_quote_save re-verifies the arithmetic and evaluates the margin.
  */
-export async function priceQuotation(tx: DbTx, d: QuoteDraftInput): Promise<PricedQuote> {
+export async function priceQuotation(tx: DbTx, d: QuoteDraftInput, role: MembershipRole): Promise<PricedQuote> {
   let accountId = d.b2bAccountId;
   if (d.dealId && !accountId) {
     const deal = await tx.execute<{ b2b_account_id: string | null }>(sql`
@@ -180,6 +200,7 @@ export async function priceQuotation(tx: DbTx, d: QuoteDraftInput): Promise<Pric
     taxExempt: account?.taxExempt ?? false,
     cashRounding: false,
     allowPriceOverride: true, // the margin floor, not the catalog price, is the guardrail for quotes
+    allowTaxOverride: await mayOverrideTax(tx, d, role),
   });
   const regime = await tx.execute<{ inclusive: boolean }>(sql`
     select coalesce((config->>'prices_include_tax')::boolean, false) as inclusive
@@ -214,6 +235,7 @@ export async function priceQuotation(tx: DbTx, d: QuoteDraftInput): Promise<Pric
       tax_profile_id: priced.taxProfileId,
       place_of_supply: placeOfSupply,
       reverse_charge: priced.reverseCharge,
+      supply_type: priced.supplyType,
       buyer: {
         name: d.buyer.name ?? defaults?.name ?? null,
         phone: d.buyer.phone ?? defaults?.phone ?? null,
@@ -248,7 +270,9 @@ export async function priceQuotation(tx: DbTx, d: QuoteDraftInput): Promise<Pric
         unitPrice: l.unit_price,
         discount: l.discount,
         taxableValue: l.taxable_value,
+        taxCode: l.tax_code,
         taxRate: l.tax_rate,
+        taxFallback: l.tax_note?.kind === "fallback",
         taxAmount: l.tax_amount,
         lineTotal: l.line_total,
         available: (l.product_id && stock.get(l.product_id)) || null,

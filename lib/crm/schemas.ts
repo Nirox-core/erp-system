@@ -225,7 +225,11 @@ const quoteFields = {
   lines: z.array(quoteLineSchema).min(1).max(200),
 };
 
-export const quotePreviewSchema = z.object(quoteFields);
+export const quotePreviewSchema = z.object({
+  ...quoteFields,
+  /** The saved quotation being edited: a sales rep may keep the tax overrides already on it. */
+  quotationId: uuid.optional(),
+});
 export const quoteSaveSchema = z
   .object({
     ...quoteFields,

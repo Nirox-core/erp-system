@@ -140,6 +140,9 @@ export type QuoteLineDto = {
   taxAmount: string;
   taxComponents: TaxComponent[];
   lineTotal: string;
+  taxCode: string | null;
+  /** Internal: never copied to the buyer page or PDF. */
+  taxNote: { kind: "fallback" | "override"; reason: string | null } | null;
 };
 export type StaffQuoteLineDto = QuoteLineDto & { costPrice: string | null; marginPct: string | null };
 
@@ -249,6 +252,8 @@ function pickLine(l: QuoteLineDto): QuoteLineDto {
     taxAmount: l.taxAmount,
     taxComponents: l.taxComponents,
     lineTotal: l.lineTotal,
+    taxCode: l.taxCode,
+    taxNote: l.taxNote,
   };
 }
 
@@ -502,7 +507,10 @@ export type QuotePreviewLine = {
   unitPrice: string;
   discount: string;
   taxableValue: string;
+  taxCode: string | null;
   taxRate: string;
+  /** The product's code has no rate, so the default rate is used. */
+  taxFallback: boolean;
   taxAmount: string;
   lineTotal: string;
   /** Sellable stock at the chosen location; null without a location or for custom lines. */

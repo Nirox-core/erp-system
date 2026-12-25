@@ -15,7 +15,7 @@ import { withTenant } from "@/lib/db";
 import type { ActionResultWith } from "@/lib/db/errors";
 import { ordersFailure } from "@/lib/orders/action-helpers";
 import { priceForDocument } from "@/lib/orders/pricing";
-import { validateSplitPayments } from "@/lib/orders/pricing-core";
+import { taxNotesForAudit, validateSplitPayments } from "@/lib/orders/pricing-core";
 import { openSessionCurrency } from "@/lib/orders/queries";
 import {
   posCheckoutSchema,
@@ -89,6 +89,7 @@ export async function posCheckoutAction(
         taxExempt: false,
         cashRounding: true,
         allowPriceOverride,
+        allowTaxOverride: false,
       });
       validateSplitPayments(priced.totals.grand_total, v.payments, currency);
       const payload = {
@@ -96,6 +97,7 @@ export async function posCheckoutAction(
         client_hash: clientHash,
         tax_profile_id: priced.taxProfileId,
         place_of_supply: placeOfSupply,
+        supply_type: priced.supplyType,
         customer: {
           name: v.customer.name,
           phone: v.customer.phone,
@@ -123,6 +125,7 @@ export async function posCheckoutAction(
       const row = rows[0];
       if (!row) throw new Error("rpc_pos_checkout returned no row");
       if (!row.replayed) {
+        const taxNotes = taxNotesForAudit(priced.lines);
         await logAction(tx, {
           action: AUDIT_ACTIONS.posCheckout,
           entityType: "invoice",
@@ -136,6 +139,7 @@ export async function posCheckoutAction(
             grand_total: String(row.grand_total),
             payment_methods: v.payments.map((p) => p.method),
             price_override_allowed: allowPriceOverride,
+            ...(taxNotes.length ? { tax_notes: taxNotes } : {}),
           },
         });
       }

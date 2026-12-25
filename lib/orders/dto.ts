@@ -52,6 +52,9 @@ export function formatAddress(a: AddressDto): string {
   return [a.line1, a.line2, a.city, a.region, a.postalCode, a.countryCode].filter(Boolean).join(", ");
 }
 
+/** Why a line's tax is not simply its product's code (document_tax_notes, newest). Staff only, never in buyer documents. */
+export type LineTaxNoteDto = { kind: "fallback" | "override"; reason: string | null; checkedAt: string | null };
+
 export type TaxComponentDto = { code: string; rate: string; amount: string };
 
 export type OrderListItem = {
@@ -71,6 +74,8 @@ export type OrderListItem = {
   stockShort: boolean;
   /** Newest non-deleted invoice for this order, when the caller can see invoices. */
   latestInvoiceId: string | null;
+  /** A line was taxed at the default rate or by hand and nobody has checked it yet. */
+  taxToCheck: boolean;
   updatedAt: string;
 };
 
@@ -93,6 +98,8 @@ export type OrderItemDto = {
   taxAmount: string | null;
   lineTotal: string | null;
   taxComponents: TaxComponentDto[] | null;
+  taxCode: string | null;
+  taxNote: LineTaxNoteDto | null;
   /** Combo / bundle lines: recipe snapshot taken when the line was created (empty for simple SKUs). No money. */
   components: OrderItemComponentDto[];
 };
@@ -120,6 +127,11 @@ export type OrderDetail = OrderListItem & {
   billingAddress: AddressDto;
   shippingAddress: AddressDto;
   placeOfSupply: string | null;
+  taxProfileId: string | null;
+  /** editable = a line's tax may still change; invoiced = only a credit note can correct it. */
+  taxState: "editable" | "invoiced" | "fixed";
+  /** The notes "Mark as checked" covers: the ones this page shows. */
+  uncheckedTaxNoteIds: string[];
   taxRegime: string | null;
   pricesIncludeTax: boolean;
   subtotal: string | null;
@@ -184,6 +196,7 @@ export type InvoiceItemDto = {
   taxAmount: string;
   lineTotal: string;
   taxComponents: TaxComponentDto[];
+  taxCode: string | null;
 };
 
 /** A register with an open session, offered as the source of a cash refund. */
@@ -346,6 +359,8 @@ export type OrderListFilters = {
   paymentType?: string;
   /** `due_soon` = dispatch deadline inside 4 hours; `overdue` = deadline already passed. */
   sla?: "due_soon" | "overdue";
+  /** `check` = has a tax note nobody has checked. */
+  tax?: "check";
   q?: string;
   page: number;
   pageSize: number;

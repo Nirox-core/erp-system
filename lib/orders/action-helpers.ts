@@ -26,6 +26,11 @@ export function ordersFailure(err: unknown, context: string): ActionFailure {
       case "price_missing":
         if (err.detail === "unit_price_currency") return { ok: false, error: "price_currency" };
         return { ok: false, error: "invalid_input", fieldErrors: { lines: [err.detail] } };
+      case "tax_override":
+        console.warn(`[${context}] tax override refused`);
+        return { ok: false, error: "forbidden", detail: "tax_override" };
+      case "tax_code_unknown":
+        return { ok: false, error: "invalid_input", detail: "unknown_tax_code" };
     }
   }
   if (err instanceof TaxEngineError) {

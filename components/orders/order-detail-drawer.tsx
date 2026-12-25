@@ -6,7 +6,7 @@ import { useRef, useState, useTransition } from "react";
 
 import { issueInvoiceAction } from "@/app/(dashboard)/invoices/actions";
 import { setOrderShippingModeAction } from "@/app/(dashboard)/logistics/actions";
-import { transitionOrderAction } from "@/app/(dashboard)/orders/actions";
+import { markOrderTaxCheckedAction, overrideOrderLineTaxAction, transitionOrderAction } from "@/app/(dashboard)/orders/actions";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { orderStatusTone, StatusBadge } from "@/components/status-badge";
@@ -18,12 +18,14 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
+import { LineTax, LineTaxOverride, NO_TAX_CHOICE, taxChoiceIncomplete, type TaxChoice } from "@/components/commerce/line-tax";
 import { ShippingModeBadge } from "@/components/logistics/logistics-badges";
 import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
 import { canChangeShippingMode, orderShippingMode, type ShippingMode } from "@/lib/logistics/routing";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
 import type { OrderDetail } from "@/lib/orders/dto";
 import { DOCUMENT_TYPES, ORDER_TRANSITIONS, type OrderStatus } from "@/lib/orders/schemas";
+import type { TaxCodeTable } from "@/lib/tax/rates";
 
 import { orderTags } from "./urgency";
 
@@ -45,6 +47,8 @@ export function OrderDetailDrawer({
   canFulfil,
   canDocuments,
   canViewMoney,
+  canOverrideTax,
+  taxProfiles,
   canLogisticsView,
   canLogisticsDispatch,
   canManageShippingMode,
@@ -58,6 +62,8 @@ export function OrderDetailDrawer({
   canFulfil: boolean;
   canDocuments: boolean;
   canViewMoney: boolean;
+  canOverrideTax: boolean;
+  taxProfiles: { id: string; isDefault: boolean; taxCodes: TaxCodeTable }[];
   canLogisticsView: boolean;
   canLogisticsDispatch: boolean;
   canManageShippingMode: boolean;
@@ -66,6 +72,7 @@ export function OrderDetailDrawer({
   onClose: () => void;
 }) {
   const t = useTranslations("orders");
+  const tTax = useTranslations("lineTax");
   const tChannels = useTranslations("channels");
   const tCommon = useTranslations("common");
   const message = useActionMessage();
@@ -77,6 +84,10 @@ export function OrderDetailDrawer({
   const [notice, setNotice] = useState<string | null>(null);
   const idempotencyKey = useRef(newIdempotencyKey());
   const invoiceKeys = useRef(new Map<string, string>());
+  const [taxLine, setTaxLine] = useState<number | null>(null);
+  const [taxChoice, setTaxChoice] = useState<TaxChoice>(NO_TAX_CHOICE);
+  const taxCodes = taxProfiles.find((p) => (order.taxProfileId ? p.id === order.taxProfileId : p.isDefault))?.taxCodes;
+  const canChangeTax = canOverrideTax && order.taxState === "editable" && !!taxCodes?.usesCodes && taxCodes.codes.length > 0;
   const canIssue =
     canManage && !order.externalOrderId && order.channel !== "offline_pos" && !["cancelled", "return_rto"].includes(order.status);
   const tags = orderTags(order, nowMs);
@@ -113,6 +124,45 @@ export function OrderDetailDrawer({
       }
       idempotencyKey.current = newIdempotencyKey();
       setNotice(result.data.replayed ? t("replayed") : t("statusSaved"));
+      router.refresh();
+    });
+  }
+
+  function saveTax(lineNo: number) {
+    setError(null);
+    setNotice(null);
+    startTransition(async () => {
+      const result = await overrideOrderLineTaxAction({
+        orderId: order.id,
+        lineNo,
+        taxCode: taxChoice.taxCode,
+        reason: taxChoice.taxReason,
+        expectedUpdatedAt: order.updatedAt,
+        idempotencyKey: idempotencyKey.current,
+      });
+      if (!result.ok) {
+        setError(message(result));
+        reportError(result);
+        return;
+      }
+      idempotencyKey.current = newIdempotencyKey();
+      setTaxLine(null);
+      setNotice(result.data.replayed ? t("replayed") : t("taxSaved"));
+      router.refresh();
+    });
+  }
+
+  function markTaxChecked() {
+    setError(null);
+    setNotice(null);
+    startTransition(async () => {
+      const result = await markOrderTaxCheckedAction({ orderId: order.id, noteIds: order.uncheckedTaxNoteIds });
+      if (!result.ok) {
+        setError(message(result));
+        reportError(result);
+        return;
+      }
+      setNotice(t("taxCheckedNotice"));
       router.refresh();
     });
   }
@@ -168,6 +218,7 @@ export function OrderDetailDrawer({
           {tags.includes("overdue") ? <StatusBadge tone="danger">{t("tagOverdue")}</StatusBadge> : null}
           {tags.includes("cod") ? <StatusBadge tone="info">{t("tagCod")}</StatusBadge> : null}
           {order.stockShort ? <StatusBadge tone="danger">{t("stockShort")}</StatusBadge> : null}
+          {order.taxToCheck ? <StatusBadge tone="warning">{t("tagTax")}</StatusBadge> : null}
         </div>
         {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
         {notice ? <Alert variant="success" className="mt-3">{notice}</Alert> : null}
@@ -225,6 +276,18 @@ export function OrderDetailDrawer({
           </form>
         ) : null}
 
+        {order.uncheckedTaxNoteIds.length > 0 ? (
+          <section aria-labelledby="order-tax-check" className="mt-4 space-y-2 rounded-md border border-amber-600/40 p-3">
+            <h3 id="order-tax-check" className="text-sm font-medium text-amber-800 dark:text-amber-300">{t("taxCheckTitle")}</h3>
+            <p className="text-xs text-muted-foreground">{t("taxCheckHint")}</p>
+            {canOverrideTax ? (
+              <Button type="button" variant="outline" className="min-h-11 w-full" disabled={pending} onClick={markTaxChecked}>
+                {t("taxMarkChecked")}
+              </Button>
+            ) : null}
+          </section>
+        ) : null}
+
         <section className="mt-4 space-y-2">
           <h3 className="text-sm font-medium">{t("lines")}</h3>
           <ul className="divide-y rounded-md border text-sm">
@@ -255,9 +318,46 @@ export function OrderDetailDrawer({
                   </p>
                 ) : null}
                 {canViewMoney ? (
-                  <p className="tabular-nums text-muted-foreground">
-                    {formatMoney(line.unitPrice, order.currency, locale)} · {t("tax")} {formatMoney(line.taxAmount, order.currency, locale)} · {formatMoney(line.lineTotal, order.currency, locale)}
-                  </p>
+                  <>
+                    <p className="tabular-nums text-muted-foreground">
+                      {formatMoney(line.unitPrice, order.currency, locale)} · {t("tax")} {formatMoney(line.taxAmount, order.currency, locale)} · {formatMoney(line.lineTotal, order.currency, locale)}
+                    </p>
+                    {line.taxRate !== null ? <LineTax code={line.taxCode} rate={line.taxRate} /> : null}
+                    {line.taxNote ? (
+                      <p className="break-words text-xs text-amber-800 dark:text-amber-300">
+                        {line.taxNote.kind === "override" ? tTax("changed", { reason: line.taxNote.reason ?? "" }) : tTax("usedDefault")}
+                        {line.taxNote.checkedAt ? (
+                          <span className="tabular-nums text-muted-foreground"> {tTax("checked", { date: formatDateTime(line.taxNote.checkedAt, locale, timeZone) })}</span>
+                        ) : null}
+                      </p>
+                    ) : null}
+                    {canChangeTax && taxCodes ? (
+                      taxLine === line.lineNo ? (
+                        <fieldset disabled={pending} className="space-y-2 rounded-md border p-3">
+                          <LineTaxOverride id={`order-tax-${line.lineNo}`} table={taxCodes} value={taxChoice} ownLabel={t("taxChangeCurrent")} onChange={setTaxChoice} />
+                          <div className="flex flex-wrap gap-2">
+                            <Button type="button" className="min-h-11" disabled={!taxChoice.taxCode || taxChoiceIncomplete(taxChoice)} onClick={() => saveTax(line.lineNo)}>
+                              {pending ? tCommon("saving") : t("taxSave")}
+                            </Button>
+                            <Button type="button" variant="outline" className="min-h-11" onClick={() => setTaxLine(null)}>{tCommon("cancel")}</Button>
+                          </div>
+                        </fieldset>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="min-h-11"
+                          disabled={pending}
+                          onClick={() => {
+                            setTaxChoice(NO_TAX_CHOICE);
+                            setTaxLine(line.lineNo);
+                          }}
+                        >
+                          {t("taxChange")}
+                        </Button>
+                      )
+                    ) : null}
+                  </>
                 ) : (
                   <p className="tabular-nums text-muted-foreground">
                     {t("reserved")} {formatNumber(line.reservedQty, locale)} · {t("fulfilled")} {formatNumber(line.fulfilledQty, locale)}
@@ -266,6 +366,7 @@ export function OrderDetailDrawer({
               </li>
             ))}
           </ul>
+          {canOverrideTax && order.taxState === "invoiced" ? <p className="text-xs text-muted-foreground">{t("taxInvoicedHint")}</p> : null}
         </section>
 
         <section className="mt-4">

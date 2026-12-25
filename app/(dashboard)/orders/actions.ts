@@ -7,19 +7,22 @@ import { z } from "zod";
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction } from "@/lib/auth/guards";
-import { can, type Permission } from "@/lib/auth/rbac";
-import { invalidInput } from "@/lib/catalog/action-helpers";
+import { can, PERMISSIONS, type Permission } from "@/lib/auth/rbac";
+import { invalidInput, requireRoleLocked } from "@/lib/catalog/action-helpers";
 import { withTenant } from "@/lib/db";
 import type { ActionResultWith } from "@/lib/db/errors";
 import { ordersFailure } from "@/lib/orders/action-helpers";
 import { toRpcAddress } from "@/lib/orders/dto";
-import { loadB2bBuyer, priceForDocument, tenantBaseCurrency, type BuyerContext } from "@/lib/orders/pricing";
+import { loadB2bBuyer, priceForDocument, repriceOrderLine, tenantBaseCurrency, type BuyerContext } from "@/lib/orders/pricing";
+import { taxNotesForAudit } from "@/lib/orders/pricing-core";
 import { openSessionCurrency } from "@/lib/orders/queries";
 import {
   channelFetchSchema,
   documentLineSchema,
   orderCreateSchema,
+  orderLineTaxSchema,
   orderSyncJobSchema,
+  orderTaxCheckedSchema,
   orderTransitionSchema,
 } from "@/lib/orders/schemas";
 
@@ -67,6 +70,7 @@ export async function createOrderAction(
         taxExempt: buyer?.taxExempt ?? false,
         cashRounding: false,
         allowPriceOverride: true,
+        allowTaxOverride: can(guard.session.role, "tax.override"),
       });
       const payload = {
         channel: v.channel,
@@ -88,6 +92,7 @@ export async function createOrderAction(
         sla_due_at: v.slaDueAt,
         notes: v.notes,
         reverse_charge: priced.reverseCharge,
+        supply_type: priced.supplyType,
         lines: priced.lines,
         totals: priced.totals,
       };
@@ -101,6 +106,7 @@ export async function createOrderAction(
       const row = rows[0];
       if (!row) throw new Error("rpc_order_create returned no row");
       if (!row.replayed) {
+        const taxNotes = taxNotesForAudit(priced.lines);
         await logAction(tx, {
           action: AUDIT_ACTIONS.orderCreated,
           entityType: "order",
@@ -115,6 +121,7 @@ export async function createOrderAction(
             lines: priced.lines.length,
             b2b_account_id: v.b2bAccountId,
             stock_short: row.stock_short,
+            ...(taxNotes.length ? { tax_notes: taxNotes } : {}),
           },
         });
       }
@@ -180,6 +187,95 @@ export async function transitionOrderAction(
     return { ok: true, data };
   } catch (err) {
     return ordersFailure(err, "orders-transition");
+  }
+}
+
+/**
+ * Another configured tax code on one line of an order without an issued invoice. The browser sends the code and the
+ * reason; the line is priced here and app.rpc_order_tax_override re-checks role, version, invoice state and rate.
+ */
+export async function overrideOrderLineTaxAction(
+  input: z.input<typeof orderLineTaxSchema>
+): Promise<ActionResultWith<{ orderId: string; replayed: boolean }>> {
+  const guard = await guardTenantAction("tax.override", "orders.tax_override");
+  if (!guard.ok) return guard.failure;
+  const parsed = orderLineTaxSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  try {
+    const data = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, PERMISSIONS["tax.override"]);
+      const line = await repriceOrderLine(tx, v.orderId, v.lineNo, v.taxCode);
+      const rows = await tx.execute<{
+        order_id: string;
+        order_number: string | null;
+        before: Record<string, unknown> | null;
+        after: Record<string, unknown> | null;
+        replayed: boolean;
+      }>(sql`
+        select * from app.rpc_order_tax_override(${v.orderId}::uuid, ${v.expectedUpdatedAt}::timestamptz,
+          ${JSON.stringify({ ...line, reason: v.reason })}::jsonb, ${v.idempotencyKey})
+      `);
+      const row = rows[0];
+      if (!row) throw new Error("rpc_order_tax_override returned no row");
+      if (!row.replayed) {
+        await logAction(tx, {
+          action: AUDIT_ACTIONS.orderTaxOverridden,
+          entityType: "order",
+          entityId: row.order_id,
+          summary: `Tax changed on line ${v.lineNo} of order ${row.order_number ?? row.order_id}`,
+          before: row.before,
+          after: row.after,
+          metadata: { line_no: v.lineNo, reason: v.reason },
+        });
+      }
+      return { orderId: row.order_id, replayed: row.replayed };
+    });
+    revalidateOrders();
+    return { ok: true, data };
+  } catch (err) {
+    return ordersFailure(err, "orders-tax-override");
+  }
+}
+
+/** Takes an order off the "Check tax" list. Nothing is recalculated: only who checked it and when is written. */
+export async function markOrderTaxCheckedAction(
+  input: z.input<typeof orderTaxCheckedSchema>
+): Promise<ActionResultWith<{ checked: number }>> {
+  const guard = await guardTenantAction("tax.override", "orders.tax_check");
+  if (!guard.ok) return guard.failure;
+  const parsed = orderTaxCheckedSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  try {
+    const data = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, PERMISSIONS["tax.override"]);
+      const orders = await tx.execute<{ order_number: string | null }>(sql`
+        select order_number from public.orders where id = ${v.orderId}::uuid and deleted_at is null
+      `);
+      if (!orders[0]) throw Object.assign(new Error("order not found"), { code: "OM002", detail: "order_id" });
+      const ids = sql.join(v.noteIds.map((id) => sql`${id}::uuid`), sql`, `);
+      // A second click, or a colleague who was faster, finds nothing left to mark.
+      const checked = await tx.execute<{ line_no: number; kind: string; tax_code: string; rate_used: string }>(sql`
+        update public.document_tax_notes set reviewed_by = app.current_app_user_id(), reviewed_at = now()
+        where order_id = ${v.orderId}::uuid and id in (${ids}) and reviewed_at is null
+        returning line_no, kind, tax_code, rate_used::text as rate_used
+      `);
+      if (checked.length > 0) {
+        await logAction(tx, {
+          action: AUDIT_ACTIONS.orderTaxChecked,
+          entityType: "order",
+          entityId: v.orderId,
+          summary: `Tax checked on order ${orders[0].order_number ?? v.orderId}`,
+          metadata: { tax_notes: [...checked].sort((a, b) => a.line_no - b.line_no) },
+        });
+      }
+      return { checked: checked.length };
+    });
+    revalidatePath("/orders");
+    return { ok: true, data };
+  } catch (err) {
+    return ordersFailure(err, "orders-tax-check");
   }
 }
 
@@ -278,7 +374,17 @@ export type PreviewDocumentResult = {
   roundingAdjustment: string;
   grandTotal: string;
   breakdown: { code: string; rate: string; amount: string }[];
-  lines: { quantity: string; unitPrice: string; discount: string; taxRate: string; taxAmount: string; lineTotal: string }[];
+  lines: {
+    quantity: string;
+    unitPrice: string;
+    discount: string;
+    taxCode: string | null;
+    taxRate: string;
+    /** The product's code has no rate, so the default rate is used. */
+    taxFallback: boolean;
+    taxAmount: string;
+    lineTotal: string;
+  }[];
 };
 
 /**
@@ -320,6 +426,7 @@ export async function previewDocumentAction(
         taxExempt: buyer?.taxExempt ?? false,
         cashRounding: v.surface === "pos",
         allowPriceOverride,
+        allowTaxOverride: v.surface === "order" && can(guard.session.role, "tax.override"),
       });
       return {
         currency,
@@ -333,7 +440,9 @@ export async function previewDocumentAction(
           quantity: line.quantity,
           unitPrice: line.unit_price,
           discount: line.discount,
+          taxCode: line.tax_code,
           taxRate: line.tax_rate,
+          taxFallback: line.tax_note?.kind === "fallback",
           taxAmount: line.tax_amount,
           lineTotal: line.line_total,
         })),

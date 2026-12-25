@@ -97,6 +97,8 @@ export interface TaxContext {
   reverseCharge?: boolean;
   /** Apply config.cash_rounding to the grand total (POS cash bills). */
   cashRounding?: boolean;
+  /** Supply type already stored on the document: one line is priced again without moving the sale elsewhere. */
+  supplyType?: SupplyType | null;
 }
 
 /** Optional hook for live sales-tax APIs (US/CA): return components or null to use config. */
@@ -186,6 +188,14 @@ function rateForCode(profile: TaxProfile, taxCode: string | null | undefined): s
   const wanted = normalizeTaxCode(taxCode);
   const key = Object.keys(rates).find((k) => normalizeTaxCode(k) === wanted);
   return key === undefined ? undefined : rates[key];
+}
+
+/** The code as the tenant spells it, or null when it has no rate or this regime does not use codes. */
+export function knownTaxCode(profile: TaxProfile, taxCode: string): string | null {
+  const { rates } = profile.config;
+  if (!regimeUsesTaxCodes(profile.regime) || !rates) return null;
+  if (Object.prototype.hasOwnProperty.call(rates, taxCode)) return taxCode;
+  return Object.keys(rates).find((k) => normalizeTaxCode(k) === normalizeTaxCode(taxCode)) ?? null;
 }
 
 /** Line rate from the profile: tax code table, then default rate. */
@@ -296,7 +306,7 @@ export function computeDocumentTax(
     throw new TaxEngineError("invalid_input", "between 1 and 200 lines required");
   }
   const decimals = currencyMinorUnits(ctx.currency);
-  const supply = supplyTypeFor(profile, ctx);
+  const supply = ctx.supplyType ?? supplyTypeFor(profile, ctx);
   const buyerCountry = (ctx.buyerCountry ?? profile.sellerCountry).toUpperCase();
   const reverseCharge =
     !!ctx.reverseCharge ||

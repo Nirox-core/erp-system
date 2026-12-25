@@ -9,6 +9,14 @@ import type { ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
 import { createOrderAction, previewDocumentAction, type PreviewDocumentResult } from "@/app/(dashboard)/orders/actions";
 import { AddressFields, readAddress } from "@/components/commerce/address-fields";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
+import {
+  LineTax,
+  LineTaxOverride,
+  NO_TAX_CHOICE,
+  taxChoiceIncomplete,
+  taxChoicePayload,
+  type TaxChoice,
+} from "@/components/commerce/line-tax";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
@@ -24,6 +32,7 @@ import { formatMoney, formatNumber } from "@/lib/format";
 import { formatUnits, isPlainDecimal, parseUnits } from "@/lib/money/decimal";
 import type { B2bAccountDto } from "@/lib/orders/dto";
 import { MANUAL_ORDER_CHANNELS, PAYMENT_TYPES } from "@/lib/orders/schemas";
+import type { TaxCodeTable } from "@/lib/tax/rates";
 
 type DraftLine = {
   key: string;
@@ -34,9 +43,9 @@ type DraftLine = {
   unitPrice: string;
   discount: string;
   available: string;
-};
+} & TaxChoice;
 
-type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean };
+type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean; taxCodes: TaxCodeTable };
 
 export function OrderCreateDrawer({
   warehouses,
@@ -54,6 +63,7 @@ export function OrderCreateDrawer({
   onClose: () => void;
 }) {
   const t = useTranslations("orders");
+  const tTax = useTranslations("lineTax");
   const tCommon = useTranslations("common");
   const message = useActionMessage();
   const reportError = useActionErrorToast();
@@ -79,6 +89,9 @@ export function OrderCreateDrawer({
   const paymentType = paymentChoice ?? (channel === "b2b_wholesale" ? "credit" : "prepaid");
   const currencyCode = /^[A-Za-z]{3}$/.test(currency) ? currency.toUpperCase() : "";
 
+  // Creating an order needs orders.manage, the same two roles that may change a line's tax.
+  const taxCodes = taxProfiles.find((p) => (taxProfileId ? p.id === taxProfileId : p.isDefault))?.taxCodes;
+  const taxIncomplete = lines.some(taxChoiceIncomplete);
   const documentCurrency = currencyCode || accounts.find((account) => account.id === accountId)?.currency || baseCurrency;
 
   // A price means nothing in another currency: drop them all when the document currency changes.
@@ -89,7 +102,7 @@ export function OrderCreateDrawer({
 
   useEffect(() => {
     const seq = ++previewSeq.current;
-    if (lines.length === 0) {
+    if (lines.length === 0 || lines.some(taxChoiceIncomplete)) {
       setPreview(null);
       return;
     }
@@ -110,7 +123,7 @@ export function OrderCreateDrawer({
             discount: line.discount || undefined,
             description: null,
             hsnSac: null,
-            taxCode: null,
+            ...taxChoicePayload(line),
           })),
         });
         if (seq !== previewSeq.current) return;
@@ -147,6 +160,7 @@ export function OrderCreateDrawer({
           unitPrice: documentCurrency !== baseCurrency ? "" : (hit.sellingPrice ?? ""),
           discount: "0",
           available: hit.available,
+          ...NO_TAX_CHOICE,
         },
       ];
     });
@@ -191,7 +205,7 @@ export function OrderCreateDrawer({
           discount: line.discount || undefined,
           description: null,
           hsnSac: null,
-          taxCode: null,
+          ...taxChoicePayload(line),
         })),
         idempotencyKey: idempotencyKey.current,
       });
@@ -266,22 +280,35 @@ export function OrderCreateDrawer({
             </div>
             <SkuCombobox label={t("addSku")} warehouseId={warehouseId} onPick={addHit} />
             <ul className="divide-y rounded-md border text-sm">
-              {lines.map((line) => (
-                <li key={line.key} className="space-y-2 px-3 py-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span><span className="font-mono tabular-nums">{line.sku}</span> · {line.name}</span>
-                    <span className="tabular-nums text-muted-foreground">{t("available")} {formatNumber(line.available, locale)}</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <Input aria-label={t("qty")} value={line.quantity} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { quantity: e.target.value })} />
-                    <Input aria-label={t("unitPrice")} value={line.unitPrice} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { unitPrice: e.target.value })} />
-                    <Input aria-label={t("discount")} value={line.discount} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { discount: e.target.value })} />
-                  </div>
-                  <Button type="button" variant="outline" className="min-h-11" onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}>
-                    {tCommon("remove")}
-                  </Button>
-                </li>
-              ))}
+              {lines.map((line, index) => {
+                const tax = preview?.lines.length === lines.length ? preview.lines[index] : undefined;
+                return (
+                  <li key={line.key} className="space-y-2 px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span><span className="font-mono tabular-nums">{line.sku}</span> · {line.name}</span>
+                      <span className="tabular-nums text-muted-foreground">{t("available")} {formatNumber(line.available, locale)}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <Input aria-label={t("qty")} value={line.quantity} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { quantity: e.target.value })} />
+                      <Input aria-label={t("unitPrice")} value={line.unitPrice} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { unitPrice: e.target.value })} />
+                      <Input aria-label={t("discount")} value={line.discount} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { discount: e.target.value })} />
+                    </div>
+                    {tax ? <LineTax code={tax.taxCode} rate={tax.taxRate} fallback={tax.taxFallback} /> : null}
+                    {taxCodes?.usesCodes && taxCodes.codes.length > 0 ? (
+                      <LineTaxOverride
+                        id={`ord-tax-${line.key}`}
+                        table={taxCodes}
+                        value={line}
+                        ownLabel={tTax("ownProduct")}
+                        onChange={(next) => update(setLines, line.key, { taxCode: next.taxCode, taxReason: next.taxReason })}
+                      />
+                    ) : null}
+                    <Button type="button" variant="outline" className="min-h-11" onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}>
+                      {tCommon("remove")}
+                    </Button>
+                  </li>
+                );
+              })}
               {lines.length === 0 ? <li className="px-3 py-4 text-muted-foreground">{t("emptyCart")}</li> : null}
             </ul>
             {preview ? (
@@ -319,7 +346,11 @@ export function OrderCreateDrawer({
               </div>
               <div className="space-y-1.5 sm:col-span-2">
                 <Label htmlFor="ord-tax">{t("taxProfile")}</Label>
-                <NativeSelect id="ord-tax" className="min-h-11" value={taxProfileId} onChange={(e) => setTaxProfileId(e.target.value)}>
+                <NativeSelect id="ord-tax" className="min-h-11" value={taxProfileId} onChange={(e) => {
+                  setTaxProfileId(e.target.value);
+                  // Codes belong to one tax profile.
+                  setLines((current) => current.map((line) => ({ ...line, ...NO_TAX_CHOICE })));
+                }}>
                   <option value="">{t("taxProfileDefault")}</option>
                   {taxProfiles.map((profile) => (
                     <option key={profile.id} value={profile.id}>{profile.name}</option>
@@ -345,7 +376,7 @@ export function OrderCreateDrawer({
               <input type="checkbox" name="confirm" className="size-4" />
               {t("confirmNow")}
             </label>
-            <Button type="submit" className="min-h-11 w-full" disabled={pending || lines.length === 0}>
+            <Button type="submit" className="min-h-11 w-full" disabled={pending || lines.length === 0 || taxIncomplete}>
               {pending ? tCommon("saving") : t("submitOrder")}
             </Button>
           </fieldset>

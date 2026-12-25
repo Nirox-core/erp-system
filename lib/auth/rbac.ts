@@ -41,6 +41,8 @@ export const PERMISSIONS = {
   "orders.view_money": ["tenant_admin", "operations_manager", "sales_rep", "viewer"],
   "orders.manage": ["tenant_admin", "operations_manager"],
   "orders.fulfil": ["tenant_admin", "operations_manager", "warehouse_staff"],
+  // Another tax code on an order or quotation line, and "Mark as checked". Always a configured code plus a reason.
+  "tax.override": ["tenant_admin", "operations_manager"],
   "orders.documents": ["tenant_admin", "operations_manager", "warehouse_staff"],
   "pos.sell": ["tenant_admin", "operations_manager", "sales_rep"],
   "pos.override_price": ["tenant_admin", "operations_manager"],

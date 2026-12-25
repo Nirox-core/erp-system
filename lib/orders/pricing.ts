@@ -4,7 +4,16 @@ import { sql } from "drizzle-orm";
 
 import type { DbTx } from "@/lib/db";
 import type { DocumentLineInput } from "@/lib/orders/schemas";
-import { TAX_REGIMES, type TaxProfile, type TaxProfileConfig, type TaxRegime } from "@/lib/tax/engine";
+import {
+  computeDocumentTax,
+  knownTaxCode,
+  TAX_REGIMES,
+  type SupplyType,
+  type TaxLineResult,
+  type TaxProfile,
+  type TaxProfileConfig,
+  type TaxRegime,
+} from "@/lib/tax/engine";
 
 import { priceDocument, PricingError, type PricedDocument, type PricedProduct } from "./pricing-core";
 
@@ -138,6 +147,7 @@ export async function priceForDocument(
     taxExempt: boolean;
     cashRounding: boolean;
     allowPriceOverride: boolean;
+    allowTaxOverride: boolean;
   }
 ): Promise<PricedDocument & { taxProfileId: string }> {
   // Sequential: one connection per transaction.
@@ -170,10 +180,70 @@ export async function priceForDocument(
       hsnSac: l.hsnSac,
       uom: l.uom,
       taxCode: l.taxCode,
+      taxReason: l.taxReason,
     })),
     allowPriceOverride: input.allowPriceOverride,
+    allowTaxOverride: input.allowTaxOverride,
     // Tax-exempt B2B buyers: zero-rated lines (exemption certificate is on the account).
     resolver: input.taxExempt ? () => [] : undefined,
   });
   return { ...priced, taxProfileId: id };
+}
+
+type StoredLineRow = {
+  tax_profile_id: string | null;
+  tax_regime: string | null;
+  prices_include_tax: boolean;
+  currency: string;
+  place_of_supply: string | null;
+  supply_type: SupplyType | null;
+  reverse_charge: boolean;
+  untaxed_exempt: boolean;
+  buyer_country: string | null;
+  taxed_as: SupplyType | null;
+  quantity: string;
+  unit_price: string;
+  discount: string;
+};
+
+export type RepricedLine = TaxLineResult & { line_no: number; tax_code: string; supply_type: SupplyType };
+
+/**
+ * One stored order line with another tax code. Quantity, price, discount, supply type and tax-inclusive pricing are
+ * the order's own; only the rate comes from the current tax profile. app.rpc_order_tax_override re-checks all of it.
+ */
+export async function repriceOrderLine(tx: DbTx, orderId: string, lineNo: number, taxCode: string): Promise<RepricedLine> {
+  const rows = await tx.execute<StoredLineRow>(sql`
+    select o.tax_profile_id, o.tax_regime, o.prices_include_tax, o.currency::text as currency, o.place_of_supply, o.supply_type,
+      coalesce((o.metadata->>'reverse_charge')::boolean, false) as reverse_charge,
+      o.tax_total = 0 and coalesce(a.tax_exempt, false) as untaxed_exempt,
+      coalesce(a.country_code::text, nullif(o.shipping_address->>'country_code', ''), nullif(o.billing_address->>'country_code', '')) as buyer_country,
+      -- Orders from before supply_type was stored: the split already on the lines decides.
+      (select case when bool_or(x.tax_components @> '[{"code": "IGST"}]') then 'inter_state'
+                   when bool_or(x.tax_components @> '[{"code": "CGST"}]') then 'intra_state' end
+        from public.order_items x where x.order_id = o.id) as taxed_as,
+      i.quantity::text as quantity, i.unit_price::text as unit_price, i.discount::text as discount
+    from public.orders o
+    join public.order_items i on i.tenant_id = o.tenant_id and i.order_id = o.id and i.line_no = ${lineNo}
+    left join public.b2b_accounts a on a.tenant_id = o.tenant_id and a.id = o.b2b_account_id
+    where o.id = ${orderId}::uuid and o.deleted_at is null
+  `);
+  const o = rows[0];
+  if (!o) throw Object.assign(new Error("order line not found"), { code: "OM002", detail: "line_no" });
+  const { profile } = await loadTaxProfile(tx, o.tax_profile_id);
+  const code = profile.regime === o.tax_regime ? knownTaxCode(profile, taxCode) : null;
+  if (code === null) throw new PricingError("tax_code_unknown", "tax_code");
+  const result = computeDocumentTax(
+    { ...profile, pricesIncludeTax: o.prices_include_tax },
+    {
+      currency: o.currency.trim(),
+      placeOfSupply: o.place_of_supply,
+      buyerCountry: o.buyer_country?.trim() ?? null,
+      reverseCharge: o.reverse_charge,
+      supplyType: o.supply_type ?? (o.tax_regime === "IN_GST" ? o.taxed_as : null),
+    },
+    [{ quantity: o.quantity, unitPrice: o.unit_price, discount: o.discount, taxCode: code }],
+    o.untaxed_exempt ? () => [] : undefined
+  );
+  return { ...result.lines[0]!, line_no: lineNo, tax_code: code, supply_type: result.supplyType };
 }

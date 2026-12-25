@@ -29,18 +29,20 @@ import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
 import type { B2bAccountDto, OrderDetail, OrderListItem } from "@/lib/orders/dto";
 import { ORDER_CHANNELS, ORDER_STATUSES, PAYMENT_TYPES } from "@/lib/orders/schemas";
 import type { ConnectionDTO } from "@/lib/marketplace/dto";
+import type { TaxCodeTable } from "@/lib/tax/rates";
 
 import { OrderCreateDrawer } from "./order-create-drawer";
 import { OrderDetailDrawer } from "./order-detail-drawer";
 import { orderTags } from "./urgency";
 
-type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean };
+type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean; taxCodes: TaxCodeTable };
 
 type Filters = {
   status?: string;
   channel?: string;
   paymentType?: string;
   sla?: "due_soon" | "overdue";
+  tax?: "check";
   q?: string;
   page: number;
   pageSize: number;
@@ -55,6 +57,7 @@ export function OrdersWorkbench({
   canFulfil,
   canDocuments,
   canViewMoney,
+  canOverrideTax,
   canLogisticsView,
   canLogisticsDispatch,
   canManageShippingMode,
@@ -78,6 +81,7 @@ export function OrdersWorkbench({
   canFulfil: boolean;
   canDocuments: boolean;
   canViewMoney: boolean;
+  canOverrideTax: boolean;
   canLogisticsView: boolean;
   canLogisticsDispatch: boolean;
   canManageShippingMode: boolean;
@@ -161,6 +165,7 @@ export function OrdersWorkbench({
               {tags.includes("sla") ? <StatusBadge tone="warning">{t("tagSla")}</StatusBadge> : null}
               {tags.includes("overdue") ? <StatusBadge tone="danger">{t("tagOverdue")}</StatusBadge> : null}
               {tags.includes("cod") ? <StatusBadge tone="info">{t("tagCod")}</StatusBadge> : null}
+              {row.original.taxToCheck ? <StatusBadge tone="warning">{t("tagTax")}</StatusBadge> : null}
             </div>
           );
         },
@@ -253,6 +258,7 @@ export function OrdersWorkbench({
             status: String(fd.get("status") ?? ""),
             paymentType: String(fd.get("paymentType") ?? ""),
             sla: String(fd.get("sla") ?? ""),
+            tax: String(fd.get("tax") ?? ""),
             page: "1",
           });
         }}
@@ -265,6 +271,9 @@ export function OrdersWorkbench({
         <FilterSelect id="ord-status" name="status" label={t("statusLabel")} value={filters.status} options={ORDER_STATUSES.map((id) => ({ id, label: t(`status.${id}`) }))} anyLabel={t("any")} />
         <FilterSelect id="ord-pay" name="paymentType" label={t("paymentType")} value={filters.paymentType} options={PAYMENT_TYPES.map((id) => ({ id, label: t(`pay.${id}`) }))} anyLabel={t("any")} />
         <FilterSelect id="ord-sla" name="sla" label={t("sla")} value={filters.sla} options={[{ id: "due_soon", label: t("tagSla") }, { id: "overdue", label: t("tagOverdue") }]} anyLabel={t("any")} />
+        {canViewMoney ? (
+          <FilterSelect id="ord-tax-check" name="tax" label={t("taxFilter")} value={filters.tax} options={[{ id: "check", label: t("tagTax") }]} anyLabel={t("any")} />
+        ) : null}
         <div className="flex items-end">
           <Button type="submit" className="min-h-11 w-full">{t("applyFilters")}</Button>
         </div>
@@ -362,6 +371,8 @@ export function OrdersWorkbench({
           canFulfil={canFulfil}
           canDocuments={canDocuments}
           canViewMoney={canViewMoney}
+          canOverrideTax={canOverrideTax}
+          taxProfiles={taxProfiles}
           canLogisticsView={canLogisticsView}
           canLogisticsDispatch={canLogisticsDispatch}
           canManageShippingMode={canManageShippingMode}

@@ -6,6 +6,7 @@ import { useRef, useState, useTransition } from "react";
 
 import { issueCreditNoteAction, recordPaymentAction, voidInvoiceAction } from "@/app/(dashboard)/invoices/actions";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
+import { LineTax } from "@/components/commerce/line-tax";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
@@ -195,6 +196,7 @@ export function InvoiceDrawer({
               <p className="tabular-nums text-muted-foreground">
                 {item.quantity} × {formatMoney(item.unitPrice, invoice.currency, locale)} · {t("tax")} {formatMoney(item.taxAmount, invoice.currency, locale)}
               </p>
+              <LineTax code={item.taxCode} rate={item.taxRate} />
               {canManage && invoice.status !== "void" ? (
                 <Input
                   aria-label={t("creditQty")}

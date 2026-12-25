@@ -4,8 +4,8 @@
  * only imports relative `.ts` modules.
  *
  * Trust boundary: unit prices default to the catalog `selling_price`; the client may override a
- * price or discount only when `allowPriceOverride` (admin / ops). Tax codes for catalog lines come
- * from the product row, never from the client.
+ * price or discount only when `allowPriceOverride` (admin / ops). The tax code of a line is its
+ * product's, or another configured code with a reason when `allowTaxOverride`; a rate is never input.
  */
 import {
   currencyMinorUnits,
@@ -16,6 +16,8 @@ import {
 } from "../money/decimal.ts";
 import {
   computeDocumentTax,
+  knownTaxCode,
+  normalizeTaxCode,
   type TaxContext,
   type TaxLineResult,
   type TaxProfile,
@@ -41,14 +43,22 @@ export type PricingLineInput = {
   discount?: string;
   hsnSac: string | null;
   uom?: string;
+  /** Set together: use this code instead of the product's, and why. */
   taxCode: string | null;
+  taxReason: string | null;
 };
+
+/** Saved in document_tax_notes with the line. */
+export type RpcTaxNote = { kind: "fallback" } | { kind: "override"; reason: string };
 
 export type RpcLine = TaxLineResult & {
   product_id: string | null;
   description: string | null;
   hsn_sac: string | null;
   uom: string | null;
+  /** The code the line was taxed with, spelled as in the tenant's table when it is there. */
+  tax_code: string | null;
+  tax_note: RpcTaxNote | null;
 };
 
 export type PricedDocument = {
@@ -57,11 +67,15 @@ export type PricedDocument = {
   supplyType: TaxResult["supplyType"];
   reverseCharge: boolean;
   breakdown: TaxResult["breakdown"];
-  /** Lines charged the default rate because their tax code has no rate. Kept out of the RPC line JSON. */
-  unknownTaxCodes: TaxResult["unknownTaxCodes"];
 };
 
-export type PricingErrorCode = "price_override" | "price_missing" | "product_missing" | "payment_mismatch";
+export type PricingErrorCode =
+  | "price_override"
+  | "price_missing"
+  | "product_missing"
+  | "payment_mismatch"
+  | "tax_override"
+  | "tax_code_unknown";
 
 export class PricingError extends Error {
   readonly code: PricingErrorCode;
@@ -87,11 +101,19 @@ export function priceDocument(input: {
   products: ReadonlyMap<string, PricedProduct>;
   lines: readonly PricingLineInput[];
   allowPriceOverride: boolean;
+  allowTaxOverride: boolean;
   resolver?: TaxRateResolver;
 }): PricedDocument {
   const { profile, context, products, lines, allowPriceOverride } = input;
   const decimals = currencyMinorUnits(context.currency);
   const meta: Omit<RpcLine, keyof TaxLineResult>[] = [];
+  const taxFor = (line: PricingLineInput, own: string | null): Pick<RpcLine, "tax_code" | "tax_note"> => {
+    if (line.taxCode === null) return { tax_code: own && (knownTaxCode(profile, own) ?? own), tax_note: null };
+    if (!input.allowTaxOverride || !line.taxReason) throw new PricingError("tax_override", "tax_code");
+    const code = knownTaxCode(profile, line.taxCode);
+    if (code === null) throw new PricingError("tax_code_unknown", "tax_code");
+    return { tax_code: code, tax_note: { kind: "override", reason: line.taxReason } };
+  };
   const taxLines = lines.map((line) => {
     if (line.productId) {
       const product = products.get(line.productId);
@@ -105,18 +127,21 @@ export function priceDocument(input: {
         }
         if (parseUnits(discount) !== ZERO) throw new PricingError("price_override", "discount");
       }
-      meta.push({ product_id: product.id, description: null, hsn_sac: null, uom: null });
-      return { quantity: line.quantity, unitPrice, discount, taxCode: product.taxCode };
+      const tax = taxFor(line, product.taxCode);
+      meta.push({ product_id: product.id, description: null, hsn_sac: null, uom: null, ...tax });
+      return { quantity: line.quantity, unitPrice, discount, taxCode: tax.tax_code };
     }
     if (!allowPriceOverride) throw new PricingError("price_override", "product_id");
     if (line.unitPrice === undefined) throw new PricingError("price_missing", "unit_price");
+    const tax = taxFor(line, null);
     meta.push({
       product_id: null,
       description: line.description,
       hsn_sac: line.hsnSac,
       uom: line.uom ?? "ea",
+      ...tax,
     });
-    return { quantity: line.quantity, unitPrice: line.unitPrice, discount: line.discount ?? "0", taxCode: line.taxCode };
+    return { quantity: line.quantity, unitPrice: line.unitPrice, discount: line.discount ?? "0", taxCode: tax.tax_code };
   });
 
   // Prices must be representable in the document currency (e.g. JPY has no minor unit).
@@ -127,14 +152,48 @@ export function priceDocument(input: {
   }
 
   const result = computeDocumentTax(profile, context, taxLines, input.resolver);
+  for (const { index } of result.unknownTaxCodes) meta[index].tax_note = { kind: "fallback" };
   return {
     lines: result.lines.map((l, i) => ({ ...meta[i], ...l })),
     totals: result.totals,
     supplyType: result.supplyType,
     reverseCharge: result.reverseCharge,
     breakdown: result.breakdown,
-    unknownTaxCodes: result.unknownTaxCodes,
   };
+}
+
+/** What the audit row of a saved document says about its tax. Empty when every line uses its own code. */
+export function taxNotesForAudit(lines: readonly Pick<RpcLine, "tax_code" | "tax_note" | "tax_rate">[]) {
+  return lines.flatMap((l, i) =>
+    l.tax_note
+      ? [
+          {
+            line_no: i + 1,
+            kind: l.tax_note.kind,
+            tax_code: l.tax_code ?? "",
+            tax_rate: l.tax_rate,
+            ...(l.tax_note.kind === "override" ? { reason: l.tax_note.reason } : {}),
+          },
+        ]
+      : []
+  );
+}
+
+export type TaxOverride = { productId: string | null; taxCode: string; reason: string };
+
+/**
+ * True when every requested override is one a manager already saved on the quotation (each saved one counts once),
+ * so a sales rep can edit the rest of it. SQL twin: app.quote_tax_override_guard.
+ */
+export function keepsSavedOverrides(requested: readonly TaxOverride[], saved: readonly TaxOverride[]): boolean {
+  const key = (o: TaxOverride) => JSON.stringify([o.productId, normalizeTaxCode(o.taxCode), o.reason]);
+  const left = saved.map(key);
+  return requested.every((o) => {
+    const at = left.indexOf(key(o));
+    if (at < 0) return false;
+    left.splice(at, 1);
+    return true;
+  });
 }
 
 // ---------------------------------------------------------------------------

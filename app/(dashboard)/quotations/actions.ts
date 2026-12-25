@@ -25,6 +25,7 @@ import {
 import { generateQuoteToken, quoteLinkPath } from "@/lib/crm/token";
 import type { ActionResultWith } from "@/lib/db/errors";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
+import { taxNotesForAudit } from "@/lib/orders/pricing-core";
 
 const PATHS = ["/quotations", "/crm"] as const;
 
@@ -39,7 +40,7 @@ export async function previewQuotationAction(input: z.input<typeof quotePreviewS
   return runCrmAction(
     { permission: "quotes.manage", target: "quotes.preview", schema: quotePreviewSchema, input, lock: false },
     async (tx, v, role) => {
-      const priced = await priceQuotation(tx, v);
+      const priced = await priceQuotation(tx, v, role);
       return { ...priced.preview, margin: can(role, "quotes.view_cost") ? await previewMargin(tx, priced) : null };
     }
   );
@@ -60,8 +61,8 @@ export type SavedQuote = {
 export async function saveQuotationAction(input: z.input<typeof quoteSaveSchema>): Promise<ActionResultWith<SavedQuote>> {
   return runCrmAction(
     { permission: "quotes.manage", target: "quotes.save", schema: quoteSaveSchema, input, revalidate: PATHS },
-    async (tx, v) => {
-      const { payload } = await priceQuotation(tx, v);
+    async (tx, v, role) => {
+      const { payload } = await priceQuotation(tx, v, role);
       const before = v.quotationId
         ? (
             await tx.execute<{ status: string; revision: number; grand_total: string }>(sql`
@@ -98,6 +99,7 @@ export async function saveQuotationAction(input: z.input<typeof quoteSaveSchema>
           "saved quotation"
         ).grand_total;
         const revised = before !== undefined && r.revision > before.revision;
+        const taxNotes = taxNotesForAudit(payload.lines);
         await logAction(tx, {
           action: !v.quotationId ? AUDIT_ACTIONS.quoteCreated : revised ? AUDIT_ACTIONS.quoteRevised : AUDIT_ACTIONS.quoteUpdated,
           entityType: "quotation",
@@ -105,6 +107,7 @@ export async function saveQuotationAction(input: z.input<typeof quoteSaveSchema>
           summary: `Quote ${r.quote_number} ${!v.quotationId ? "created" : revised ? `revised to v${r.revision}` : "updated"}`,
           before: before && { status: before.status, revision: before.revision, grand_total: before.grand_total },
           after: { status: r.status, revision: r.revision, grand_total: total, margin_status: r.margin_status },
+          ...(taxNotes.length ? { metadata: { tax_notes: taxNotes } } : {}),
         });
       }
       return {

@@ -14,6 +14,7 @@ import {
   updatePosRegisterAction,
 } from "@/app/(dashboard)/pos/actions";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
+import { LineTax } from "@/components/commerce/line-tax";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -382,20 +383,25 @@ export function PosScreen({
       >
         <fieldset disabled={pending || !session} className="space-y-3">
           <ul className="divide-y rounded-md border">
-            {lines.map((line) => (
-              <li key={line.productId} className="space-y-2 px-3 py-2 text-sm">
-                <div className="flex justify-between gap-2">
-                  <span className="min-w-0 break-all"><span className="font-mono tabular-nums">{line.sku}</span> · {line.name}</span>
-                  <span className="tabular-nums text-muted-foreground">{t("available")} {formatNumber(line.available, locale)}</span>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <Input aria-label={t("qty")} value={line.quantity} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { quantity: e.target.value })} />
-                  <Input aria-label={t("price")} value={line.unitPrice} inputMode="decimal" readOnly={!canOverridePrice} className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { unitPrice: e.target.value })} />
-                  <Input aria-label={t("discount")} value={line.discount} inputMode="decimal" readOnly={!canOverridePrice} className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { discount: e.target.value })} />
-                </div>
-                <Button type="button" variant="outline" className="min-h-11" onClick={() => setLines((current) => current.filter((item) => item.productId !== line.productId))}>{tCommon("remove")}</Button>
-              </li>
-            ))}
+            {lines.map((line, index) => {
+              // Hidden while a newer total is on its way: the shown lines may no longer match.
+              const tax = !stale && preview?.lines.length === lines.length ? preview.lines[index] : undefined;
+              return (
+                <li key={line.productId} className="space-y-2 px-3 py-2 text-sm">
+                  <div className="flex justify-between gap-2">
+                    <span className="min-w-0 break-all"><span className="font-mono tabular-nums">{line.sku}</span> · {line.name}</span>
+                    <span className="tabular-nums text-muted-foreground">{t("available")} {formatNumber(line.available, locale)}</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Input aria-label={t("qty")} value={line.quantity} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { quantity: e.target.value })} />
+                    <Input aria-label={t("price")} value={line.unitPrice} inputMode="decimal" readOnly={!canOverridePrice} className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { unitPrice: e.target.value })} />
+                    <Input aria-label={t("discount")} value={line.discount} inputMode="decimal" readOnly={!canOverridePrice} className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { discount: e.target.value })} />
+                  </div>
+                  {tax ? <LineTax code={tax.taxCode} rate={tax.taxRate} fallback={tax.taxFallback} /> : null}
+                  <Button type="button" variant="outline" className="min-h-11" onClick={() => setLines((current) => current.filter((item) => item.productId !== line.productId))}>{tCommon("remove")}</Button>
+                </li>
+              );
+            })}
             {lines.length === 0 ? <li className="px-3 py-6 text-sm text-muted-foreground">{t("emptyCart")}</li> : null}
           </ul>
           {canOverridePrice ? (

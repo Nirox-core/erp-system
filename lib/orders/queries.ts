@@ -93,8 +93,13 @@ type OrderRow = {
   sla_due_at: DbTimestamp | null;
   stock_short: boolean;
   latest_invoice_id: string | null;
+  tax_to_check: boolean;
   updated_at: DbTimestamp;
 };
+
+/** For `orders o`. RLS hides every note from warehouse staff, so it is false for them. */
+const TAX_TO_CHECK = sql`exists (select 1 from public.document_tax_notes n
+  where n.tenant_id = o.tenant_id and n.order_id = o.id and n.reviewed_at is null)`;
 
 const ORDER_LIST_COLUMNS = sql`
   o.id, o.order_number, o.external_order_id, o.channel, o.source, o.status, o.payment_status,
@@ -104,6 +109,7 @@ const ORDER_LIST_COLUMNS = sql`
     where inv.order_id = o.id and inv.deleted_at is null
     order by coalesce(inv.issued_at, inv.created_at) desc, inv.id
     limit 1) as latest_invoice_id,
+  ${TAX_TO_CHECK} as tax_to_check,
   o.updated_at`;
 
 function toOrderListItem(r: OrderRow, canViewMoney: boolean): OrderListItem {
@@ -123,6 +129,7 @@ function toOrderListItem(r: OrderRow, canViewMoney: boolean): OrderListItem {
     slaDueAt: iso(r.sla_due_at),
     stockShort: r.stock_short,
     latestInvoiceId: r.latest_invoice_id,
+    taxToCheck: r.tax_to_check,
     updatedAt: toIso(r.updated_at),
   };
 }
@@ -149,6 +156,7 @@ export async function listOrders(
         and o.status not in ('cancelled', 'delivered', 'return_rto')
       `);
     }
+    if (f.tax === "check") conds.push(TAX_TO_CHECK);
     const q = f.q?.trim();
     if (q) {
       const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
@@ -179,6 +187,7 @@ type OrderDetailRow = OrderRow & {
   billing_address: unknown;
   shipping_address: unknown;
   place_of_supply: string | null;
+  tax_profile_id: string | null;
   tax_regime: string | null;
   prices_include_tax: boolean | null;
   subtotal: string | null;
@@ -220,6 +229,7 @@ type OrderItemRow = {
   tax_amount: string;
   line_total: string;
   tax_components: unknown;
+  tax_code: string | null;
 };
 
 /** Order with lines. Read inside an existing tenant transaction (documents / exports reuse it). */
@@ -227,7 +237,7 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
   const rows = await tx.execute<OrderDetailRow>(sql`
     select ${ORDER_LIST_COLUMNS}, o.warehouse_id, o.b2b_account_id, o.channel_connection_id, o.shipping_mode, o.customer_phone,
       o.customer_email, o.customer_tax_id, o.billing_address, o.shipping_address, o.place_of_supply,
-      o.tax_regime, o.prices_include_tax, o.subtotal::text as subtotal, o.tax_total::text as tax_total,
+      o.tax_profile_id, o.tax_regime, o.prices_include_tax, o.subtotal::text as subtotal, o.tax_total::text as tax_total,
       o.discount_total::text as discount_total, o.rounding_adjustment::text as rounding_adjustment,
       o.base_currency::text as base_currency, o.exchange_rate::text as exchange_rate,
       o.base_grand_total::text as base_grand_total, o.carrier, o.tracking_number, o.external_status,
@@ -242,9 +252,18 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
     select id, line_no, product_id, sku, name, hsn_sac, uom, quantity::text as quantity,
       reserved_qty::text as reserved_qty, fulfilled_qty::text as fulfilled_qty, returned_qty::text as returned_qty,
       unit_price::text as unit_price, discount::text as discount, taxable_value::text as taxable_value,
-      tax_rate::text as tax_rate, tax_amount::text as tax_amount, line_total::text as line_total, tax_components
+      tax_rate::text as tax_rate, tax_amount::text as tax_amount, line_total::text as line_total, tax_components, tax_code
     from public.order_items where order_id = ${orderId}::uuid order by line_no
   `);
+  const m = ctx.canViewMoney;
+  const notes = m
+    ? await tx.execute<{ id: string; line_no: number; kind: "fallback" | "override"; reason: string | null; reviewed_at: DbTimestamp | null }>(sql`
+        select id, line_no, kind, reason, reviewed_at from public.document_tax_notes
+        where order_id = ${orderId}::uuid order by created_at, id
+      `)
+    : [];
+  // Ordered oldest first, so the newest note of a line wins.
+  const noteByLine = new Map(notes.map((n) => [n.line_no, n]));
   const componentRows = await tx.execute<{
     id: string;
     order_item_id: string;
@@ -275,10 +294,14 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
     });
     componentsByItem.set(c.order_item_id, list);
   }
-  const m = ctx.canViewMoney;
   const invoices = can(ctx.role, "invoices.view")
     ? await queryInvoices(tx, [sql`i.order_id = ${orderId}::uuid`], 50, 0)
     : [];
+  // Same rules as app.rpc_order_tax_override, which decides.
+  const invoiced = invoices.some(
+    (i) => i.source === "erp" && i.status !== "void" && ["tax_invoice", "delivery_challan"].includes(i.invoiceType)
+  );
+  const fixed = ["marketplace", "pos"].includes(r.source) || ["cancelled", "return_rto"].includes(r.status);
   return {
     ...toOrderListItem(r, m),
     warehouseId: r.warehouse_id,
@@ -291,6 +314,9 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
     billingAddress: fromDbAddress(r.billing_address),
     shippingAddress: fromDbAddress(r.shipping_address),
     placeOfSupply: r.place_of_supply,
+    taxProfileId: r.tax_profile_id,
+    taxState: invoiced ? "invoiced" : fixed ? "fixed" : "editable",
+    uncheckedTaxNoteIds: notes.filter((n) => n.reviewed_at === null).map((n) => n.id),
     taxRegime: r.tax_regime,
     pricesIncludeTax: r.prices_include_tax === true,
     subtotal: money(r.subtotal, m),
@@ -311,8 +337,9 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
     deliveredAt: iso(r.delivered_at),
     cancelledAt: iso(r.cancelled_at),
     returnedAt: iso(r.returned_at),
-    items: items.map(
-      (i): OrderItemDto => ({
+    items: items.map((i): OrderItemDto => {
+      const note = noteByLine.get(i.line_no);
+      return {
         id: i.id,
         lineNo: i.line_no,
         productId: i.product_id,
@@ -331,9 +358,11 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
         taxAmount: money(i.tax_amount, m),
         lineTotal: money(i.line_total, m),
         taxComponents: m ? components(i.tax_components) : null,
+        taxCode: money(i.tax_code, m),
+        taxNote: note ? { kind: note.kind, reason: note.reason, checkedAt: iso(note.reviewed_at) } : null,
         components: componentsByItem.get(i.id) ?? [],
-      })
-    ),
+      };
+    }),
     invoices,
     canViewMoney: m,
   };
@@ -554,11 +583,12 @@ export async function loadInvoiceDetail(tx: DbTx, invoiceId: string): Promise<In
     tax_amount: string;
     line_total: string;
     tax_components: unknown;
+    tax_code: string | null;
   }>(sql`
     select id, line_no, product_id, sku, description, hsn_sac, uom, quantity::text as quantity,
       credited_qty::text as credited_qty, unit_price::text as unit_price, discount::text as discount,
       taxable_value::text as taxable_value, tax_rate::text as tax_rate, tax_amount::text as tax_amount,
-      line_total::text as line_total, tax_components
+      line_total::text as line_total, tax_components, tax_code
     from public.invoice_items where invoice_id = ${invoiceId}::uuid order by line_no
   `);
   const payments = await tx.execute<{
@@ -623,6 +653,7 @@ export async function loadInvoiceDetail(tx: DbTx, invoiceId: string): Promise<In
         taxAmount: i.tax_amount,
         lineTotal: i.line_total,
         taxComponents: components(i.tax_components),
+        taxCode: i.tax_code,
       })
     ),
     payments: payments.map(

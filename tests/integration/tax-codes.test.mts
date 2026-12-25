@@ -227,12 +227,21 @@ describe("tax codes on products", () => {
     assert.equal(!stale.ok && stale.error, "stale");
     const missing = await bulk([rows[0]!, { ...rows[1]!, id: randomUUID() }], "GST5");
     assert.equal(!missing.ok && missing.error, "not_found");
-    const [foreign] = await owner<Row[]>`
-      select id, sku, tax_code, tax_profile_id, updated_at from public.products
-      where tenant_id <> ${TENANT_ONE} and deleted_at is null limit 1`;
-    if (foreign) {
+    // Another workspace with its own product, seeded here so this check always runs.
+    const otherTenant = randomUUID();
+    try {
+      await owner`insert into public.tenants (id, slug, name, country_code, base_currency) values (${otherTenant}, ${`tc-${RUN.toLowerCase()}`}, 'Other workspace', 'IN', 'INR')`;
+      const [foreign] = await owner<Row[]>`
+        insert into public.products (tenant_id, sku, name, selling_price, tax_code) values (${otherTenant}, ${sku("FOREIGN")}, 'Not ours', 100, 'OLDVAT')
+        returning id, sku, tax_code, tax_profile_id, updated_at`;
+      assert.ok(foreign);
       const cross = await bulk([rows[0]!, foreign], "GST5");
       assert.equal(!cross.ok && cross.error, "not_found", "another workspace's product does not exist here");
+      const [untouched] = await owner<Row[]>`select tax_code, updated_at from public.products where id = ${foreign.id}`;
+      assert.deepEqual([untouched!.tax_code, untouched!.updated_at], ["OLDVAT", foreign.updated_at]);
+    } finally {
+      await owner`delete from public.products where tenant_id = ${otherTenant}`;
+      await owner`delete from public.tenants where id = ${otherTenant}`;
     }
     assert.deepEqual([(await get("B1")).tax_code, (await get("B2")).tax_code], [null, "OLDVAT"], "nothing was half-written");
     assert.equal((await audits("catalog.tax_code_bulk_set")).length, counted);

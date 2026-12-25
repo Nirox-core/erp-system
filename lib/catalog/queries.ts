@@ -45,8 +45,8 @@ import {
   type TransferListFilters,
 } from "./schemas";
 import { loadTaxCodes, UNKNOWN_TAX_CODE } from "@/lib/tax/codes";
-import { normalizeTaxCode } from "@/lib/tax/engine";
-import type { TaxCodeTable } from "@/lib/tax/rates";
+import { normalizeTaxCode, regimeUsesTaxCodes } from "@/lib/tax/engine";
+import { readTaxRates, type TaxCodeTable } from "@/lib/tax/rates";
 
 import type { DimensionUnit, WeightUnit } from "./units";
 
@@ -458,9 +458,9 @@ export async function listCatalogFacets(): Promise<CatalogFacets> {
   });
 }
 
-/** Tax profile options for order and quotation forms (no config payload). */
+/** Tax profile options for order and quotation forms, with the codes a line may be changed to. */
 export async function listTaxProfileOptions(): Promise<
-  { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean }[]
+  { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean; taxCodes: TaxCodeTable }[]
 > {
   return withCatalogRead("catalog.manage", async (tx) => {
     const rows = await tx.execute<{
@@ -469,8 +469,9 @@ export async function listTaxProfileOptions(): Promise<
       country_code: string;
       tax_regime: string;
       is_default: boolean;
+      config: Record<string, unknown> | null;
     }>(sql`
-      select id, name, country_code, tax_regime, is_default
+      select id, name, country_code, tax_regime, is_default, config
       from public.tax_profiles order by is_default desc, name
     `);
     return rows.map((r) => ({
@@ -479,6 +480,7 @@ export async function listTaxProfileOptions(): Promise<
       countryCode: r.country_code,
       taxRegime: r.tax_regime,
       isDefault: r.is_default,
+      taxCodes: { usesCodes: regimeUsesTaxCodes(r.tax_regime), ...readTaxRates(r.config) },
     }));
   });
 }
