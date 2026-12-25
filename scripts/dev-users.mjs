@@ -72,6 +72,8 @@ export async function seedDevUsers() {
   });
   const sql = postgres(status.DB_URL, { max: 1, prepare: false, onnotice: () => {} });
   try {
+    // Attempts of earlier test runs must not lock these accounts or this machine out.
+    await sql`delete from app.auth_rate_limits`;
     for (const u of DEV_USERS) {
       const password = devPassword(status, u.key);
       const existing = await sql`select id from auth.users where email = ${u.email}`;

@@ -366,6 +366,14 @@ describe("phase 6 logistics (real sessions, real DB)", () => {
     const manifest = ok(await logistics.createManifestAction({ shipmentIds: [shipment.shipmentId], idempotencyKey: key("mf") }));
     const pdf = await manifestRoute.GET(new Request("http://localhost/x"), { params: Promise.resolve({ manifestId: manifest.manifestId }) });
     assert.ok([200, 302].includes(pdf.status), `manifest ${pdf.status}`);
+    // Each opened document is logged once, with its number and nothing about the buyer. A refused one is not.
+    assert.equal((await get("nothing")).status, 404);
+    const opened = await admin<{ entity_type: string; type: string; reference: string; all: string }[]>`
+      select entity_type, metadata->>'document_type' as type, metadata->>'reference' as reference, row_to_json(a)::text as all from public.audit_logs a
+      where action = 'document.opened' and entity_id in (${shipment.shipmentId}, ${manifest.manifestId}) order by created_at`;
+    assert.deepEqual(opened.map((r) => [r.entity_type, r.type]), [["shipment", "shipping_label"], ["shipment", "packing_slip"], ["pickup_manifest", "manifest"]]);
+    assert.equal(opened[0]!.reference, d.awb);
+    for (const r of opened) assert.ok(!r.all.includes(BUYER.name) && !r.all.includes(STREET) && !r.all.includes("token="), r.all);
     ok(await logistics.handoverManifestAction({ manifestId: manifest.manifestId, idempotencyKey: key("ho") }));
     assert.equal((await detail(shipment.shipmentId)).status, "picked_up");
   });

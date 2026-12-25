@@ -10,8 +10,8 @@ import { headers } from "next/headers";
  * audit_logs table. At most one durable row per (client, key) per window; the next row
  * written for that key carries how many repeats were suppressed, so nothing is hidden.
  *
- * Per server instance (in-memory). Multi-instance deployments should add an edge/WAF rate
- * limit in front; this bounds rows per instance, not globally.
+ * Per server instance (in-memory): it bounds rows, not attempts. The attempts themselves are limited in Postgres
+ * for all instances together (lib/auth/rate-limit.ts).
  */
 const WINDOW_MS = 60_000;
 const MAX_KEYS = 10_000;

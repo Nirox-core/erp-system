@@ -4,7 +4,7 @@ import { z } from "zod";
 import { withSessionTenant } from "@/lib/db/pool";
 import { loadSellerHeader } from "@/lib/documents/queries";
 import { documentFileName, packingSlipDocument, picklistDocument, renderDocument } from "@/lib/documents/render";
-import { binaryResponse, guardRoute, textResponse } from "@/lib/documents/route-helpers";
+import { binaryResponse, guardRoute, logDocumentOpened, textResponse } from "@/lib/documents/route-helpers";
 import { loadOrderDetail } from "@/lib/orders/queries";
 import { documentRenderSchema, orderDocumentSchema } from "@/lib/orders/schemas";
 
@@ -40,5 +40,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ orderId: st
 
   const model =
     kind.data.kind === "picklist" ? picklistDocument(data.order, data.seller, data.bins) : packingSlipDocument(data.order, data.seller);
-  return binaryResponse(renderDocument(model, query.data.format), "application/pdf", documentFileName(model), "inline");
+  const pdf = renderDocument(model, query.data.format);
+  await logDocumentOpened(session, kind.data.kind === "picklist" ? "picklist" : "packing_slip", { id: id.data, reference: data.order.orderNumber ?? id.data });
+  return binaryResponse(pdf, "application/pdf", documentFileName(model), "inline");
 }

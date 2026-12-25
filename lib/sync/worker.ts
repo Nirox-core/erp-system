@@ -30,6 +30,7 @@ import {
 } from "@/lib/db/sync-worker";
 
 import { configuredAppOrigin, trackingUrl } from "@/lib/logistics/routing";
+import type { TerminalJobFailure } from "@/lib/email/ops-alerts-core";
 import { uploadMarketplaceDocument } from "@/lib/supabase/storage";
 
 import { runCourierWorker } from "./courier-worker";
@@ -446,9 +447,12 @@ async function runJob(job: ClaimedJob): Promise<Outcome> {
 
 /**
  * Process due jobs. `tenantId` / `sandboxOnly` scope a run (the "process sandbox now" action
- * passes the session tenant); the cron route passes neither.
+ * passes the session tenant); the cron route passes neither. `onTerminalFailure` hears about every
+ * non-sandbox job that will not be tried again.
  */
-export async function runSyncWorker(opts: { limit?: number; tenantId?: string | null; sandboxOnly?: boolean } = {}): Promise<WorkerRunSummary> {
+export async function runSyncWorker(
+  opts: { limit?: number; tenantId?: string | null; sandboxOnly?: boolean; onTerminalFailure?: (failure: TerminalJobFailure) => void } = {}
+): Promise<WorkerRunSummary> {
   const summary: WorkerRunSummary = { claimed: 0, succeeded: 0, failed: 0, retried: 0, leaseLost: 0 };
   // Cron runs (no tenant scope) also queue the order polling fallback before claiming.
   if (!opts.tenantId) summary.pollsQueued = await scheduleOrderPolls(50, orderPollInterval());
@@ -463,9 +467,9 @@ export async function runSyncWorker(opts: { limit?: number; tenantId?: string | 
     });
     if (jobs.length === 0) break;
     summary.claimed += jobs.length;
-    await runClaimedJobs(jobs, summary);
+    await runClaimedJobs(jobs, summary, opts.onTerminalFailure);
   }
-  const courier = await runCourierWorker({ limit: opts.limit, tenantId: opts.tenantId ?? null, sandboxOnly: opts.sandboxOnly ?? false });
+  const courier = await runCourierWorker({ limit: opts.limit, tenantId: opts.tenantId ?? null, sandboxOnly: opts.sandboxOnly ?? false, onTerminalFailure: opts.onTerminalFailure });
   summary.claimed += courier.claimed;
   summary.succeeded += courier.succeeded;
   summary.failed += courier.failed;
@@ -475,7 +479,7 @@ export async function runSyncWorker(opts: { limit?: number; tenantId?: string | 
   return summary;
 }
 
-async function runClaimedJobs(jobs: ClaimedJob[], summary: WorkerRunSummary): Promise<void> {
+async function runClaimedJobs(jobs: ClaimedJob[], summary: WorkerRunSummary, onTerminalFailure?: (failure: TerminalJobFailure) => void): Promise<void> {
   for (const job of jobs) {
     const started = Date.now();
     let outcome: Outcome;
@@ -491,7 +495,10 @@ async function runClaimedJobs(jobs: ClaimedJob[], summary: WorkerRunSummary): Pr
       const status = await finishSyncJob(job.job_id, job.lease_token, outcome);
       if (status === "succeeded") summary.succeeded += 1;
       else if (status === "queued") summary.retried += 1;
-      else summary.failed += 1;
+      else {
+        summary.failed += 1;
+        if (!job.sandbox) onTerminalFailure?.({ queue: "marketplace", jobType: job.job_type, errorCode: outcome.error_code ?? status, jobId: job.job_id });
+      }
     } catch (err) {
       if (mapDbError(err) === "lease_lost") {
         // Disconnected or lease expired while the call ran: the result is discarded on purpose.

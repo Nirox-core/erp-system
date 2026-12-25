@@ -226,7 +226,10 @@ describe("phase 4 marketplaces (real sessions, real DB)", () => {
     const queued = ok(await integrations.testChannelConnectionAction({ connectionId: liveConnectionId, idempotencyKey: key("live-test") }));
     const session = await getServerSessionContext();
     assert.ok(session.tenantId);
-    const summary = await runSyncWorker({ tenantId: session.tenantId, limit: 50 });
+    const failed: { jobId: string; jobType: string; errorCode: string }[] = [];
+    const summary = await runSyncWorker({ tenantId: session.tenantId, limit: 50, onTerminalFailure: (f) => failed.push(f) });
+    // The operator hears about a job that is given up.
+    assert.deepEqual(failed.filter((f) => f.jobId === queued.jobId).map((f) => f.errorCode), ["live_not_enabled"]);
     assert.ok(summary.claimed >= 1);
     const jobs = await marketplace.listSyncJobs({ connectionId: liveConnectionId });
     const job = jobs.find((j) => j.id === queued.jobId);

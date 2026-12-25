@@ -396,6 +396,9 @@ describe("phase 5B CRM, price lists and quotations (real sessions, real DB)", ()
     const { quotationId: id } = ok(await save({ assignedUserId: null, dealId: null, leadId: null, b2bAccountId: null }));
     const pdf = await staffPdf.GET(new Request("http://localhost/x"), { params: Promise.resolve({ quotationId: id }) });
     assert.equal(pdf.status, 200);
+    const opened = await inTenant((tx) => tx.execute<{ type: string; n: number }>(sql`
+      select metadata->>'document_type' as type, count(*)::int as n from public.audit_logs where action = 'document.opened' and entity_id = ${id} group by 1`));
+    assert.deepEqual([...opened].map((r) => [r.type, r.n]), [["quotation", 1]]);
     denied(await quotes.simulateBuyerResponseAction({ quotationId: id, action: "accept", message: null }), "quote_state");
     const settings = await q.getQuoteSettings();
     ok(

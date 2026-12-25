@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { guardFailureStatus, guardTenantAction } from "@/lib/auth/guards";
 import { withSessionTenant } from "@/lib/db";
 import { mapDbError } from "@/lib/db/errors";
+import { reportServerErrorLater } from "@/lib/email/ops-alerts";
 import { ALERT_POLL_LIMIT, ALERT_POLL_OVERLAP, type AlertPollBody } from "@/lib/notifications/alert-poll";
 import { selectAfter, selectLatestSeq, selectUnreadCount } from "@/lib/notifications/queries";
 import { pollQuerySchema } from "@/lib/notifications/schemas";
@@ -43,6 +44,7 @@ export async function GET(request: Request): Promise<Response> {
     if (code === "session_invalid") return NextResponse.json({ error: code }, { status: 401, headers: NO_STORE });
     if (code === "forbidden" || code === "workspace_suspended") return NextResponse.json({ error: code }, { status: 403, headers: NO_STORE });
     console.error("[notifications-poll] read failed", err);
+    reportServerErrorLater(err, "route /api/notifications/poll");
     return NextResponse.json({ error: "unexpected" }, { status: 503, headers: NO_STORE });
   }
 }

@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
-import { accountChange, authServiceFailure, checkCurrentPassword, requestJson } from "@/lib/auth/account";
+import { accountChange, attemptsUsedUp, authServiceFailure, checkCurrentPassword, requestJson } from "@/lib/auth/account";
 import { guardAccountAction, toActionFailure } from "@/lib/auth/guards";
 import { checkCode, issueRecoveryCodes, listTotpFactors, removeFactors } from "@/lib/auth/mfa";
 import { hashRecoveryCode, normalizeRecoveryCode } from "@/lib/auth/recovery-codes";
@@ -235,7 +235,7 @@ export async function recoverMfaWithCodeAction(recoveryCode: string): Promise<Ac
                                         ${session.homeTenantId}::uuid, ${request}::jsonb) as result`);
       return rows[0]?.result;
     });
-    if (result === "locked") return { ok: false, error: "rate_limited" };
+    if (result === "locked") return await attemptsUsedUp(session, "recovery_code");
     // The second step is still missing, so this session came from an emailed link: a mailbox must not replace the phone.
     if (result === "not_applicable") return { ok: false, error: "recovery_needs_password" };
     if (result !== "used") return refused;

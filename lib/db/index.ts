@@ -156,14 +156,13 @@ class UnsafePoolRoleErrorForAudit extends Error {
 }
 
 /** Separate connection so a rolled-back tenant transaction cannot forge or erase the row. */
-export async function writeNonSessionAudit(input: NonSessionAuditWrite): Promise<void> {
+export async function writeNonSessionAudit(input: NonSessionAuditWrite): Promise<string> {
   const client = getAuditWriter();
   await assertAuditWriterRole(client);
   if (input.actorUserId) {
     throw new Error("Non-session audit cannot set an actor.");
   }
-  await client.begin(async (tx) => {
-    await tx`
+  const rows = await client<{ id: string }[]>`
       select app.audit_log_nonsession(
         ${input.actorType},
         ${input.action},
@@ -176,6 +175,28 @@ export async function writeNonSessionAudit(input: NonSessionAuditWrite): Promise
         ${JSON.stringify(input.newValues)}::text::jsonb,
         ${JSON.stringify(input.metadata)}::text::jsonb,
         ${null}::uuid
-      )`;
-  });
+      ) as id`;
+  return auditId(rows);
+}
+
+function auditId(rows: readonly { id: string }[]): string {
+  if (!rows[0]?.id) throw new Error("The audit row was not written");
+  return rows[0].id;
+}
+
+/**
+ * A refused sign-in. Postgres looks the address up to find the workspace whose log it belongs to; the address itself is not
+ * stored. Null = belongs to no account (platform log only).
+ */
+export async function writeSignInEvent(input: {
+  email: string | null;
+  action: "auth.login_failed" | "auth.sign_in_rate_limited";
+  summary: string;
+  status: "denied" | "failed";
+  metadata: Record<string, unknown>;
+}): Promise<string> {
+  const client = getAuditWriter();
+  await assertAuditWriterRole(client);
+  return auditId(await client<{ id: string }[]>`
+    select app.sign_in_event(${input.email}, ${input.action}, ${input.summary}, ${input.status}, ${JSON.stringify(input.metadata)}::text::jsonb) as id`);
 }

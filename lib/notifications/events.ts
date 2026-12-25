@@ -1,6 +1,6 @@
 /**
  * Phase 7 event catalog (pure). Mirrors the SQL helpers in
- * supabase/migrations/20251225000023_phase7_realtime_alerts.sql and 20251226000025 (risk.*), 20251227000026 (ai.*) (app.notify_event_roles,
+ * supabase/migrations/20251225000023_phase7_realtime_alerts.sql and 20251226000025 (risk.*), 20251227000026 (ai.*), 20260102000033 (security.*) (app.notify_event_roles,
  * app.notify_event_severity, app.notify_list_link). The database is the source of truth for who
  * sees a row (RLS on audience_roles / audience_user_ids); these helpers keep UI and tests in step.
  */
@@ -24,6 +24,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "risk.weight_discrepancy",
   "risk.sync_failures",
   "ai.digest_ready",
+  "security.alert",
 ] as const;
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
 
@@ -75,6 +76,8 @@ export function eventRoles(event: NotificationEventType): readonly MembershipRol
     case "risk.sync_failures":
     case "ai.digest_ready":
       return MANAGERS;
+    case "security.alert":
+      return ["tenant_admin"];
     case "crm.followup_due":
       return [];
   }
@@ -149,6 +152,8 @@ export function listLink(event: NotificationEventType, channel?: string | null):
       return "/integrations/sync";
     case "ai.digest_ready":
       return "/ai/digests";
+    case "security.alert":
+      return "/settings/audit-log";
   }
 }
 

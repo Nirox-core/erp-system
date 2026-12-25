@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { withSessionTenant } from "@/lib/db/pool";
-import { binaryResponse, guardRoute, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
+import { binaryResponse, guardRoute, logDocumentOpened, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
 import { renderPackingSlip, renderShippingLabel } from "@/lib/logistics/label";
 import { loadShipmentDocument } from "@/lib/logistics/queries";
 import { signShippingDocumentUrl } from "@/lib/supabase/storage";
@@ -27,14 +27,23 @@ export async function GET(_request: Request, ctx: { params: Promise<{ shipmentId
   if (!doc) return textResponse(404, "Not found");
   const name = doc.shipment.awb ?? shipmentId;
 
-  if (document === "packing-slip") return binaryResponse(renderPackingSlip(doc.packing), "application/pdf", `packing-${name}.pdf`, "inline");
+  const opened = { id: shipmentId, reference: name };
+
+  if (document === "packing-slip") {
+    const pdf = renderPackingSlip(doc.packing);
+    await logDocumentOpened(session, "shipment_packing_slip", opened);
+    return binaryResponse(pdf, "application/pdf", `packing-${name}.pdf`, "inline");
+  }
   if (doc.labelPath) {
     const url = await signShippingDocumentUrl(session.tenantId, doc.labelPath);
     if (!url) return textResponse(503, "Label storage is unavailable");
+    await logDocumentOpened(session, "shipping_label", opened);
     return new Response(null, { status: 302, headers: { ...NO_STORE, location: url } });
   }
   if (doc.route === "manual" && doc.shipment.awb) {
-    return binaryResponse(renderShippingLabel(doc.shipment, { sandbox: false }), "application/pdf", `label-${name}.pdf`, "inline");
+    const pdf = renderShippingLabel(doc.shipment, { sandbox: false });
+    await logDocumentOpened(session, "shipping_label", opened);
+    return binaryResponse(pdf, "application/pdf", `label-${name}.pdf`, "inline");
   }
   return textResponse(409, "Label is not ready yet");
 }

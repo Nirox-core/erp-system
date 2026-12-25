@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
 import { closeIdleSession, getServerSessionContext } from "@/lib/auth/server";
+import { reportServerErrorLater } from "@/lib/email/ops-alerts";
 import { IMPERSONATION_COOKIE } from "@/lib/platform/impersonation-cookie";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -24,6 +25,7 @@ export async function POST(): Promise<Response> {
       }
     } catch (err) {
       console.error("[session-idle] could not end the session", err);
+      reportServerErrorLater(err, "route /api/session/idle");
       return NextResponse.json({ error: "unexpected" }, { status: 503, headers: NO_STORE });
     }
   }

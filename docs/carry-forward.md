@@ -31,11 +31,16 @@
 - [Due: Launch] [From: Stage 1] The inactivity limit is one row for the whole platform (`app.session_policy`, 2 hours). Add a per-workspace setting with a screen if a customer asks for another value.
 - [Due: Launch] [From: Stage 1] Add an absolute session lifetime (from `auth.sessions.created_at`) next to the inactivity limit in `app.session_policy`: a stolen session that is kept active never ends today.
 - [Due: Launch] [From: Stage 1C Step 1] KNOWN BOUNDARY: Resend and the hosted Auth settings were not tested live (no key, no domain). Follow "Email on the live project" in `supabase/README.md` and send one of each email.
-- [Due: Launch] [From: Stage 1C Step 1] The reset-link limit (3 per address, 10 per client in 15 minutes) counts per server instance; move it to Postgres. Supabase's own email limit is the backstop.
-- [Due: Launch] [From: Stage 1C Step 2] The limit on the "Continue" button after a reset link (10 per client in 15 minutes) also counts per server instance and trusts the first `x-forwarded-for` value (`lib/audit/anon-limiter.ts`). Everyone shares the server's address at Supabase Auth: read the client address the host sets, and add an edge limit for it and for sign-in.
+- [Due: Launch] [From: Stage 1D Step 1] Build the Security Events pages (workspace and `/admin`), then point the `security.alert` links (`app.tg_audit_security_alert`, `app.notify_list_link`, `lib/notifications/events.ts`, `lib/security/alerts.ts`) from `/settings/audit-log` to them in a new migration.
+- [Due: Launch] [From: Stage 1D Step 1] KNOWN BOUNDARY: `npm run build`, Playwright, the CI workflow and `instrumentation.ts` inside a real Next.js server were not run in Step 1. Run them in Step 2, and check that a thrown error in a page sends one operator email.
+- [Due: Launch] [From: Stage 1D Step 1] Security events are kept longer than the 365 days in `docs/data-retention.md`, because `audit_logs` rows cannot be deleted. Partition the table by month, with security events in their own partitions.
+- [Due: Launch] [From: Stage 1D Step 1] Write and test a procedure that overwrites the name and email of a former member who has a login (`public.users`, `auth.users`): `audit_logs` refers to the account, so it cannot be deleted.
+- [Due: Launch] [From: Stage 1D Step 1] KNOWN BOUNDARY: a job that Postgres itself marks as dead because its lease ran out is not reported by email; only failures a worker sees are. `/admin/jobs` shows them.
+- [Due: Launch] [From: Stage 1D Step 1] Someone who knows an email address can keep that account from signing in (10 wrong tries in 15 minutes). If it happens, add a CAPTCHA or an edge rule instead of raising the limit.
+- [Due: Launch] [From: Stage 1D Step 1] After two quiet weeks of `[csp-report]` log lines, change `Content-Security-Policy-Report-Only` to the enforcing header in `lib/security/headers.ts`.
+- [Due: Launch] [From: Stage 1D Step 1] The CI build uses made-up values and no database, so pgTAP and integration tests run only on a developer's machine: add a job with a local Supabase stack.
 - [Due: Launch] [From: Stage 1C Step 2] `resendConfirmationAction` answers differently for an unconfirmed account than for an unknown address: give one answer for both, as "Forgot password" does.
 - [Due: Launch] [From: Stage 1C Step 2] A password change by someone in no workspace (`accountChange` in `lib/auth/account.ts`) writes its audit row after Supabase Auth has changed the password. If that insert fails, the person sees an error and no row exists: write an "attempted" row first.
-- [Due: Launch] [From: Stage 1C Step 2] Send a security email when wrong codes or passwords reach the limit of 10 tries; today that is only in `audit_logs`.
 - [Due: Launch] [From: Stage 1C Step 2] The recovery codes screen does not warn before the tab is closed (such a warning could hold up the idle sign-out). New codes can be made in Account security.
 - [Due: Launch] [From: Stage 1C Step 1] Sign-up still accepts 10 characters while reset and change need 12 with mixed characters: use `lib/auth/password-policy.ts` there as well.
 - [Due: Launch] [From: Stage 1C Step 1] `npm run test:integration` takes over 11 minutes on a machine with little free memory because all files share one database; give groups of files their own database so they can run side by side.
@@ -53,9 +58,7 @@
 - [Due: Launch] [From: Phase 6.5] Product drawer image Retry/Remove buttons are below 44px at 390px; business-profile `FieldError` ids need `aria-invalid`/`aria-describedby`; call `router.refresh()` after My Profile and Branding saves.
 - [Due: Launch] [From: Phase 6.5] Run `VALIDATE CONSTRAINT` on the NOT VALID `legal_name` / `timezone` constraints after checking production rows; consider masking tax IDs in audit values.
 - [Due: Launch] [From: Phase 2 audit] Add a scheduled job to expire trials while exempting Tenant #1 (`Founder/Internal`).
-- [Due: Launch] [From: Phase 2 audit] Move anonymous audit-log rate limiting from per-instance memory to edge/shared storage.
 - [Due: Launch] [From: Action Log review] Add throttling/retention rules so invalid-login and webhook audit writes cannot exhaust storage on free/small database tiers.
-- [Due: Launch] [From: Phase 1 audit] Add scheduled retention cleanup for `app.context_claims` so read-only traffic does not grow the table unboundedly.
 - [Due: Launch] [From: Phase 3 Part 1] Add a scheduled sweep for unreferenced `product-images` objects (post-commit Storage removal failures are logged, not retried).
 - [Due: Launch] [From: Phase 2 audit] Add `loading.tsx` skeletons for settings pages.
 - [Due: Launch] [From: Phase 2 audit] Add a contrast check for custom tenant accent colors.
@@ -72,7 +75,7 @@
 - [Due: Launch] [From: Phase 4 Part 1] KNOWN BOUNDARY: wire live marketplace transports (LWA/OAuth token exchange, SP-API signing, Flipkart v3 auth) behind `MARKETPLACE_LIVE_ENABLED`; today live jobs fail closed with `live_not_enabled`.
 - [Due: Launch] [From: Phase 4 Part 1] Verify Flipkart Seller API v3 listing/inventory field names against live sandbox docs (`adapters/marketplace/live/flipkart.ts`).
 - [Due: Launch] [From: Phase 4 Part 1] Per-tenant fairness in `app.sync_claim_jobs` (round-robin / per-tenant cap) and channel rate-limit budgets.
-- [Due: Launch] [From: Phase 4 Part 1] Retention/partitioning for `sync_logs` and terminal `sync_jobs` rows.
+- [Due: Launch] [From: Phase 4 Part 1] Retention for terminal `sync_jobs` and `notification_outbox` rows (their logs are cleaned up after 90 days since 033).
 - [Due: Launch] [From: Phase 4 Part 1] Background re-wrap of `credentials_ciphertext` to the current key version after `CREDENTIALS_ENCRYPTION_KEY` rotation.
 - [Due: Launch] [From: Phase 4 Part 3] KNOWN BOUNDARY: client-bundle secret scan of `.next/static` was not run (reading `.next/**` is denied in this environment); only the source boundary was checked (no `NEXT_PUBLIC_` secrets, `server-only` on credential/worker/DB modules). Run `grep` for env names / `aes-256-gcm` in the built client chunks in CI.
 - [Due: Launch] [From: Phase 4 Part 3] Live adapters: make `createListing` idempotent by `externalSku` (a job retried after a lost lease must not create a second listing).

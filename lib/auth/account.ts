@@ -3,6 +3,8 @@ import "server-only";
 import { isAuthRetryableFetchError, type AuthError } from "@supabase/supabase-js";
 import { sql } from "drizzle-orm";
 
+import { AUDIT_ACTIONS } from "@/lib/audit/actions";
+import { admitAnonymousAudit } from "@/lib/audit/anon-limiter";
 import { logAction, logNonSessionAction, type LogActionInput } from "@/lib/audit/log-action";
 import { requestMeta } from "@/lib/audit/request-meta";
 import type { AccountSession } from "@/lib/auth/guards";
@@ -74,6 +76,22 @@ export async function takeAttempt(accessToken: string, kind: AttemptKind): Promi
   });
 }
 
+/** The answer after 10 wrong tries. Logged at most once a minute, which also alerts the person and the workspace owners. */
+export async function attemptsUsedUp(session: AccountSession, step: AttemptKind | "recovery_code"): Promise<ActionFailure> {
+  const suppressed = admitAnonymousAudit(`attempts:${session.userId}:${step}`);
+  if (suppressed !== null) {
+    await logAccountEvent(session, {
+      action: AUDIT_ACTIONS.authSignInRateLimited,
+      entityType: "auth_account",
+      entityId: session.userId,
+      summary: "Too many wrong tries",
+      status: "denied",
+      metadata: { step, suppressed_repeats: suppressed },
+    });
+  }
+  return { ok: false, error: "rate_limited" };
+}
+
 export async function clearAttempts(accessToken: string, kind: AttemptKind): Promise<void> {
   await withLoginTransaction((tx) => tx.execute(sql`select app.auth_attempt_clear(${accessToken}, ${kind})`));
 }
@@ -90,7 +108,7 @@ export async function requestJson(): Promise<string> {
  */
 export async function checkCurrentPassword(session: AccountSession, password: string, action: LogActionInput["action"]): Promise<ActionFailure | null> {
   if (!session.email) return { ok: false, error: "session_invalid" };
-  if (!(await takeAttempt(session.accessToken, "password"))) return { ok: false, error: "rate_limited" };
+  if (!(await takeAttempt(session.accessToken, "password"))) return attemptsUsedUp(session, "password");
   const auth = createDetachedAuthClient().auth;
   const { data, error } = await auth.signInWithPassword({ email: session.email, password });
   if (error || !data.session) {

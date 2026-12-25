@@ -50,6 +50,7 @@ const orderQueries = await import("@/lib/orders/queries");
 const csvRoute = await import("@/app/(dashboard)/invoices/export/route");
 const zipRoute = await import("@/app/(dashboard)/invoices/export/zip/route");
 const creditPdfRoute = await import("@/app/(dashboard)/invoices/credit-notes/[creditNoteId]/pdf/route");
+const orderDocumentRoute = await import("@/app/(dashboard)/orders/[orderId]/documents/[kind]/route");
 const pdfRoute = await import("@/app/(dashboard)/invoices/[invoiceId]/pdf/route");
 // @ts-expect-error -- plain ESM dev script without type declarations
 const devUsers = (await import("../../scripts/dev-users.mjs")) as {
@@ -328,6 +329,16 @@ describe("phase 5A orders, POS, billing and exports (real sessions, real DB)", (
     assert.equal(notePdf.status, 200);
     assert.equal((await pdfRoute.GET(new Request("http://local/pdf"), { params: Promise.resolve({ invoiceId: randomUUID() }) })).status, 404);
     assert.deepEqual(await logged(), ["invoice", "credit_note"]);
+
+    const orderId = (await inTenant((tx) => tx.execute<{ order_id: string }>(sql`select order_id from public.invoices where id = ${bill.invoiceId}::uuid`)))[0]!.order_id;
+    for (const [kind, status] of [["picklist", 200], ["packing_slip", 200], ["nothing", 400]] as const) {
+      const res = await orderDocumentRoute.GET(new Request("http://local/doc"), { params: Promise.resolve({ orderId, kind }) });
+      assert.equal(res.status, status, kind);
+      if (status === 200) assert.equal(res.headers.get("cache-control"), "no-store");
+    }
+    const opened = await inTenant((tx) => tx.execute<{ type: string; entity_type: string }>(sql`
+      select metadata->>'document_type' as type, entity_type from public.audit_logs where action = 'document.opened' and entity_id = ${orderId} order by created_at`));
+    assert.deepEqual([...opened].map((r) => [r.entity_type, r.type]), [["order", "picklist"], ["order", "packing_slip"]]);
   });
 
   it("concurrent POS checkouts get unique consecutive numbers and never oversell", async () => {

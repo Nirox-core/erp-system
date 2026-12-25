@@ -18,8 +18,8 @@ import { changePasswordSchema, resetPasswordSchema } from "@/lib/auth/password-p
 import { recordLogin } from "@/lib/auth/record-login";
 import { clearResetLink, readResetLink, RESET_CONFIRM_PATH, RESET_LINK_FAILED_PATH } from "@/lib/auth/reset-link";
 import { mfaUrl } from "@/lib/auth/sign-in-url";
+import { rateLimitedFailure, takeRateLimit, type RateLimitResult } from "@/lib/auth/rate-limit";
 import { invalidInput } from "@/lib/catalog/action-helpers";
-import { createRateLimiter } from "@/lib/crm/rate-limit";
 import { withLoginTransaction } from "@/lib/db/pool";
 import type { ActionFailure, ActionResult } from "@/lib/db/errors";
 import { sendSecurityEmail } from "@/lib/email/security-email";
@@ -29,34 +29,36 @@ import { ACCOUNT_AUTH_TIMEOUT_MS, createDetachedAuthClient, createSupabaseServer
 
 const emailSchema = z.string().trim().toLowerCase().email().max(254);
 
-const RESET_WINDOW_MS = 15 * 60_000;
-const resetPerClient = createRateLimiter({ max: 10, windowMs: RESET_WINDOW_MS });
-/** Every person shares this server's address at Supabase Auth: one client must not use up the checks of all others. */
-const confirmPerClient = createRateLimiter({ max: 10, windowMs: RESET_WINDOW_MS });
-const resetPerEmail = createRateLimiter({ max: 3, windowMs: RESET_WINDOW_MS });
+export type PasswordResetRequestResult = { ok: true } | { ok: false; error: "invalid_input" | "rate_limited" | "auth_unavailable"; retryAfterSeconds?: number };
 
 /**
  * Asks Supabase Auth to email a reset link. The answer is the same for every address and is given before Auth is asked, so
- * neither its text nor its timing tells whether an account exists.
+ * neither its text nor its timing tells whether an account exists. The limit counts known and unknown addresses alike.
  */
-export async function requestPasswordResetAction(email: string): Promise<{ ok: true } | { ok: false; error: "invalid_input" }> {
+export async function requestPasswordResetAction(email: string): Promise<PasswordResetRequestResult> {
   const parsed = emailSchema.safeParse(email);
   if (!parsed.success) return { ok: false, error: "invalid_input" };
   const address = parsed.data;
   const emailHash = createHash("sha256").update(address).digest("hex");
   const client = await clientFingerprint();
+  let limit: RateLimitResult;
+  try {
+    limit = await takeRateLimit("password_reset", address);
+  } catch (err) {
+    console.error("[auth] reset limit unavailable; no link sent", err);
+    return { ok: false, error: "auth_unavailable" };
+  }
   after(async () => {
     try {
-      await sendResetLink(address, emailHash, client);
+      await sendResetLink(address, emailHash, client, limit.allowed);
     } catch (err) {
       console.error("[auth] password reset request failed", err);
     }
   });
-  return { ok: true };
+  return limit.allowed ? { ok: true } : rateLimitedFailure(limit.retryAfterSeconds);
 }
 
-async function sendResetLink(address: string, emailHash: string, client: string): Promise<void> {
-  const allowed = resetPerClient.take(client) && resetPerEmail.take(emailHash);
+async function sendResetLink(address: string, emailHash: string, client: string, allowed: boolean): Promise<void> {
   const suppressed = admitAnonymousAudit(`password_reset:${client}:${emailHash}`);
   if (suppressed !== null) {
     await logNonSessionAction({
@@ -86,7 +88,15 @@ async function sendResetLink(address: string, emailHash: string, client: string)
 export async function confirmResetLinkAction(): Promise<void> {
   const link = await readResetLink();
   if (!link) redirect(RESET_LINK_FAILED_PATH);
-  if (!confirmPerClient.take(await clientFingerprint())) redirect(`${RESET_CONFIRM_PATH}?error=rate_limited`);
+  // Every person shares this server's address at Supabase Auth: one client must not use up the checks of all others.
+  let refusal: "rate_limited" | "auth_unavailable" | null;
+  try {
+    refusal = (await takeRateLimit("reset_confirm", null)).allowed ? null : "rate_limited";
+  } catch (err) {
+    console.error("[auth] limit for emailed links unavailable", err);
+    refusal = "auth_unavailable";
+  }
+  if (refusal) redirect(`${RESET_CONFIRM_PATH}?error=${refusal}`);
   const supabase = await createSupabaseServerClient({ timeoutMs: ACCOUNT_AUTH_TIMEOUT_MS });
   const { data, error } =
     "token_hash" in link

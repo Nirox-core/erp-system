@@ -1,12 +1,15 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
+
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { writeNonSessionAudit, type DbTx } from "@/lib/db";
+import { writeNonSessionAudit, writeSignInEvent, type DbTx } from "@/lib/db";
 import { AUDIT_ACTION_VALUES, type AuditAction } from "@/lib/audit/actions";
 import { changedAuditFields, redactAuditValue } from "@/lib/audit/redact";
 import { requestMeta } from "@/lib/audit/request-meta";
+import { scheduleSecurityAlert } from "@/lib/security/alerts";
 
 const statusSchema = z.enum(["success", "denied", "failed"]);
 const entityTypeSchema = z.string().trim().min(1).max(80).regex(/^[a-z0-9_]+$/);
@@ -71,12 +74,14 @@ export async function logAction(tx: DbTx, input: LogActionInput): Promise<void> 
     parsed.summary
   );
 
+  const id = randomUUID();
   await tx.execute(sql`
     insert into public.audit_logs (
-      tenant_id, actor_user_id, actor_type, action, entity_type, entity_id,
+      id, tenant_id, actor_user_id, actor_type, action, entity_type, entity_id,
       summary, status, old_values, new_values, metadata
     )
     select
+      ${id}::uuid,
       app.current_tenant_id(),
       app.current_app_user_id(),
       'user',
@@ -89,6 +94,8 @@ export async function logAction(tx: DbTx, input: LogActionInput): Promise<void> 
       ${JSON.stringify(newValues)}::jsonb,
       ${JSON.stringify(metadata)}::jsonb
   `);
+  // Runs after the response, when this transaction is over. Rolled back = no row = no email.
+  scheduleSecurityAlert(parsed.action, id);
 }
 
 /**
@@ -116,7 +123,7 @@ export async function logNonSessionAction(
     newValues,
     parsed.summary
   );
-  await writeNonSessionAudit({
+  const id = await writeNonSessionAudit({
     actorType: parsed.actorType,
     action: parsed.action,
     entityType: parsed.entityType,
@@ -129,4 +136,12 @@ export async function logNonSessionAction(
     metadata,
     actorUserId: parsed.actorUserId ?? null,
   });
+  scheduleSecurityAlert(parsed.action, id);
+}
+
+/** A refused sign-in (wrong password, or over the limit). `email` is only used to find the account's workspace. */
+export async function logSignInEvent(input: Parameters<typeof writeSignInEvent>[0]): Promise<void> {
+  const meta = await requestMeta();
+  const metadata = redactAuditValue({ ...input.metadata, request_id: meta.requestId, ip: meta.ip, user_agent: meta.userAgent }) as Record<string, unknown>;
+  scheduleSecurityAlert(input.action, await writeSignInEvent({ ...input, metadata }));
 }

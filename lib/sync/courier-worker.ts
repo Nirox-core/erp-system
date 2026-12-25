@@ -25,6 +25,7 @@ import {
   scheduleTrackingPolls,
   type ClaimedCourierJob,
 } from "@/lib/db/sync-worker";
+import type { TerminalJobFailure } from "@/lib/email/ops-alerts-core";
 import { isLiveCourierEnabled, openCourierCredentials } from "@/lib/logistics/credentials";
 import { CredentialKeyUnavailableError } from "@/lib/marketplace/credentials";
 import { fromDbAddress } from "@/lib/orders/dto";
@@ -267,7 +268,12 @@ function trackingPollInterval(): number {
 
 export type CourierRunSummary = { claimed: number; succeeded: number; failed: number; retried: number; leaseLost: number; pollsQueued?: number };
 
-export async function runCourierWorker(opts: { limit?: number; tenantId: string | null; sandboxOnly: boolean }): Promise<CourierRunSummary> {
+export async function runCourierWorker(opts: {
+  limit?: number;
+  tenantId: string | null;
+  sandboxOnly: boolean;
+  onTerminalFailure?: (failure: TerminalJobFailure) => void;
+}): Promise<CourierRunSummary> {
   const summary: CourierRunSummary = { claimed: 0, succeeded: 0, failed: 0, retried: 0, leaseLost: 0 };
   if (!opts.tenantId) summary.pollsQueued = await scheduleTrackingPolls(100, trackingPollInterval());
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
@@ -289,7 +295,10 @@ export async function runCourierWorker(opts: { limit?: number; tenantId: string 
       const status = await finishCourierJob(job.job_id, job.lease_token, outcome);
       if (status === "succeeded") summary.succeeded += 1;
       else if (status === "queued") summary.retried += 1;
-      else summary.failed += 1;
+      else {
+        summary.failed += 1;
+        if (!job.sandbox) opts.onTerminalFailure?.({ queue: "courier", jobType: job.job_type, errorCode: outcome.error_code ?? status, jobId: job.job_id });
+      }
     } catch (err) {
       if (mapDbError(err) !== "lease_lost") {
         // One job that cannot be finished must not stop the batch; its lease expires and it is retried.

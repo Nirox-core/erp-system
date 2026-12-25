@@ -35,7 +35,11 @@ export function SignInForm({ next }: { next: string | null }) {
     // `key` remounts the inputs with the echoed values after each attempt (React 19 resets forms).
     <form key={JSON.stringify(state)} action={action} className="space-y-4" noValidate>
       {next ? <input type="hidden" name="next" value={next} /> : null}
-      {state.error ? <Alert variant="destructive">{t(state.error)}</Alert> : null}
+      {state.error ? (
+        <Alert variant="destructive">
+          {state.retryAfterSeconds ? t("rate_limited_wait", { minutes: Math.ceil(state.retryAfterSeconds / 60) }) : t(state.error)}
+        </Alert>
+      ) : null}
       {state.error === "email_not_confirmed" && state.values?.email ? <ResendConfirmation email={state.values.email} /> : null}
       <div className="space-y-1.5">
         <Label htmlFor="email">{t("email")}</Label>

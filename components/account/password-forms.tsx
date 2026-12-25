@@ -21,7 +21,7 @@ export function ForgotPassword({ linkInvalid }: { linkInvalid: boolean }) {
   const { pending, failure, formProps } = useAccountForm(async (data) => {
     const email = text(data, "email").trim();
     const result = await requestPasswordResetAction(email);
-    if (!result.ok) return { ...result, fieldErrors: { email: ["email_invalid"] } };
+    if (!result.ok) return result.error === "invalid_input" ? { ...result, ok: false, fieldErrors: { email: ["email_invalid"] } } : { ok: false, error: result.error };
     setSentTo(email);
     setRequested(true);
     return null;

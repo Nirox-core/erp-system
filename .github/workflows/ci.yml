@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npm run test:unit
+
+      # No repository secret is used here. Every server value is a marker, so the next step can tell whether one of them
+      # ended up in the files a browser downloads.
+      - name: Build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_APP_URL: https://ci.example.test
+          SUPABASE_URL: https://ci.example.test
+          SUPABASE_PUBLISHABLE_KEY: ci-canary-publishable-key
+          SUPABASE_SECRET_KEY: ci-canary-secret-key
+          DATABASE_URL: postgresql://app_login:ci-canary@127.0.0.1:1/postgres
+          AUDIT_WRITER_DATABASE_URL: postgresql://audit_writer:ci-canary@127.0.0.1:1/postgres
+          SYNC_WORKER_DATABASE_URL: postgresql://sync_worker:ci-canary@127.0.0.1:1/postgres
+          AI_READONLY_DATABASE_URL: postgresql://ai_login:ci-canary@127.0.0.1:1/postgres
+          SYNC_WORKER_SECRET: ci-canary-worker-secret-0123456789abcdef
+          MARKETPLACE_RELAY_SECRET: ci-canary-relay-secret-0123456789abcdef
+          # 32 zero bytes
+          CREDENTIALS_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          CREDENTIALS_ENCRYPTION_KEY_VERSION: "1"
+          RESEND_API_KEY: ci-canary-resend-key
+          EMAIL_FROM: ci-canary@example.test
+          EMAIL_LIVE_ENABLED: "false"
+          ALERT_OPS_EMAIL: ci-canary-ops@example.test
+
+      - name: No server secret in the browser files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d .next/static
+          count=$(find .next/static -type f -name '*.js' | wc -l)
+          if [ "$count" -eq 0 ]; then echo "::error::No browser files found, so nothing was checked"; exit 1; fi
+          pattern='ci-canary'
+          pattern+='|SUPABASE_SECRET_KEY|SUPABASE_SERVICE_ROLE_KEY|[A-Z_]*DATABASE_URL|SYNC_WORKER_SECRET|MARKETPLACE_RELAY_SECRET'
+          pattern+='|CREDENTIALS_ENCRYPTION_KEY|RESEND_API_KEY|ANTHROPIC_API_KEY|ALERT_OPS_EMAIL|aes-256-gcm'
+          pattern+='|sb_secret_[A-Za-z0-9_-]{10,}|sk-ant-[A-Za-z0-9_-]{10,}|re_[A-Za-z0-9]{8,}_[A-Za-z0-9]{16,}|(sk|rk)_live_[A-Za-z0-9]{10,}'
+          pattern+='|postgres(ql)?://[^"'"'"' ]+:[^"'"'"' ]+@|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+          # File names only: a real secret must not be printed into the log.
+          status=0
+          hits=$(grep -rlE --include='*.js' -e "$pattern" .next/static) || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "::error::Server secret or server-only code in browser files:"
+            echo "$hits"
+            exit 1
+          fi
+          # 1 = nothing found; anything else = the scan itself failed.
+          if [ "$status" -ne 1 ]; then echo "::error::The scan failed"; exit 1; fi
+          echo "Checked $count files."

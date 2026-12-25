@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getServerSessionContext } from "@/lib/auth/server";
 import { mapDbError } from "@/lib/db/errors";
 import { touchSession } from "@/lib/db/pool";
+import { reportServerErrorLater } from "@/lib/email/ops-alerts";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,7 @@ export async function POST(): Promise<Response> {
       return NextResponse.json({ error: "session_invalid", idle: false }, { status: 401, headers: NO_STORE });
     }
     console.error("[session-activity] could not record activity", err);
+    reportServerErrorLater(err, "route /api/session/activity");
     return NextResponse.json({ error: "unexpected" }, { status: 503, headers: NO_STORE });
   }
 }

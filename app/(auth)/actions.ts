@@ -8,7 +8,8 @@ import { z } from "zod";
 
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { admitAnonymousAudit, clientFingerprint } from "@/lib/audit/anon-limiter";
-import { logAction, logNonSessionAction } from "@/lib/audit/log-action";
+import { logAction, logNonSessionAction, logSignInEvent } from "@/lib/audit/log-action";
+import { releaseRateLimit, takeRateLimit, type RateLimitResult } from "@/lib/auth/rate-limit";
 import { recordLogin } from "@/lib/auth/record-login";
 import { ACTIVE_TENANT_COOKIE, getServerSessionContext } from "@/lib/auth/server";
 import { withTenant } from "@/lib/db";
@@ -19,6 +20,8 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export type AuthFormState = {
   error?: "invalid_credentials" | "invalid_input" | "signup_failed" | "signup_closed" | "email_not_confirmed" | "audit_unavailable" | "rate_limited";
+  /** With `rate_limited`: when the next try is accepted. */
+  retryAfterSeconds?: number;
   info?: "check_email";
   fieldErrors?: Record<string, string[] | undefined>;
   /** Echoed back on failure so React 19's post-action form reset doesn't wipe them. Never the password. */
@@ -52,6 +55,30 @@ function emailHash(email: string): string {
   return createHash("sha256").update(email).digest("hex");
 }
 
+/**
+ * One row when the limit is reached, then at most one a minute. An account's row goes to its workspace and alerts its
+ * owners. A client over its own limit is only in the platform log: the address typed last may have nothing to do with it.
+ */
+async function logSignInLimit(email: string, limit: RateLimitResult): Promise<void> {
+  const fingerprint = await clientFingerprint();
+  const byAccount = limit.limitedBy === "account";
+  const suppressed = admitAnonymousAudit(`sign_in_limited:${byAccount ? emailHash(email) : fingerprint}`);
+  if (suppressed === null && !limit.hitLimitNow) return;
+  await logSignInEvent({
+    email: byAccount ? email : null,
+    action: AUDIT_ACTIONS.authSignInRateLimited,
+    summary: "Too many sign-in attempts",
+    status: "denied",
+    metadata: {
+      step: "sign_in",
+      limited_by: limit.limitedBy,
+      ...(byAccount ? { email_sha256: emailHash(email) } : {}),
+      client_ref: fingerprint,
+      suppressed_repeats: suppressed ?? 0,
+    },
+  });
+}
+
 export async function signInAction(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
   const parsed = signInSchema.safeParse({
     email: formData.get("email"),
@@ -63,6 +90,17 @@ export async function signInAction(_prev: AuthFormState, formData: FormData): Pr
   }
   const { email, password, next } = parsed.data;
 
+  let limit: RateLimitResult;
+  try {
+    limit = await takeRateLimit("sign_in", email);
+    if (!limit.allowed) await logSignInLimit(email, limit);
+  } catch (err) {
+    // Fail closed: without the shared count, passwords could be guessed without a limit.
+    console.error("[auth] sign-in limit unavailable", err);
+    return { error: "audit_unavailable", values: echo(formData, "email") };
+  }
+  if (!limit.allowed) return { error: "rate_limited", retryAfterSeconds: limit.retryAfterSeconds, values: echo(formData, "email") };
+
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error || !data.session) {
@@ -71,10 +109,9 @@ export async function signInAction(_prev: AuthFormState, formData: FormData): Pr
     const fingerprint = await clientFingerprint();
     const suppressed = admitAnonymousAudit(`login_failed:${fingerprint}:${emailHash(email)}`);
     if (suppressed !== null) {
-      await logNonSessionAction({
-        actorType: "system",
+      await logSignInEvent({
+        email,
         action: AUDIT_ACTIONS.authLoginFailed,
-        entityType: "auth_session",
         summary: "Sign-in failed",
         status: "failed",
         metadata: {
@@ -99,6 +136,7 @@ export async function signInAction(_prev: AuthFormState, formData: FormData): Pr
     await supabase.auth.signOut();
     return { error: "audit_unavailable", values: echo(formData, "email") };
   }
+  await releaseRateLimit("sign_in", email);
   if (login.mfa !== "ok") redirect(mfaUrl(login.mfa, next));
   redirect(safeNext(next) ?? (login.tenantId ? "/dashboard" : "/onboarding"));
 }

@@ -17,6 +17,7 @@ export const PERMISSIONS = {
   "billing.manage": ["tenant_admin"],
   "audit.read": ["tenant_admin", "operations_manager"],
   "audit.export": ["tenant_admin"],
+  "security.events": ["tenant_admin"],
   // Phase 3 catalog / inventory. Cost price and margin are visible to admins and operations
   // managers only; every other role receives cost-stripped DTOs and CSV rows.
   "catalog.view": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],

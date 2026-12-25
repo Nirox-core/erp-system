@@ -3,7 +3,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
-import { accountChange, authServiceFailure, clearAttempts, logAccountEvent, takeAttempt } from "@/lib/auth/account";
+import { accountChange, attemptsUsedUp, authServiceFailure, clearAttempts, logAccountEvent, takeAttempt } from "@/lib/auth/account";
 import type { AccountSession } from "@/lib/auth/guards";
 import { generateRecoveryCodes, hashRecoveryCode } from "@/lib/auth/recovery-codes";
 import { getServerSessionContext } from "@/lib/auth/server";
@@ -67,7 +67,7 @@ export async function checkCode(
   factorId: string,
   code: string
 ): Promise<{ ok: true; accessToken: string } | ActionFailure> {
-  if (!(await takeAttempt(session.accessToken, "code"))) return { ok: false, error: "rate_limited" };
+  if (!(await takeAttempt(session.accessToken, "code"))) return attemptsUsedUp(session, "code");
   const { data, error } = await supabase.auth.mfa.challengeAndVerify({ factorId, code });
   if (error || !data) {
     const service = error && authServiceFailure(error);

@@ -1,6 +1,8 @@
 /** Super-admin control plane inputs. Client-safe. Every mutation needs a reason (audited). */
 import { z } from "zod";
 
+import { SECURITY_EVENT_CATEGORIES } from "../security/event-types.ts";
+
 const uuid = z.guid();
 export const reasonSchema = z.string().trim().min(5, "reason_required").max(500);
 export const QUOTA_METRICS = ["skus", "monthly_orders", "warehouses", "channels", "pos_registers", "seats", "metered_messages", "ai_credits"] as const;
@@ -50,5 +52,21 @@ export const platformAuditFiltersSchema = z.object({
   tenantId: uuid.optional().catch(undefined),
   actionPrefix: z.string().regex(/^[a-z_.]{1,60}$/).optional().catch(undefined),
   ...page,
+});
+const securityFilters = {
+  category: z.enum(SECURITY_EVENT_CATEGORIES).optional().catch(undefined),
+  status: z.enum(["success", "denied", "failed"]).optional().catch(undefined),
+  /** Days in UTC, both included. */
+  from: z.iso.date().optional().catch(undefined),
+  to: z.iso.date().optional().catch(undefined),
+  ...page,
+};
+/** Workspace list. A tenant is never a filter there: it comes from the session. */
+export const securityEventFiltersSchema = z.object(securityFilters);
+export const platformSecurityFiltersSchema = z.object({
+  ...securityFilters,
+  tenantId: uuid.optional().catch(undefined),
+  /** Only events that belong to no workspace, e.g. sign-ins with an unknown address. */
+  unassigned: z.stringbool().or(z.boolean()).default(false).catch(false),
 });
 export const platformPageSchema = z.object(page);

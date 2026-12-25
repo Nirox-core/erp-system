@@ -301,6 +301,7 @@ describe("account security", () => {
     await enrol(owner);
     await login(owner);
     const id = await factorId();
+    const alerted = emails("alert.sign_in");
     // Nine tries are already on the counter.
     await db`insert into app.auth_attempts (user_id, kind, attempts) select id, 'code', 9 from public.users where email = ${owner.email}
       on conflict (user_id, kind) do update set attempts = 9, window_start = now()`;
@@ -308,6 +309,10 @@ describe("account security", () => {
     assert.deepEqual(results.map((r) => (r.ok ? "ok" : r.error)).sort(), ["invalid_code", "rate_limited", "rate_limited"]);
     await login(owner);
     refused(await mfa.verifyMfaChallengeAction(id, code(owner)), "rate_limited");
+    const limited = await audit("auth.sign_in_rate_limited", owner.email);
+    assert.deepEqual(limited.map((r) => [r.status, r.tenant_id]), [["denied", owner.tenantId]], "logged once, in the workspace");
+    await Promise.all(background);
+    assert.equal(emails("alert.sign_in"), alerted + 1);
     assert.equal(await state(), "challenge");
   });
 

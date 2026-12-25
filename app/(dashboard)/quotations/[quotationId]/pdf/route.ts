@@ -7,7 +7,7 @@ import { quotationDocument } from "@/lib/crm/quote-document";
 import { loadQuoteThumbnails } from "@/lib/crm/quote-images";
 import { withSessionTenant } from "@/lib/db/pool";
 import { documentFileName, renderA4 } from "@/lib/documents/render";
-import { binaryResponse, guardRoute, textResponse } from "@/lib/documents/route-helpers";
+import { binaryResponse, guardRoute, logDocumentOpened, textResponse } from "@/lib/documents/route-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -37,5 +37,7 @@ export async function GET(_request: Request, ctx: { params: Promise<{ quotationI
     images: await loadQuoteThumbnails(session.tenantId, context.images),
     label,
   });
-  return binaryResponse(renderA4(model), "application/pdf", documentFileName(model), "inline");
+  const pdf = renderA4(model);
+  await logDocumentOpened(session, "quotation", { id: id.data, reference: quote.quoteNumber });
+  return binaryResponse(pdf, "application/pdf", documentFileName(model), "inline");
 }

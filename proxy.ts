@@ -75,7 +75,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Skip static assets and public token routes (quote / tracking pages carry no session).
-    "/((?!_next/static|_next/image|favicon.ico|icon.svg|quote/|track/|.*\\.(?:png|jpg|jpeg|svg|webp|ico)$).*)",
+    // Skip static assets, public token routes (quote / tracking pages carry no session) and the anonymous monitor routes.
+    "/((?!_next/static|_next/image|favicon.ico|icon.svg|quote/|track/|api/health$|api/csp-report$|.*\\.(?:png|jpg|jpeg|svg|webp|ico)$).*)",
   ],
 };

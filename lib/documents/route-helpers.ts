@@ -38,6 +38,33 @@ export async function logPdfDownload(
   );
 }
 
+const OPENED = {
+  quotation: { entityType: "quotation", label: "Quotation" },
+  picklist: { entityType: "order", label: "Pick list" },
+  packing_slip: { entityType: "order", label: "Packing slip" },
+  shipment_packing_slip: { entityType: "shipment", label: "Packing slip" },
+  shipping_label: { entityType: "shipment", label: "Shipping label" },
+  manifest: { entityType: "pickup_manifest", label: "Manifest" },
+} as const;
+
+/**
+ * Action-log row for one opened document. Like logPdfDownload: written when the document is ready and before it is handed
+ * over, so nothing is served that is not logged, and a refusal (404, 409, 503) is not logged as opened. `reference` is a
+ * document number, never a name.
+ */
+export async function logDocumentOpened(session: TenantSession, kind: keyof typeof OPENED, document: { id: string; reference: string }): Promise<void> {
+  const { entityType, label } = OPENED[kind];
+  await withSessionTenant(session, (tx) =>
+    logAction(tx, {
+      action: AUDIT_ACTIONS.documentOpened,
+      entityType,
+      entityId: document.id,
+      summary: `${label} ${document.reference} opened`,
+      metadata: { document_type: kind === "shipment_packing_slip" ? "packing_slip" : kind, reference: document.reference },
+    })
+  );
+}
+
 export function textResponse(status: number, body: string): Response {
   return new Response(body, { status, headers: { ...NO_STORE, "content-type": "text/plain; charset=utf-8" } });
 }

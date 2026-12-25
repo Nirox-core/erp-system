@@ -3,6 +3,8 @@ export const AUDIT_ACTIONS = {
   authLogin: "auth.login",
   authLogout: "auth.logout",
   authLoginFailed: "auth.login_failed",
+  // Also the limit on codes and on the current password (metadata.step).
+  authSignInRateLimited: "auth.sign_in_rate_limited",
   authAccessDenied: "auth.access_denied",
   authPasswordResetRequested: "auth.password_reset_requested",
   // Written inside Postgres by app.password_recovery_claim().
@@ -88,6 +90,7 @@ export const AUDIT_ACTIONS = {
   invoiceCreditNote: "invoice.credit_note",
   invoiceCreditOverride: "invoice.credit_override",
   invoicePdfDownloaded: "invoice.pdf_downloaded",
+  documentOpened: "document.opened",
   paymentRecorded: "payment.recorded",
   documentSeriesUpdated: "document_series.updated",
   exchangeRateCreated: "exchange_rate.created",

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { withSessionTenant } from "@/lib/db/pool";
-import { binaryResponse, guardRoute, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
+import { binaryResponse, guardRoute, logDocumentOpened, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
 import { renderManifest } from "@/lib/logistics/label";
 import { loadManifestDocument } from "@/lib/logistics/queries";
 import { signShippingDocumentUrl } from "@/lib/supabase/storage";
@@ -18,6 +18,9 @@ export async function GET(_request: Request, ctx: { params: Promise<{ manifestId
   const doc = await withSessionTenant(session, (tx) => loadManifestDocument(tx, id.data));
   if (!doc) return textResponse(404, "Not found");
   const url = doc.storagePath ? await signShippingDocumentUrl(session.tenantId, doc.storagePath) : null;
-  if (url) return new Response(null, { status: 302, headers: { ...NO_STORE, location: url } });
-  return binaryResponse(renderManifest(doc.manifest), "application/pdf", `${doc.manifest.manifestNumber}.pdf`, "inline");
+  const response = url
+    ? new Response(null, { status: 302, headers: { ...NO_STORE, location: url } })
+    : binaryResponse(renderManifest(doc.manifest), "application/pdf", `${doc.manifest.manifestNumber}.pdf`, "inline");
+  await logDocumentOpened(session, "manifest", { id: id.data, reference: doc.manifest.manifestNumber });
+  return response;
 }

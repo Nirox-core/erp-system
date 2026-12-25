@@ -16,6 +16,7 @@ import {
   scanRiskDue,
   type ClaimedNotificationJob,
 } from "@/lib/db/sync-worker";
+import type { TerminalJobFailure } from "@/lib/email/ops-alerts-core";
 import { configuredAppOrigin } from "@/lib/logistics/routing";
 import { CredentialKeyUnavailableError } from "@/lib/marketplace/credentials";
 import { isLiveNotificationsEnabled, openChannelSecrets, openPushSubscription } from "@/lib/notifications/credentials";
@@ -109,7 +110,14 @@ async function dispatch(job: ClaimedNotificationJob, origin: string | undefined)
   }
 }
 
-export async function runNotificationWorker(opts: { limit?: number; tenantId: string | null; sandboxOnly: boolean; scanDue?: boolean }): Promise<NotificationRunSummary> {
+export async function runNotificationWorker(opts: {
+  limit?: number;
+  tenantId: string | null;
+  sandboxOnly: boolean;
+  scanDue?: boolean;
+  /** Hears about every non-sandbox message that will not be tried again. */
+  onTerminalFailure?: (failure: TerminalJobFailure) => void;
+}): Promise<NotificationRunSummary> {
   const summary: NotificationRunSummary = { dueRaised: 0, claimed: 0, sent: 0, failed: 0, retried: 0, leaseLost: 0 };
   if (opts.scanDue && !opts.tenantId) {
     summary.dueRaised = await scanDueNotifications(200);
@@ -148,7 +156,10 @@ export async function runNotificationWorker(opts: { limit?: number; tenantId: st
       const status = await finishNotificationJob(job.outbox_id, job.lease_token, outcome);
       if (status === "sent" || status === "sent_sandbox") summary.sent += 1;
       else if (status === "queued") summary.retried += 1;
-      else summary.failed += 1;
+      else {
+        summary.failed += 1;
+        if (!job.sandbox) opts.onTerminalFailure?.({ queue: "notifications", jobType: job.channel, errorCode: outcome.error_code ?? status, jobId: job.outbox_id });
+      }
     } catch (err) {
       if (mapDbError(err) !== "lease_lost") {
         // One job that cannot be finished must not stop the batch; its lease expires and it is retried.

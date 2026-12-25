@@ -274,7 +274,7 @@ SELECT ok(true, 'no API or app role can run any http function');
 -- The names inside a plpgsql body are only looked up when it runs: go as far as a refused connection on this machine.
 DO $$
 BEGIN
-  IF (SELECT count(*) FROM cron.job j WHERE j.jobname LIKE 'oms-%' AND j.active AND j.username = 'postgres') <> 4 THEN RAISE EXCEPTION 'FAIL: not all four jobs run as postgres'; END IF;
+  IF (SELECT count(*) FROM cron.job j WHERE j.jobname LIKE 'oms-%' AND j.active AND j.username = 'postgres') <> 5 THEN RAISE EXCEPTION 'FAIL: not all five jobs run as postgres'; END IF;
   PERFORM vault.update_secret((SELECT id FROM vault.secrets WHERE name = 'worker_base_url'), 'https://127.0.0.1');
   BEGIN
     PERFORM jobs.invoke_worker('/api/sync/worker');

@@ -171,6 +171,25 @@
       "notYou": "If this wasn't you, reset your password immediately and tell the person who runs your workspace."
     }
   },
+  "securityAlert": {
+    "workspace": "Workspace: {name}",
+    "link": "See what happened: {url}",
+    "sign_in": {
+      "subject": "Too many failed sign-in attempts",
+      "body": "Someone tried too many wrong passwords or codes for an account in your workspace. More tries are refused for up to 15 minutes.",
+      "next": "If this was you or a teammate, wait 15 minutes and try again. If not, choose a new password and turn on two-step login."
+    },
+    "access_change": {
+      "subject": "Someone's access to your workspace changed",
+      "body": "A team member's role was changed, or a team member was removed.",
+      "next": "If you did not expect this, check your team list now."
+    },
+    "key_change": {
+      "subject": "Connection keys were changed",
+      "body": "The keys or settings of a sales channel, courier or alert channel were changed.",
+      "next": "If you did not expect this, check your connections now and replace the keys."
+    }
+  },
   "auth": {
     "signInTitle": "Sign in",
     "signInSubtitle": "Welcome back. Sign in to your workspace.",
@@ -194,6 +213,7 @@
     "signup_closed": "New accounts are closed for now. Ask the person who runs this workspace for access.",
     "audit_unavailable": "Sign-in is temporarily unavailable. Try again shortly.",
     "rate_limited": "Too many attempts. Wait a minute and try again.",
+    "rate_limited_wait": "Too many attempts. Try again in {minutes, plural, one {# minute} other {# minutes}}.",
     "email_not_confirmed": "Confirm your email first: open the link we sent you, then sign in.",
     "resend": "Send the email again",
     "resending": "Sending...",
@@ -2856,6 +2876,9 @@
       },
       "ai": {
         "digest_ready": "Business digest"
+      },
+      "security": {
+        "alert": "Security alert"
       }
     },
     "preferencesTitle": "My notification preferences",

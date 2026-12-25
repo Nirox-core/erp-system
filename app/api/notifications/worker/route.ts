@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { logAnonymousDenial } from "@/lib/auth/guards";
 import { SyncWorkerNotConfiguredError } from "@/lib/db/sync-worker";
+import { reportJobFailures, reportServerError, type TerminalJobFailure } from "@/lib/email/ops-alerts";
 import { CredentialKeyUnavailableError } from "@/lib/marketplace/credentials";
 import { runNotificationWorker } from "@/lib/notifications/worker";
 
@@ -49,15 +50,21 @@ export async function POST(request: Request): Promise<Response> {
   const parsed = bodySchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400, headers: NO_STORE });
 
+  const failures: TerminalJobFailure[] = [];
   try {
-    const summary = await runNotificationWorker({ limit: parsed.data.limit ?? 25, tenantId: null, sandboxOnly: false, scanDue: parsed.data.scanDue ?? true });
+    const summary = await runNotificationWorker({ limit: parsed.data.limit ?? 25, tenantId: null, sandboxOnly: false, scanDue: parsed.data.scanDue ?? true, onTerminalFailure: (f) => failures.push(f) });
     return NextResponse.json(summary, { headers: NO_STORE });
   } catch (err) {
     if (err instanceof SyncWorkerNotConfiguredError || err instanceof CredentialKeyUnavailableError) {
       console.error(`[notify-worker] not configured: ${err.name}`);
+      await reportServerError(err, "notify-worker");
       return NextResponse.json({ error: "not_configured" }, { status: 503, headers: NO_STORE });
     }
     console.error("[notify-worker] run failed", err instanceof Error ? err.name : typeof err);
+    await reportServerError(err, "notify-worker");
     return NextResponse.json({ error: "unexpected" }, { status: 500, headers: NO_STORE });
+  } finally {
+    // Also after a crash: the jobs before it have failed for good.
+    await reportJobFailures(failures);
   }
 }

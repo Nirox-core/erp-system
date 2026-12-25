@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 import createNextIntlPlugin from "next-intl/plugin";
 
+import { securityHeaders } from "./lib/security/headers";
+
 const withNextIntl = createNextIntlPlugin("./i18n/request.ts");
 
 const nextConfig: NextConfig = {
@@ -14,11 +16,7 @@ const nextConfig: NextConfig = {
     serverActions: { bodySizeLimit: "6mb" },
   },
   async headers() {
-    const base = [
-      { key: "X-Content-Type-Options", value: "nosniff" },
-      { key: "X-Frame-Options", value: "DENY" },
-      { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-    ];
+    const base = securityHeaders({ nodeEnv: process.env.NODE_ENV, supabaseUrl: process.env.SUPABASE_URL });
     // Public token links: never leak the token via Referer, never index.
     const publicTokenRoute = [
       { key: "Referrer-Policy", value: "no-referrer" },
