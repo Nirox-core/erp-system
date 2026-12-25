@@ -64,7 +64,7 @@
     "totals_mismatch": "The totals changed while you were editing ({detail}). Review the bill and try again.",
     "pos_session": "The register session isn't ready ({detail}).",
     "return_exceeds": "You can't return more than was shipped ({detail}).",
-    "tax_config": "The tax profile is missing a rate for one of these items. Ask a Tenant Admin to update it.",
+    "tax_config": "No tax rate is set for one of these items. A Tenant Admin can set it in Settings → Tax rates.",
     "price_currency": "Catalog prices are in your base currency. Enter a unit price for each line in the document currency.",
     "quote_state": "This quote can't do that right now ({detail}).",
     "quote_converted": "This quote has already been converted ({detail}).",
@@ -107,7 +107,8 @@
       "nothing_to_refund": "There is nothing to pay back on this invoice. Issue the credit note without a cash refund.",
       "session_closed": "This register has no open session. Open the register first.",
       "session_currency": "This register counts a different currency than the invoice."
-    }
+    },
+    "tax_code_in_use": "Products still use a code you removed{detail}. Put the code back, or give those products another code first."
   },
   "roles": {
     "super_admin": "Super Admin",
@@ -173,7 +174,8 @@
     "expand": "Expand sidebar",
     "openMenu": "Open navigation",
     "phaseHint": "Arrives in a later release",
-    "ai": "AI & forecasts"
+    "ai": "AI & forecasts",
+    "taxRates": "Tax rates"
   },
   "shell": {
     "myProfile": "My profile",
@@ -294,7 +296,10 @@
     "financialsHidden": "Revenue figures are visible to Tenant Admins and Operations Managers.",
     "otherCurrency": "{count, plural, one {# order} other {# orders}} in other currencies excluded from revenue totals.",
     "chartEmpty": "Not enough data to chart yet.",
-    "chartLabel": "{metric} chart"
+    "chartLabel": "{metric} chart",
+    "taxSetupTitle": "Set your tax rate",
+    "taxSetupBody": "No default tax rate is saved yet, so taxed sales can't be billed.",
+    "taxSetupCta": "Open tax rates"
   },
   "orderStatus": {
     "pending": "Pending",
@@ -465,6 +470,52 @@
       "invalid_phone": "Use digits, spaces, +, ( ) or - (3-24 characters).",
       "invalid_postal_code": "Enter a valid postal code.",
       "base_currency_locked": "The base currency can't change once orders, invoices or quotations exist."
+    },
+    "taxRates": {
+      "title": "Tax rates",
+      "subtitle": "The percentages charged on new sales. Orders and invoices you already made keep their own tax.",
+      "profile": "Tax profile",
+      "pricesIncludeTax": "Prices include tax",
+      "yes": "Yes",
+      "no": "No",
+      "defaultRate": "Default rate (%)",
+      "defaultRateHint": "Used when a product has no tax code, or a code that isn't in this list.",
+      "codesTitle": "Tax codes",
+      "codesHint": "Capital letters don't matter: gst5 and GST5 are the same code.",
+      "code": "Code",
+      "rate": "Rate (%)",
+      "products": "Products",
+      "rowCode": "Code, row {row}",
+      "rowRate": "Rate in percent, row {row}",
+      "add": "Add code",
+      "remove": "Remove",
+      "removeCode": "Remove {code}",
+      "removeRow": "Remove row {row}",
+      "inUseHint": "Products use this code, so it can't be removed.",
+      "empty": "No tax codes yet. Every item is charged the default rate.",
+      "starter": "Fill in common India GST rates",
+      "starterHint": "Adds 0, 5, 18 and 40%. Check them with your accountant before you save.",
+      "defaultOnly": "This tax profile uses regions or groups instead of product tax codes. Only the default rate can be changed here.",
+      "noTax": "This workspace doesn't charge tax, so there are no rates to set.",
+      "noProfile": "This workspace has no default tax profile. Contact support.",
+      "readOnly": "Only Tenant Admins can change tax rates.",
+      "unknownTitle": "Product codes with no rate",
+      "unknownHint": "These products are charged the default rate. Add the code above, or change it on the products.",
+      "productCount": "{count, plural, one {# product} other {# products}}",
+      "save": "Save tax rates",
+      "saved": "Tax rates saved. New sales use them from now on.",
+      "fixErrors": "Check the highlighted fields.",
+      "errors": {
+        "rate_required": "Enter a rate.",
+        "rate_invalid": "Enter a rate from 0 to 100, with at most 2 decimals.",
+        "code_required": "Enter a code.",
+        "code_invalid": "Use up to 40 letters, numbers, spaces, dots, dashes or underscores.",
+        "code_duplicate": "This code is already in the list.",
+        "too_many_codes": "You can save up to 30 codes.",
+        "regime_no_tax": "This tax profile doesn't charge tax.",
+        "regime_no_codes": "This tax profile doesn't use product tax codes.",
+        "invalid": "Check this value."
+      }
     }
   },
   "team": {
@@ -1649,7 +1700,8 @@
       "tax_invoice": "Tax invoice",
       "proforma": "Proforma invoice",
       "delivery_challan": "Delivery challan"
-    }
+    },
+    "openTaxRates": "Open tax rates"
   },
   "pos": {
     "title": "Quick POS",

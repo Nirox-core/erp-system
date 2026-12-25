@@ -19,6 +19,8 @@ import {
   type BusinessProfileUpdateInput,
   type MyProfileUpdateInput,
 } from "@/lib/tenant/business-profile";
+import { normalizeTaxCode, regimeUsesTaxCodes } from "@/lib/tax/engine";
+import { readTaxRates, removedTaxCodes, taxRateFieldErrors, taxRatesUpdateSchema, type TaxRatesUpdateInput } from "@/lib/tax/rates";
 import { validateTaxRegistration } from "@/lib/tenant/tax-registration";
 import { sniffImage } from "@/lib/storage/image-sniff";
 import { removeBrandingObject, uploadBrandingObject } from "@/lib/supabase/storage";
@@ -345,6 +347,90 @@ export async function updateBusinessProfileAction(
       return { ok: false, error: "invalid_input", fieldErrors: { baseCurrency: ["base_currency_locked"] } };
     }
     return failure;
+  }
+}
+
+/** Products still carry a code this save would remove; nothing is written. */
+class TaxCodeInUseError extends Error {
+  readonly detail: string;
+  constructor(detail: string) {
+    super("Tax code still used by products");
+    this.name = "TaxCodeInUseError";
+    this.detail = detail;
+  }
+}
+
+/**
+ * Settings -> Tax rates (tenant_admin): replaces `default_rate` and `rates` of the default tax profile and
+ * nothing else in its config. A code that live products still use cannot be removed; changing only its
+ * capitals is a rename. Documents store their own tax lines, so earlier orders and invoices do not change.
+ */
+export async function updateTaxRatesAction(input: TaxRatesUpdateInput): Promise<ActionResultWith<{ updatedAt: string }>> {
+  const guard = await guardTenantAction("settings.manage", "settings.tax_rates");
+  if (!guard.ok) return guard.failure;
+  const parsed = taxRatesUpdateSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "invalid_input", fieldErrors: taxRateFieldErrors(parsed.error) };
+  const v = parsed.data;
+
+  try {
+    const updatedAt = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, ["tenant_admin"]);
+      const rows = await tx.execute<TaxRow>(sql`
+        select id, tax_regime, country_code, config, updated_at from public.tax_profiles
+        where is_default order by created_at limit 1 for no key update
+      `);
+      const tax = rows[0];
+      if (!tax) throw Object.assign(new Error("Default tax profile not found"), { code: "OM002" });
+      assertFresh(tax.updated_at, v.expectedUpdatedAt);
+      if (tax.tax_regime === "NONE") throw new ProfileFieldError({ defaultRate: ["regime_no_tax"] });
+
+      const before = readTaxRates(tax.config);
+      // Regions and groups have no editor yet: their profiles only take a default rate here.
+      const usesCodes = regimeUsesTaxCodes(tax.tax_regime);
+      if (!usesCodes && v.codes.length > 0) throw new ProfileFieldError({ codes: ["regime_no_codes"] });
+      const codes = usesCodes ? v.codes : before.codes;
+
+      const removed = removedTaxCodes(before.codes, codes).map(normalizeTaxCode);
+      if (removed.length > 0) {
+        const used = await tx.execute<{ code: string; n: number }>(sql`
+          select lower(btrim(tax_code)) as code, count(*)::int as n from public.products
+          where deleted_at is null
+            and lower(btrim(tax_code)) in (${sql.join(removed.map((c) => sql`${c}`), sql`, `)})
+          group by 1 order by 1
+        `);
+        if (used.length > 0) {
+          const spelling = new Map(before.codes.map((r) => [normalizeTaxCode(r.code), r.code]));
+          throw new TaxCodeInUseError(used.map((u) => `${spelling.get(u.code) ?? u.code}: ${u.n}`).join(", "));
+        }
+      }
+
+      const beforeConfig = { default_rate: before.defaultRate, rates: Object.fromEntries(before.codes.map((r) => [r.code, r.rate])) };
+      const afterConfig = { default_rate: v.defaultRate, rates: Object.fromEntries(codes.map((r) => [r.code, r.rate])) };
+      const patch = usesCodes ? afterConfig : { default_rate: v.defaultRate };
+      // RLS tax_profiles_admin_update also requires tenant_admin; the tenant comes from the verified context.
+      const updated = await tx.execute<{ updated_at: string }>(sql`
+        update public.tax_profiles set config = config || ${JSON.stringify(patch)}::jsonb
+        where id = ${tax.id}::uuid
+        returning updated_at
+      `);
+      if (!updated[0]) throw Object.assign(new Error("Tax rates update not permitted"), { code: "42501" });
+      await logAction(tx, {
+        action: AUDIT_ACTIONS.taxProfileUpdated,
+        entityType: "tax_profile",
+        entityId: tax.id,
+        summary: "Tax rates updated",
+        before: beforeConfig,
+        after: afterConfig,
+        metadata: { tax_regime: tax.tax_regime },
+      });
+      return updated[0].updated_at;
+    });
+    revalidatePath("/", "layout");
+    return { ok: true, data: { updatedAt: new Date(updatedAt).toISOString() } };
+  } catch (err) {
+    if (err instanceof ProfileFieldError) return { ok: false, error: "invalid_input", fieldErrors: err.fieldErrors };
+    if (err instanceof TaxCodeInUseError) return { ok: false, error: "tax_code_in_use", detail: err.detail };
+    return catalogFailure(err, "settings-tax-rates");
   }
 }
 

@@ -259,3 +259,29 @@ test("randomised: every regime satisfies the SQL invariants", () => {
     assertSqlInvariants(r, currency, profile.pricesIncludeTax);
   }
 });
+
+test("tax codes match whatever their capitals; an unknown code is charged the default and reported", () => {
+  const lines = [
+    { quantity: "1", unitPrice: "100", taxCode: "gst5" },
+    { quantity: "1", unitPrice: "100", taxCode: " GST5 " },
+    { quantity: "1", unitPrice: "100", taxCode: "GST99" },
+    { quantity: "1", unitPrice: "100", taxCode: null },
+  ];
+  const ctx = { currency: "INR", placeOfSupply: "27" };
+  const r = computeDocumentTax(IN_PROFILE, ctx, lines);
+  assertSqlInvariants(r, "INR", false);
+  assert.deepEqual(r.lines.map((l) => l.tax_rate), ["5", "5", "18", "18"]);
+  assert.deepEqual(r.unknownTaxCodes, [{ index: 2, taxCode: "GST99" }]);
+  // The exact spelling wins when old data holds two spellings.
+  const both = { ...IN_PROFILE, config: { ...IN_PROFILE.config, rates: { GST5: "5", gst5: "6" } } };
+  assert.equal(computeDocumentTax(both, ctx, [lines[0]]).lines[0].tax_rate, "6");
+  // No code decides the rate here, so there is nothing to warn about.
+  assert.deepEqual(computeDocumentTax(IN_PROFILE, { currency: "INR", buyerCountry: "US" }, lines).unknownTaxCodes, []);
+  assert.deepEqual(computeDocumentTax(IN_PROFILE, { ...ctx, reverseCharge: true }, lines).unknownTaxCodes, []);
+  assert.deepEqual(computeDocumentTax(IN_PROFILE, ctx, lines, () => []).unknownTaxCodes, []);
+  const us = { regime: "US_SALES_TAX", pricesIncludeTax: false, sellerCountry: "US", config: { default_rate: "7" } };
+  assert.deepEqual(computeDocumentTax(us, { currency: "USD", placeOfSupply: "NY" }, lines).unknownTaxCodes, []);
+  // Without a default rate there is nothing to charge.
+  const none = { ...IN_PROFILE, config: { home_region: "27", rates: { GST5: "5" } } };
+  assert.throws(() => computeDocumentTax(none, ctx, [lines[2]]), (e) => e instanceof TaxEngineError && e.code === "rate_missing");
+});

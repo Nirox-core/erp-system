@@ -4,8 +4,9 @@ import { SettingsNav } from "@/components/settings/settings-nav";
 import { can, type Permission } from "@/lib/auth/rbac";
 import { getServerSessionContext } from "@/lib/auth/server";
 
-const ITEMS: { href: string; key: "workspace" | "team" | "billing" | "auditLog"; permission: Permission }[] = [
+const ITEMS: { href: string; key: "workspace" | "taxRates" | "team" | "billing" | "auditLog"; permission: Permission }[] = [
   { href: "/settings", key: "workspace", permission: "settings.view" },
+  { href: "/settings/tax", key: "taxRates", permission: "settings.view" },
   { href: "/settings/team", key: "team", permission: "members.view" },
   { href: "/settings/billing", key: "billing", permission: "billing.manage" },
   { href: "/settings/audit-log", key: "auditLog", permission: "audit.read" },

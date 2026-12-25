@@ -1,5 +1,6 @@
 import { ArrowDownRight, ArrowUpRight, Download } from "lucide-react";
 import { getLocale, getTranslations } from "next-intl/server";
+import Link from "next/link";
 import { Suspense } from "react";
 
 import { DigestPanel } from "@/components/ai/digest-panel";
@@ -93,6 +94,18 @@ export default async function DashboardPage() {
           </Button>
         ) : null}
       </header>
+
+      {data.taxSetupNeeded && can(session.role, "settings.view") ? (
+        <Alert className="flex flex-wrap items-center justify-between gap-3 border-amber-600/40">
+          <div className="space-y-0.5">
+            <p className="font-medium">{t("taxSetupTitle")}</p>
+            <p className="text-muted-foreground">{t("taxSetupBody")}</p>
+          </div>
+          <Button asChild variant="outline" className="min-h-11">
+            <Link href="/settings/tax">{t("taxSetupCta")}</Link>
+          </Button>
+        </Alert>
+      ) : null}
 
       {!showFinancials ? <Alert>{t("financialsHidden")}</Alert> : null}
 

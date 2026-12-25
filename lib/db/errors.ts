@@ -43,6 +43,7 @@ export type AppErrorCode =
   | "pos_session"
   | "return_exceeds"
   | "tax_config"
+  | "tax_code_in_use"
   | "quote_state"
   | "quote_converted"
   | "margin_approval"

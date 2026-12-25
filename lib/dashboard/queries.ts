@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm";
 import { withTenant } from "@/lib/db";
 import type { DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
+import { needsTaxSetup } from "@/lib/tax/rates";
 
 /** Money is aggregated in SQL (NUMERIC) and returned as decimal strings, never JS floats. */
 export type DashboardKpis = {
@@ -36,6 +37,8 @@ export type StatusCount = { status: string; orders: number };
 
 export type DashboardData = {
   timezone: string;
+  /** The default tax profile has no rate yet, so taxed sales cannot be priced. */
+  taxSetupNeeded: boolean;
   kpis: DashboardKpis;
   daily: DailyPoint[];
   channels: ChannelPoint[];
@@ -47,11 +50,26 @@ export type DashboardData = {
 
 const EXCLUDED_REVENUE_STATUSES = sql`('cancelled', 'return_rto')`;
 
-async function tenantLocale(tx: DbTx): Promise<{ timezone: string; currency: string | null }> {
-  const rows = await tx.execute<{ timezone: string | null; base_currency: string | null }>(
-    sql`select timezone, base_currency from public.tenants`
-  );
-  return { timezone: rows[0]?.timezone ?? "UTC", currency: rows[0]?.base_currency ?? null };
+async function tenantLocale(tx: DbTx): Promise<{ timezone: string; currency: string | null; taxSetupNeeded: boolean }> {
+  const rows = await tx.execute<{
+    timezone: string | null;
+    base_currency: string | null;
+    tax_regime: string | null;
+    tax_config: Record<string, unknown> | null;
+  }>(sql`
+    select t.timezone, t.base_currency, tp.tax_regime, tp.config as tax_config
+    from public.tenants t
+    left join lateral (
+      select p.tax_regime, p.config from public.tax_profiles p
+      where p.tenant_id = t.id and p.is_default order by p.created_at limit 1
+    ) tp on true
+  `);
+  const row = rows[0];
+  return {
+    timezone: row?.timezone ?? "UTC",
+    currency: row?.base_currency ?? null,
+    taxSetupNeeded: !!row?.tax_regime && needsTaxSetup(row.tax_regime, row.tax_config),
+  };
 }
 
 async function loadDaily(tx: DbTx, timezone: string, currency: string | null): Promise<DailyPoint[]> {
@@ -93,7 +111,7 @@ async function loadChannels(tx: DbTx, currency: string | null): Promise<ChannelP
 
 export async function getDashboardData(includeFinancials: boolean): Promise<DashboardData> {
   return withTenant(async (tx) => {
-    const { timezone, currency } = await tenantLocale(tx);
+    const { timezone, currency, taxSetupNeeded } = await tenantLocale(tx);
 
     const kpiRows = await tx.execute<{
       revenue: string;
@@ -221,6 +239,7 @@ export async function getDashboardData(includeFinancials: boolean): Promise<Dash
 
     return {
       timezone,
+      taxSetupNeeded,
       kpis,
       daily,
       channels,

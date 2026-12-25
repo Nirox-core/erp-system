@@ -38,6 +38,10 @@ export const TAX_REGIMES = [
 ] as const;
 export type TaxRegime = (typeof TAX_REGIMES)[number];
 
+/** Regimes where the product's tax code picks the rate. The others use regions or groups. */
+const CODE_REGIMES: ReadonlySet<string> = new Set(["IN_GST", "UK_VAT", "EU_VAT", "AE_VAT", "GCC_VAT"]);
+export const regimeUsesTaxCodes = (regime: string): boolean => CODE_REGIMES.has(regime);
+
 export type SupplyType = "intra_state" | "inter_state" | "export" | "domestic" | "cross_border";
 
 export interface TaxComponentRate {
@@ -128,6 +132,13 @@ export interface TaxResult {
   supplyType: SupplyType;
   reverseCharge: boolean;
   breakdown: { code: string; rate: string; taxable_value: string; amount: string }[];
+  /** Lines charged the default rate because their tax code has no rate (index into `lines`). */
+  unknownTaxCodes: UnknownTaxCode[];
+}
+
+export interface UnknownTaxCode {
+  index: number;
+  taxCode: string;
 }
 
 export type TaxEngineErrorCode = "invalid_input" | "rate_missing" | "discount_exceeds" | "regime_unsupported";
@@ -162,12 +173,26 @@ function sameRegion(a: string | null | undefined, b: string | null | undefined):
   return !!a && !!b && a.trim().toUpperCase() === b.trim().toUpperCase();
 }
 
+/** Tax codes are the same code whatever their capitals or outer spaces (SQL twin: lower(btrim(code))). */
+export function normalizeTaxCode(code: string): string {
+  return code.trim().toLowerCase();
+}
+
+/** The code's own rate: exact spelling first, then ignoring capitals. */
+function rateForCode(profile: TaxProfile, taxCode: string | null | undefined): string | undefined {
+  const { rates } = profile.config;
+  if (!taxCode || !rates) return undefined;
+  if (Object.prototype.hasOwnProperty.call(rates, taxCode)) return rates[taxCode];
+  const wanted = normalizeTaxCode(taxCode);
+  const key = Object.keys(rates).find((k) => normalizeTaxCode(k) === wanted);
+  return key === undefined ? undefined : rates[key];
+}
+
 /** Line rate from the profile: tax code table, then default rate. */
 export function resolveLineRate(profile: TaxProfile, taxCode: string | null | undefined): string {
-  const { rates, default_rate } = profile.config;
-  if (taxCode && rates && Object.prototype.hasOwnProperty.call(rates, taxCode)) {
-    return rates[taxCode];
-  }
+  const own = rateForCode(profile, taxCode);
+  if (own !== undefined) return own;
+  const { default_rate } = profile.config;
   if (default_rate !== undefined) return default_rate;
   throw new TaxEngineError("rate_missing", `no tax rate for code ${taxCode ?? "(none)"}`);
 }
@@ -280,9 +305,16 @@ export function computeDocumentTax(
       buyerCountry !== profile.sellerCountry.toUpperCase() &&
       supply === "cross_border");
 
+  // Only where a code decides the rate: not for exports, reverse charge, a resolver, or region / group regimes.
+  const codesDecide = !reverseCharge && !resolver && supply !== "export" && regimeUsesTaxCodes(profile.regime);
+  const unknownTaxCodes: UnknownTaxCode[] = [];
+
   const out: TaxLineResult[] = [];
   try {
-    for (const line of lines) {
+    for (const [index, line] of lines.entries()) {
+      if (codesDecide && line.taxCode && rateForCode(profile, line.taxCode) === undefined) {
+        unknownTaxCodes.push({ index, taxCode: line.taxCode });
+      }
       const qty = parseUnits(line.quantity, 4);
       const price = parseUnits(line.unitPrice, 4);
       const discount = parseUnits(line.discount ?? "0", decimals);
@@ -360,6 +392,7 @@ export function computeDocumentTax(
     supplyType: supply,
     reverseCharge,
     breakdown: taxBreakdown(out),
+    unknownTaxCodes,
   };
 }
 

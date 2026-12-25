@@ -57,6 +57,8 @@ export type PricedDocument = {
   supplyType: TaxResult["supplyType"];
   reverseCharge: boolean;
   breakdown: TaxResult["breakdown"];
+  /** Lines charged the default rate because their tax code has no rate. Kept out of the RPC line JSON. */
+  unknownTaxCodes: TaxResult["unknownTaxCodes"];
 };
 
 export type PricingErrorCode = "price_override" | "price_missing" | "product_missing" | "payment_mismatch";
@@ -131,6 +133,7 @@ export function priceDocument(input: {
     supplyType: result.supplyType,
     reverseCharge: result.reverseCharge,
     breakdown: result.breakdown,
+    unknownTaxCodes: result.unknownTaxCodes,
   };
 }
 

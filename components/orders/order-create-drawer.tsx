@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -66,6 +67,7 @@ export function OrderCreateDrawer({
   const [channel, setChannel] = useState<(typeof MANUAL_ORDER_CHANNELS)[number]>(presetAccountId ? "b2b_wholesale" : "manual");
   const [accountId, setAccountId] = useState(presetAccountId ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [needsTaxRate, setNeedsTaxRate] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewDocumentResult | null>(null);
   const [paymentChoice, setPaymentChoice] = useState<(typeof PAYMENT_TYPES)[number] | null>(null);
@@ -115,6 +117,7 @@ export function OrderCreateDrawer({
         if (!result.ok) {
           setPreview(null);
           setError(message(result));
+          setNeedsTaxRate(result.error === "tax_config");
           return;
         }
         setError(null);
@@ -155,6 +158,7 @@ export function OrderCreateDrawer({
     const fd = new FormData(form);
     if (lines.length === 0) {
       setError(t("lineRequired"));
+      setNeedsTaxRate(false);
       return;
     }
     setError(null);
@@ -193,6 +197,7 @@ export function OrderCreateDrawer({
       });
       if (!result.ok) {
         setError(message(result));
+        setNeedsTaxRate(result.error === "tax_config");
         reportError(result);
         return;
       }
@@ -212,7 +217,17 @@ export function OrderCreateDrawer({
         </SheetHeader>
         <form onSubmit={onSubmit} className="mt-4 space-y-4" noValidate>
           <fieldset disabled={pending} className="space-y-4">
-            {error ? <Alert variant="destructive">{error}</Alert> : null}
+            {error ? (
+              <Alert variant="destructive">
+                {error}
+                {needsTaxRate ? (
+                  // New tab: the order being typed stays open.
+                  <Link href="/settings/tax" target="_blank" rel="noopener noreferrer" className="ml-1 inline-flex min-h-11 items-center underline underline-offset-4">
+                    {t("openTaxRates")}
+                  </Link>
+                ) : null}
+              </Alert>
+            ) : null}
             {notice ? <Alert variant="success">{notice}</Alert> : null}
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">

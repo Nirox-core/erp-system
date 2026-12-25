@@ -172,3 +172,5 @@
 - [Due: Launch] [From: Phase 9] In `components/procurement/po-drawer.tsx`, clear the old success notice before the local form checks too.
 - [Due: Launch] [From: Phase 9] Status labels are looked up with a type cast, so a missing message key is found only on screen; add a unit test that checks every status list against `messages/en.json`.
 - [Due: Launch] [From: Phase 9] Split `components/procurement/po-drawer.tsx` (form, bill scan, payments, transitions) into smaller components.
+- [Due: Launch] [From: Tax & listings Step 1] KNOWN BOUNDARY: Settings -> Tax rates edits only the default rate for US, Canada and custom regimes; add editors for `rates_by_region`, `components_by_region` and `groups` before onboarding those tenants.
+- [Due: Launch] [From: Tax & listings Step 1] Product save does not lock the default tax profile yet, so a code can be removed while another user is assigning it (the sale then uses the default rate and `unknownTaxCodes` reports it); take `FOR SHARE` on the profile in Step 2.
