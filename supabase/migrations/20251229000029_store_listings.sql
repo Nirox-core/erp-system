@@ -6,6 +6,9 @@
 --   3. app.store_stock compares what each site shows with the stock we have (SQL twin of lib/marketplace/stock-status.ts).
 --   4. orders.manual_store_id + store_order_ref: a website's own order number, unique per store until the order is cancelled.
 
+-- Busy tables are altered below: give up after 5 seconds (nothing is applied) instead of queueing live traffic behind this.
+SET lock_timeout = '5s';
+
 -- ===========================================================================
 -- A. manual_stores
 -- ===========================================================================
@@ -490,3 +493,5 @@ BEGIN
     RAISE EXCEPTION 'store tables have unexpected grants';
   END IF;
 END $$;
+
+RESET lock_timeout;

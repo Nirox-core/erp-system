@@ -221,6 +221,12 @@ export function ProductDrawer({
 
   const product = detail?.product;
 
+  // Save is in a sticky footer and the message at the top of the scrolled panel: a refusal must be seen.
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: "center" });
+  }, [error]);
+
   // The version the form was filled from, not the refreshed prop: the form keeps unsaved text while the
   // page re-reads data, so a newer version must be refused as stale instead of overwritten.
   const loadedUpdatedAt = useRef(product?.updatedAt ?? "");
@@ -417,7 +423,11 @@ export function ProductDrawer({
           className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
           {...(mode === "edit" ? { id: "pd-panel", role: "tabpanel", "aria-labelledby": `pd-tab-${tab}` } : {})}
         >
-          {error ? <Alert variant="destructive" className="mb-3">{error}</Alert> : null}
+          {error ? (
+            <div ref={errorRef}>
+              <Alert variant="destructive" className="mb-3">{error}</Alert>
+            </div>
+          ) : null}
           {success ? (
             <Alert variant="success" className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <span>{success}</span>

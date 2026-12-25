@@ -105,6 +105,7 @@
       "listing_busy": "A marketplace update for this listing is still running. Try again when it finishes.",
       "no_tracking_link": "This shipment has no tracking link yet.",
       "order_invoiced": "This order already has an issued invoice or challan, so it can't be changed. Correct it with a credit note.",
+      "order_shipped": "A shipment is already booked for this order, so its tax can't be changed. Cancel the shipment first, then book it again.",
       "nothing_to_refund": "There is nothing to pay back on this invoice. Issue the credit note without a cash refund.",
       "session_closed": "This register has no open session. Open the register first.",
       "session_currency": "This register counts a different currency than the invoice.",
@@ -1689,6 +1690,7 @@
     "taxChangeCurrent": "Pick a tax code",
     "taxSave": "Save tax",
     "taxSaved": "Tax changed. The order total is updated.",
+    "taxShippedHint": "A shipment is booked, so the tax can't change here. Cancel the shipment first, then book it again.",
     "taxInvoicedHint": "An invoice is issued, so the tax can't change here. Use a credit note on the invoice.",
     "taxCheckTitle": "Check the tax on this order",
     "taxCheckHint": "A line used the default rate or was changed by hand. Marking it as checked does not change the order.",
@@ -3462,7 +3464,7 @@
     "listedByHand": "Also listed by hand on {name}",
     "websiteQty": "Quantity on website",
     "itemUrl": "Item link (optional)",
-    "qtyInvalid": "Enter a whole number, 0 or more.",
+    "qtyInvalid": "Enter a whole number from 0 to 1,000,000.",
     "saveListing": "Save",
     "listingSaved": "{name} saved.",
     "tickAllVariants": "Tick all {count} variants",
@@ -3491,6 +3493,7 @@
     "buffer": "Kept back",
     "willSend": "Will send",
     "syncOff": "Sync is off",
+    "stockRetry": "Try again",
     "stockLoading": "Loading stock"
   }
 }

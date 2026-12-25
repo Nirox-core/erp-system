@@ -47,6 +47,9 @@ type DraftLine = {
 
 type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean; taxCodes: TaxCodeTable };
 
+/** A quantity still being typed is not priced yet. */
+const VALID_QTY = /^(?!0+(\.0+)?$)\d{1,10}(\.\d{1,4})?$/;
+
 export function OrderCreateDrawer({
   warehouses,
   accounts,
@@ -81,10 +84,12 @@ export function OrderCreateDrawer({
   const [accountId, setAccountId] = useState(presetAccountId ?? "");
   const [error, setError] = useState<string | null>(null);
   // Create is at the end of a long form and the message at its start, so bring the message into view.
+  // Only for Create: the live preview also sets errors, and must never move the form while someone types.
   const errorRef = useRef<HTMLDivElement>(null);
+  const [failedSubmits, setFailedSubmits] = useState(0);
   useEffect(() => {
-    if (error) errorRef.current?.scrollIntoView({ block: "center" });
-  }, [error]);
+    if (failedSubmits > 0) errorRef.current?.scrollIntoView({ block: "center" });
+  }, [failedSubmits]);
   const [storeId, setStoreId] = useState("");
   const [storeRef, setStoreRef] = useState("");
   /** The order that already has this website number. */
@@ -114,7 +119,7 @@ export function OrderCreateDrawer({
 
   useEffect(() => {
     const seq = ++previewSeq.current;
-    if (lines.length === 0 || lines.some(taxChoiceIncomplete)) {
+    if (lines.length === 0 || lines.some((line) => taxChoiceIncomplete(line) || !VALID_QTY.test(line.quantity.trim()))) {
       setPreview(null);
       return;
     }
@@ -185,6 +190,7 @@ export function OrderCreateDrawer({
     const fd = new FormData(form);
     if (lines.length === 0) {
       setError(t("lineRequired"));
+      setFailedSubmits((n) => n + 1);
       setNeedsTaxRate(false);
       return;
     }
@@ -232,6 +238,7 @@ export function OrderCreateDrawer({
         idempotencyKey: idempotencyKey.current,
       });
       if (!result.ok) {
+        setFailedSubmits((n) => n + 1);
         setNeedsTaxRate(result.error === "tax_config");
         if (result.existingOrder) {
           setExisting(result.existingOrder);

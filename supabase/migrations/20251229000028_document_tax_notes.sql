@@ -9,6 +9,9 @@
 --   3. app.rpc_order_tax_override changes the tax of one line of an order that has no issued invoice.
 -- The browser sends a code, never a rate; the server prices the line and the database checks the rate against tax_profiles.
 
+-- Busy tables are altered below: give up after 5 seconds (nothing is applied) instead of queueing live traffic behind this.
+SET lock_timeout = '5s';
+
 -- ===========================================================================
 -- A. Tax code per line, supply type per document
 -- ===========================================================================
@@ -286,6 +289,26 @@ BEGIN
 END;
 $$;
 
+-- Saving a quotation rewrites its notes. One that is kept as it was still names who made it, not who saved last.
+CREATE FUNCTION app.quote_tax_note_authors(p_tenant uuid, p_quote uuid, p_lines jsonb)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SET search_path = ''
+AS $$
+  SELECT coalesce(jsonb_agg(
+           CASE WHEN d.created_by IS NULL THEN l.value
+                ELSE jsonb_set(l.value, '{tax_note,created_by}', to_jsonb(d.created_by)) END ORDER BY l.n), '[]'::jsonb)
+  FROM jsonb_array_elements(p_lines) WITH ORDINALITY l(value, n)
+  LEFT JOIN LATERAL (
+    SELECT x.created_by FROM public.document_tax_notes x
+    WHERE x.tenant_id = p_tenant AND x.quotation_id = p_quote AND x.kind = l.value#>>'{tax_note,kind}'
+      AND x.product_id::text IS NOT DISTINCT FROM l.value->>'product_id' AND lower(x.tax_code) = lower(l.value->>'tax_code')
+      AND x.reason IS NOT DISTINCT FROM l.value#>>'{tax_note,reason}'
+    ORDER BY (x.line_no = (l.value->>'line_no')::integer) DESC, x.line_no
+    LIMIT 1) d ON true;
+$$;
+
 -- ===========================================================================
 -- D. Wire them into the released RPCs
 -- ===========================================================================
@@ -348,6 +371,7 @@ BEGIN
   PERFORM app.p28_patch_function(f, $q$v_totals := app.doc_check_totals(v_lines, p_quote->'totals', v_currency);$q$,
     $q$v_lines := app.doc_tax_lines(v_tenant, v_lines, p_quote->'lines', v_tp.tax_regime, v_tp.config, app.doc_untaxed(v_tenant, p_quote, v_acct), true);
   PERFORM app.quote_tax_override_guard(v_tenant, v_role, v_id, v_lines);
+  v_lines := app.quote_tax_note_authors(v_tenant, v_id, v_lines);
   v_totals := app.doc_check_totals(v_lines, p_quote->'totals', v_currency);$q$);
   PERFORM app.p28_patch_function(f, $q$place_of_supply = upper(nullif(p_quote->>'place_of_supply', '')),$q$,
     $q$place_of_supply = upper(nullif(p_quote->>'place_of_supply', '')), supply_type = app.doc_supply_type(p_quote->>'supply_type', v_tp.tax_regime, v_lines),$q$);
@@ -421,6 +445,10 @@ BEGIN
   IF v_o.source IN ('marketplace', 'pos') THEN
     RAISE EXCEPTION 'this order is invoiced by its channel' USING ERRCODE = 'OM043', DETAIL = 'channel_invoiced';
   END IF;
+  -- The courier was told what to collect when the parcel was booked. Booking takes the same order lock, so neither can slip past.
+  IF EXISTS (SELECT 1 FROM public.shipments s WHERE s.tenant_id = v_tenant AND s.order_id = v_o.id AND s.status NOT IN ('cancelled', 'failed')) THEN
+    RAISE EXCEPTION 'this order already has a shipment' USING ERRCODE = 'OM043', DETAIL = 'order_shipped';
+  END IF;
   IF v_o.status IN ('cancelled', 'return_rto') THEN
     RAISE EXCEPTION 'order state does not allow a tax change' USING ERRCODE = 'OM043', DETAIL = 'order_state';
   END IF;
@@ -490,7 +518,7 @@ BEGIN
   FOREACH f IN ARRAY ARRAY[
     'tax_code_rate(jsonb, text)', 'doc_untaxed(uuid, jsonb, uuid)', 'doc_supply_type(text, text, jsonb)',
     'doc_tax_lines(uuid, jsonb, jsonb, text, jsonb, boolean, boolean)', 'document_tax_notes_add(uuid, uuid, uuid, jsonb)',
-    'quote_tax_override_guard(uuid, text, uuid, jsonb)', 'rpc_order_tax_override(uuid, timestamptz, jsonb, text)'] LOOP
+    'quote_tax_override_guard(uuid, text, uuid, jsonb)', 'quote_tax_note_authors(uuid, uuid, jsonb)', 'rpc_order_tax_override(uuid, timestamptz, jsonb, text)'] LOOP
     EXECUTE 'REVOKE ALL ON FUNCTION app.' || f || ' FROM PUBLIC, anon, authenticated, service_role, app_runtime, app_login, sync_worker';
     EXECUTE 'ALTER FUNCTION app.' || f || ' OWNER TO ledger_writer';
     IF f LIKE 'rpc\_%' THEN
@@ -509,7 +537,7 @@ BEGIN
            has_function_privilege('app_runtime', p.oid, 'EXECUTE') AS runtime, has_function_privilege('anon', p.oid, 'EXECUTE') AS anon
     FROM pg_proc p WHERE p.pronamespace = 'app'::regnamespace AND p.proname IN (
       'rpc_order_create', 'rpc_pos_checkout', 'rpc_quote_save', 'rpc_quote_convert', 'rpc_order_tax_override', 'order_insert',
-      'invoice_from_order', 'doc_tax_lines', 'document_tax_notes_add', 'quote_tax_override_guard')
+      'invoice_from_order', 'doc_tax_lines', 'document_tax_notes_add', 'quote_tax_override_guard', 'quote_tax_note_authors')
   LOOP
     IF r.owner <> 'ledger_writer' OR r.runtime <> r.rpc OR r.prosecdef <> r.rpc OR r.anon THEN
       RAISE EXCEPTION '% has unexpected owner or grants', r.f;
@@ -523,3 +551,5 @@ BEGIN
     RAISE EXCEPTION 'tax notes must stay append-only outside the review columns';
   END IF;
 END $$;
+
+RESET lock_timeout;

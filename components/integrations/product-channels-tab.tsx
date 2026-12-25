@@ -14,6 +14,8 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { toastSuccess } from "@/components/ui/toaster";
+import { WEBSITE_QTY_MAX } from "@/lib/marketplace/store-schemas";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import type { ProductStoreDTO, ProductStoresDTO } from "@/lib/marketplace/store-dto";
 
@@ -39,7 +41,6 @@ export function ProductChannelsTab({
   const t = useTranslations("stores");
   const tInt = useTranslations("integrations");
   const [adjusting, setAdjusting] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const canAddStock = canAdjust && product.trackInventory && !product.isBundle && warehouses.length > 0;
 
   return (
@@ -60,7 +61,6 @@ export function ProductChannelsTab({
         ) : null}
       </div>
       {product.isBundle ? <p className="text-xs text-muted-foreground">{t("comboStockHint")}</p> : null}
-      {notice ? <Alert variant="success">{notice}</Alert> : null}
 
       {data.stores.length === 0 ? (
         <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">{t("noStores")}</p>
@@ -76,7 +76,6 @@ export function ProductChannelsTab({
                 row={row}
                 familySize={data.familySize}
                 canManage={canManage}
-                onDone={setNotice}
               />
             ))}
           </ul>
@@ -99,13 +98,11 @@ function StoreRow({
   row,
   familySize,
   canManage,
-  onDone,
 }: {
   productId: string;
   row: ProductStoreDTO;
   familySize: number;
   canManage: boolean;
-  onDone: (notice: string | null) => void;
 }) {
   const t = useTranslations("stores");
   const tInt = useTranslations("integrations");
@@ -127,18 +124,18 @@ function StoreRow({
   function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const typed = qty.trim();
-    if (listed && typed !== "" && !/^\d{1,7}$/.test(typed)) {
+    if (listed && typed !== "" && !(/^\d{1,7}$/.test(typed) && Number(typed) <= WEBSITE_QTY_MAX)) {
       setError(t("qtyInvalid"));
       return;
     }
     setError(null);
-    onDone(null);
     startTransition(async () => {
       const res = await saveStoreListingAction({
         productId,
         store: store.ref,
         listed,
-        itemUrl: url,
+        // The link field is hidden when unticked, so what was typed there cannot block the save.
+        itemUrl: listed ? url : row.itemUrl,
         websiteQty: listed && typed !== "" ? Number(typed) : null,
         expectedUpdatedAt: row.updatedAt,
       });
@@ -146,18 +143,17 @@ function StoreRow({
         setError(res.fieldErrors?.itemUrl ? t("urlInvalid") : res.fieldErrors?.websiteQty ? t("qtyInvalid") : message(res));
         return;
       }
-      onDone(t("listingSaved", { name: label }));
+      toastSuccess(t("listingSaved", { name: label }));
       router.refresh();
     });
   }
 
   function tickAll() {
     setError(null);
-    onDone(null);
     startTransition(async () => {
       const res = await setStoreListedAction({ store: store.ref, listed: true, productIds: [productId], includeVariants: true });
       if (!res.ok) setError(message(res));
-      else onDone(t("bulkDone", { count: res.data.changed }));
+      else toastSuccess(t("bulkDone", { count: res.data.changed }));
       router.refresh();
     });
   }

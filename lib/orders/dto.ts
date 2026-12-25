@@ -133,7 +133,7 @@ export type OrderDetail = OrderListItem & {
   placeOfSupply: string | null;
   taxProfileId: string | null;
   /** editable = a line's tax may still change; invoiced = only a credit note can correct it. */
-  taxState: "editable" | "invoiced" | "fixed";
+  taxState: "editable" | "invoiced" | "shipped" | "fixed";
   /** The notes "Mark as checked" covers: the ones this page shows. */
   uncheckedTaxNoteIds: string[];
   taxRegime: string | null;

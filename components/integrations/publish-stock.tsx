@@ -2,6 +2,7 @@
 
 import { useLocale, useTranslations } from "next-intl";
 
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { formatNumber } from "@/lib/format";
 import { computePushQuantity, type StockSnapshot } from "@/lib/marketplace/stock-math";
@@ -17,6 +18,7 @@ export function PublishStock({
   maxListingQty,
   isBundle,
   onAddStock,
+  onRetry,
 }: {
   stock: PublishStockDTO["connections"][string] | null;
   error: string | null;
@@ -25,10 +27,20 @@ export function PublishStock({
   maxListingQty: string;
   isBundle: boolean;
   onAddStock: (() => void) | null;
+  onRetry: () => void;
 }) {
   const t = useTranslations("stores");
   const locale = useLocale();
-  if (!stock) return <p className="text-xs text-muted-foreground" role="status">{error ?? t("stockLoading")}</p>;
+  // Never old numbers after a failed reload: someone could publish from them.
+  if (error) {
+    return (
+      <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-2">
+        <span>{error}</span>
+        <Button type="button" variant="outline" className="min-h-11" onClick={onRetry}>{t("stockRetry")}</Button>
+      </Alert>
+    );
+  }
+  if (!stock) return <p className="text-xs text-muted-foreground" role="status">{t("stockLoading")}</p>;
 
   const snapshot: StockSnapshot = stock.units === null ? { kind: "untracked" } : { kind: "simple", available: stock.units };
   const buffer = WHOLE.test(bufferStock) ? Number(bufferStock) : stock.bufferStock;

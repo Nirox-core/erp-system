@@ -182,3 +182,13 @@
 - [Due: Launch] [From: Tax & listings Step 4] `app.store_stock(null)` (catalog "Stock needs attention" filter and CSV) works out stock for every listed SKU of the tenant per request; switch to set-based balances if list p95 regresses on large catalogs.
 - [Due: Launch] [From: Tax & listings Step 4] Bulk "Mark as listed" writes one audit row for the whole batch, so a product's own History tab does not list it; fix together with the bulk tax code item above.
 - [Due: Launch] [From: Tax & listings Step 4] `/orders/export` has no per-user rate limit; include it in the CSV export limit item.
+- [Due: Launch] [From: Tax & listings review] Changing a line's tax after a proforma was issued leaves the buyer's proforma with the old total; warn, or offer to void and reissue it.
+- [Due: Launch] [From: Tax & listings review] Removing a channel connection also deletes its hand ticks, links and website quantities; show the count in the confirmation and the action log.
+- [Due: Launch] [From: Tax & listings review] `app.rpc_order_create` reads the manual store without a lock, so an order can land in a store archived in the same moment (harmless); add `FOR SHARE` with the grant it needs.
+- [Due: Launch] [From: Tax & listings review] Settings -> Tax rates accepts 2 decimals; allow 4 for US sales tax (8.875%) before onboarding US tenants.
+- [Due: Launch] [From: Tax & listings review] `overrideOrderLineTaxAction` prices the line before the replay check, so a retry after a lost reply can say `unknown_tax_code` although the change was saved.
+- [Due: Launch] [From: Tax & listings review] Two people ticking the same SKU on the same store for the first time: the second sees "duplicate" instead of "changed since loaded".
+- [Due: Launch] [From: Tax & listings review] `.mts` integration tests are not type-checked (`tsconfig.json` include); add them and fix what shows up.
+- [Due: Launch] [From: Tax & listings review] `listStoreSales` sums all store orders on every Orders page load; add a date range.
+- [Due: Launch] [From: Tax & listings review] Forms that call server actions inside a transition (tax rates, My stores, Channels tab, order drawers, catalog bulk bar) fall to the error page and lose typed text when the connection drops; catch and show `errors.noReply` like the publish wizard.
+- [Due: Launch] [From: Tax & listings review] UI polish from the branch review: workspace time zone on Channels tab dates, keep that tab mounted, return focus after a store row is saved, refresh after a stale store save, visible reason on the locked tax-code Remove button, arrow keys on product drawer tabs, default-rate hint on invoice lines, confirmation after Add stock; saving only an item link should not move "Last checked".

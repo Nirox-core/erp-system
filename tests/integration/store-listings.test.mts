@@ -257,7 +257,7 @@ describe("my stores, website stock and store orders (real sessions, real DB)", (
     const part = ok(await make(null, null, "PART"));
     assert.ok((await getOrder(part.orderId))!.oversoldStores.some((s) => s.sku === sku("COMBO")));
 
-    const sales = (await listStoreSales({ page: 1, pageSize: 50 })).find((s) => s.storeId === storeA)!;
+    const sales = (await listStoreSales()).find((s) => s.storeId === storeA)!;
     assert.equal(sales.orders, 2, "the cancelled order is not counted");
 
     const get = (user: string, query: string) => {
@@ -280,7 +280,7 @@ describe("my stores, website stock and store orders (real sessions, real DB)", (
     refused(await stores.setStoreListedAction({ store: `manual:${storeB}`, listed: true, productIds: [pid("SOLO")] }), "document_state", "store_archived");
     const past = (await listOrders({ store: storeB, page: 1, pageSize: 10 })).rows;
     assert.equal(past[0]?.store?.name, `Site B ${RUN}`);
-    assert.ok((await listStoreSales({ page: 1, pageSize: 50 })).some((s) => s.storeId === storeB && s.archived));
+    assert.ok((await listStoreSales()).some((s) => s.storeId === storeB && s.archived));
     assert.ok(!(await skus({ stockAttention: "true" })).includes("COMBO"));
     const archived = (await listManualStores()).find((s) => s.id === storeB)!;
     assert.equal(archived.archived, true);

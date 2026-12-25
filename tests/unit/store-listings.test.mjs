@@ -48,7 +48,7 @@ test("store input is bounded and carries no tenant or author", () => {
   assert.deepEqual(manualStoreCreateSchema.parse({ name: " My site ", url: "", tenantId: ID }), { name: "My site", url: null });
   const base = { productId: ID, store: `manual:${ID}`, listed: true, itemUrl: null, websiteQty: 10, expectedUpdatedAt: null };
   assert.equal(storeListingSaveSchema.safeParse(base).success, true);
-  for (const bad of [{ websiteQty: -1 }, { websiteQty: 1.5 }, { websiteQty: 1_000_001 }, { store: ID }, { store: `other:${ID}` }, { listed: false }])
+  for (const bad of [{ websiteQty: -1 }, { websiteQty: 1.5 }, { websiteQty: 1_000_001 }, { store: ID }, { store: `other:${ID}` }, { store: `MANUAL:${ID}` }, { listed: false }])
     assert.equal(storeListingSaveSchema.safeParse({ ...base, ...bad }).success, false, JSON.stringify(bad));
   assert.equal(storeListingBulkSchema.parse({ store: `channel:${ID}`, listed: true, productIds: [ID] }).includeVariants, false);
   assert.equal(storeListingBulkSchema.safeParse({ store: `manual:${ID}`, listed: true, productIds: [] }).success, false);

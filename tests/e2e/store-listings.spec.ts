@@ -84,7 +84,7 @@ test.describe("my stores and website stock", () => {
     let drawer = await channelsTab(page, "TEE-RED");
     await storeRow(drawer, siteA).getByLabel(`Listed on ${siteA}`).check();
     await storeRow(drawer, siteA).getByRole("button", { name: "Save", exact: true }).click();
-    await expect(drawer.getByText(`${siteA} saved.`)).toBeVisible();
+    await expect(page.getByText(`${siteA} saved.`)).toBeVisible();
     await expect(storeRow(drawer, siteA).getByText("Not checked", { exact: true })).toBeVisible();
     await expect(drawer.getByRole("button", { name: "Tick all 3 variants" })).toBeVisible();
 
@@ -149,6 +149,12 @@ test.describe("my stores and website stock", () => {
       await form.getByLabel("Add SKU").fill(`${tag}-TEE-RED`);
       await form.getByLabel("Add SKU").press("Enter");
       await expect(form.getByTestId("line-tax")).toBeVisible({ timeout: 30_000 });
+      // A quantity being retyped is not an error and must not move the form.
+      const qty = form.getByLabel("Quantity", { exact: true }).first();
+      await qty.fill("");
+      await page.waitForTimeout(800);
+      await expect(form.getByRole("alert")).toHaveCount(0);
+      await qty.fill("1");
       await form.getByLabel("Sold on").selectOption({ label: store });
       await form.getByLabel("Customer name").fill(`Web buyer ${tag}`);
       await form.getByLabel("Place of supply").fill("27");

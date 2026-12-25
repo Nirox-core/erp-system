@@ -325,6 +325,7 @@ export function CrossListingWizard({
                     bufferStock={draft.bufferStock}
                     maxListingQty={draft.maxListingQty}
                     isBundle={productStock?.isBundle ?? false}
+                    onRetry={() => void loadStock(productId)}
                     onAddStock={warehouses.length > 0 ? () => setAdjusting(true) : null}
                   />
                   {marketplace && connection.connectorId ? (

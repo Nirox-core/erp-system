@@ -299,6 +299,22 @@ describe("tax on orders, quotations and POS (real sessions, real DB)", () => {
     assert.equal(split((await order(home.id)).items[0]!), "CGST:2.5:2.5,SGST:2.5:2.5");
   });
 
+  it("a booked shipment fixes the tax: the courier already knows the amount to collect", async () => {
+    as("ops");
+    const o = await makeOrder([line("FIVE")], { paymentType: "cod" });
+    assert.equal(o.taxState, "editable");
+    const [s] = await owner<{ id: string }[]>`
+      insert into public.shipments (tenant_id, order_id, awb, carrier, status, route, provider, warehouse_id, payment_mode, cod_amount, currency)
+      values (${TENANT_ONE}, ${o.id}, ${`DT${RUN}`}, 'Van', 'created', 'manual', 'manual_transport', ${wh}, 'cod', ${o.grandTotal}, 'INR') returning id`;
+    refused(await override(await order(o.id), 1, "GST12"), "document_state", "order_shipped");
+    const after = await order(o.id);
+    assert.deepEqual([after.taxState, after.grandTotal, after.items[0]!.taxCode], ["shipped", o.grandTotal, "GST5"]);
+    await owner`update public.shipments set status = 'cancelled' where id = ${s!.id}`;
+    const free = await order(o.id);
+    assert.equal(free.taxState, "editable");
+    ok(await override(free, 1, "GST12"));
+  });
+
   it("untaxed sales keep their real supply type and stay untaxed after a change", async () => {
     as("ops");
     const o = await makeOrder([line("OLD")], { placeOfSupply: null, billingAddress: { countryCode: "US" }, shippingAddress: { countryCode: "US" } });
@@ -349,7 +365,12 @@ describe("tax on orders, quotations and POS (real sessions, real DB)", () => {
     refused(await quotes.saveQuotationAction(draft([kept], { assignedUserId: null })), "forbidden");
     ok(await quotes.previewQuotationAction({ ...draft([kept, line("OLD")]), quotationId: id } as Parameters<typeof quotes.previewQuotationAction>[0]));
     refused(await quotes.previewQuotationAction(draft([kept]) as Parameters<typeof quotes.previewQuotationAction>[0]), "forbidden");
+    const authors = () => owner<{ kind: string; email: string }[]>`
+      select d.kind, u.email from public.document_tax_notes d join public.users u on u.id = d.created_by where d.quotation_id = ${id} order by d.line_no`;
+    const madeBy = [...(await authors())];
     ok(await edit([{ ...kept, quantity: "2" }, line("OLD")]));
+    assert.match(madeBy[0]!.email, /^ops@/);
+    assert.deepEqual([...(await authors())], madeBy, "a note kept by the rep still names the manager who made it");
 
     as("ops");
     q = await read();

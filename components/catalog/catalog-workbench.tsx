@@ -476,7 +476,7 @@ export function CatalogWorkbench({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="cat-store">{tStores("filterStore")}</Label>
-          <NativeSelect id="cat-store" name="store" defaultValue={filters.store ?? ""} className="min-h-11">
+          <NativeSelect key={`store:${filters.store ?? ""}`} id="cat-store" name="store" defaultValue={filters.store ?? ""} className="min-h-11">
             <option value="">{tStores("anyStore")}</option>
             {stores.map((s) => (
               <option key={s.ref} value={s.ref}>{storeLabel(s)}</option>
@@ -485,7 +485,7 @@ export function CatalogWorkbench({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="cat-listing">{tStores("filterListing")}</Label>
-          <NativeSelect id="cat-listing" name="listing" defaultValue={filters.listing ?? ""} className="min-h-11">
+          <NativeSelect key={`listing:${filters.listing ?? ""}`} id="cat-listing" name="listing" defaultValue={filters.listing ?? ""} className="min-h-11">
             <option value="">{t("filterAny")}</option>
             <option value="listed">{tStores("filterListed")}</option>
             <option value="unlisted">{tStores("filterUnlisted")}</option>
@@ -514,7 +514,7 @@ export function CatalogWorkbench({
           {t("filterLowStock")}
         </label>
         <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm sm:col-span-2">
-          <input name="stockAttention" type="checkbox" className="size-4" defaultChecked={filters.stockAttention} />
+          <input key={`attention:${filters.stockAttention}`} name="stockAttention" type="checkbox" className="size-4" defaultChecked={filters.stockAttention} />
           {tStores("filterAttention")}
         </label>
         <div className="flex flex-wrap items-end gap-2 sm:col-span-2">

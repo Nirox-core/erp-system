@@ -107,7 +107,6 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
 
   return (
     <form onSubmit={onSubmit} className="space-y-6" noValidate>
-      {error ? <Alert variant="destructive">{error}</Alert> : null}
       {readOnly ? <p className="text-sm text-muted-foreground">{t("readOnly")}</p> : null}
 
       <dl className="grid gap-3 rounded-md border p-4 text-sm sm:grid-cols-2">
@@ -265,6 +264,7 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
           </section>
         ) : null}
 
+        {error ? <Alert variant="destructive">{error}</Alert> : null}
         {canEdit ? (
           <Button type="submit" className="min-h-11">
             {pending ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}

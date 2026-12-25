@@ -7,7 +7,7 @@ import { useRef, useState, useTransition } from "react";
 import { issueInvoiceAction } from "@/app/(dashboard)/invoices/actions";
 import { setOrderShippingModeAction } from "@/app/(dashboard)/logistics/actions";
 import { markOrderTaxCheckedAction, overrideOrderLineTaxAction, transitionOrderAction } from "@/app/(dashboard)/orders/actions";
-import { useActionErrorToast } from "@/components/ui/toaster";
+import { toastSuccess, useActionErrorToast } from "@/components/ui/toaster";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { orderStatusTone, StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
@@ -147,7 +147,7 @@ export function OrderDetailDrawer({
       }
       idempotencyKey.current = newIdempotencyKey();
       setTaxLine(null);
-      setNotice(result.data.replayed ? t("replayed") : t("taxSaved"));
+      toastSuccess(result.data.replayed ? t("replayed") : t("taxSaved"));
       router.refresh();
     });
   }
@@ -384,6 +384,7 @@ export function OrderDetailDrawer({
               </li>
             ))}
           </ul>
+          {canOverrideTax && order.taxState === "shipped" ? <p className="text-xs text-muted-foreground">{t("taxShippedHint")}</p> : null}
           {canOverrideTax && order.taxState === "invoiced" ? <p className="text-xs text-muted-foreground">{t("taxInvoicedHint")}</p> : null}
         </section>
 

@@ -13,6 +13,7 @@ const KNOWN_DETAILS = [
   "no_tracking_link",
   "nothing_to_refund",
   "order_invoiced",
+  "order_shipped",
   "session_closed",
   "session_currency",
   "store_archived",

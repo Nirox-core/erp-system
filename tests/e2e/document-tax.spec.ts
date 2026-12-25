@@ -193,7 +193,7 @@ test.describe("tax on orders, quotations and POS", () => {
     await screenCheck(page);
     await page.screenshot({ path: test.info().outputPath("saved-override.png") });
     await drawer.getByRole("button", { name: "Save tax" }).click();
-    await expect(drawer.getByText("Tax changed. The order total is updated.")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("Tax changed. The order total is updated.")).toBeVisible({ timeout: 30_000 });
     await expect(drawer.getByText("₹112.00").first()).toBeVisible();
     await expect(drawer.getByText("Changed by hand: It was right before")).toBeVisible();
   });

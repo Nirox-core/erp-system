@@ -381,6 +381,8 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
   const invoiced = invoices.some(
     (i) => i.source === "erp" && i.status !== "void" && ["tax_invoice", "delivery_challan"].includes(i.invoiceType)
   );
+  const shipped = await tx.execute<{ booked: boolean }>(sql`
+    select exists (select 1 from public.shipments where order_id = ${orderId}::uuid and status not in ('cancelled', 'failed')) as booked`);
   const fixed = ["marketplace", "pos"].includes(r.source) || ["cancelled", "return_rto"].includes(r.status);
   return {
     ...toOrderListItem(r, m),
@@ -396,7 +398,7 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
     shippingAddress: fromDbAddress(r.shipping_address),
     placeOfSupply: r.place_of_supply,
     taxProfileId: r.tax_profile_id,
-    taxState: invoiced ? "invoiced" : fixed ? "fixed" : "editable",
+    taxState: invoiced ? "invoiced" : fixed ? "fixed" : shipped[0]?.booked ? "shipped" : "editable",
     uncheckedTaxNoteIds: notes.filter((n) => n.reviewed_at === null).map((n) => n.id),
     taxRegime: r.tax_regime,
     pricesIncludeTax: r.prices_include_tax === true,
