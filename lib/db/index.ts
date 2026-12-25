@@ -21,9 +21,12 @@ export {
 } from "./pool";
 
 export class NoTenantSessionError extends Error {
-  constructor() {
+  /** SQLSTATE of a refused token when nobody is signed in, so callers treat both the same way (`session_invalid`). */
+  readonly code: string | undefined;
+  constructor(signedOut: boolean) {
     super("No verified tenant session");
     this.name = "NoTenantSessionError";
+    this.code = signedOut ? "28000" : undefined;
   }
 }
 
@@ -36,7 +39,7 @@ export async function withTenant<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
   const session = await getServerSessionContext();
   const { userId, tenantId, accessToken, impersonationHash } = session;
   if (!userId || !tenantId || !accessToken) {
-    throw new NoTenantSessionError();
+    throw new NoTenantSessionError(!userId);
   }
   return withSessionTenant({ accessToken, tenantId, impersonationHash }, fn);
 }

@@ -36,7 +36,8 @@ mock.module("next/navigation", {
 const TENANT_ONE = "b0000000-0000-4000-8000-000000000001";
 
 const { getClient } = await import("@/lib/db/pool");
-const { closeAnonymousPools } = await import("@/lib/db");
+const { closeAnonymousPools, withTenant } = await import("@/lib/db");
+const { mapDbError } = await import("@/lib/db/errors");
 const { getServerSessionContext, isEmailConfirmed } = await import("@/lib/auth/server");
 const { requirePagePermission } = await import("@/lib/auth/guards");
 const activityRoute = await import("@/app/api/session/activity/route");
@@ -118,6 +119,8 @@ describe("automatic sign-out after inactivity", () => {
     assert.equal(await idleRows(), rows + 1);
     assert.equal((await admin`select 1 from auth.sessions where id = ${id}`).length, 0, "refresh tokens are gone too");
     assert.equal((await activityRoute.POST()).status, 401, "nothing revives it");
+    // A check that was half way when the session ended gets the same answer, not an error 500.
+    await assert.rejects(withTenant(async () => null), (err: unknown) => mapDbError(err) === "session_invalid");
   });
 
   it("a page request after the limit goes to sign-in with the way back and the reason", async () => {

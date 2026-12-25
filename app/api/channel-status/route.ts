@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { guardTenantAction } from "@/lib/auth/guards";
-import { mapDbError } from "@/lib/db/errors";
+import { getServerSessionContext } from "@/lib/auth/server";
 import { getSyncHealth } from "@/lib/marketplace/queries";
 import { getChannelStatuses } from "@/lib/tenant/queries";
 
@@ -22,8 +22,10 @@ export async function GET(): Promise<Response> {
     const syncHealth = syncGuard.ok ? await getSyncHealth() : null;
     return NextResponse.json({ channels, syncHealth, now: Date.now() }, { headers: NO_STORE });
   } catch (err) {
-    // Signed out (by another tab, or by inactivity) while this request was running.
-    if (mapDbError(err) === "session_invalid") return NextResponse.json({ error: "session_invalid" }, { status: 401, headers: NO_STORE });
+    // Signed out (by another tab, or by inactivity) while this request was running. A query helper may have turned
+    // that into "forbidden", so ask again instead of reading the error.
+    const session = await getServerSessionContext();
+    if (!session.userId && !session.uncertain) return NextResponse.json({ error: "session_invalid" }, { status: 401, headers: NO_STORE });
     throw err;
   }
 }
