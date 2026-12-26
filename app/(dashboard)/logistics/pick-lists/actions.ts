@@ -48,7 +48,17 @@ export async function createCombinedPickListAction(input: z.input<typeof pickLis
   } catch (err) {
     const failure = logisticsFailure(err, "pick-list-create");
     if (failure.error !== "pick_list_state" && failure.error !== "not_found") return failure;
-    return { ...failure, orders: await withTenant((tx) => loadPickListProblems(tx, v.warehouseId, v.orderIds)) };
+    try {
+      const orders = await withTenant(async (tx) => {
+        await requireRoleLocked(tx, PICKERS);
+        return loadPickListProblems(tx, v.warehouseId, v.orderIds);
+      });
+      return { ...failure, orders };
+    } catch (problem) {
+      // The refusal itself still has to reach the user, only without the order numbers.
+      logisticsFailure(problem, "pick-list-problems");
+      return failure;
+    }
   }
 }
 

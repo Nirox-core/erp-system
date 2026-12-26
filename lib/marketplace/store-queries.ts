@@ -240,7 +240,7 @@ export async function loadPublishStock(tx: DbTx, productId: string): Promise<Pub
 export type OversoldStore = { store: string; sku: string; websiteQty: number; available: string };
 
 /**
- * Hand-listed stores that show more units than are left of the orders's SKUs, of their combo components, or of combos that
+ * Hand-listed stores that show more units than are left of the orders' SKUs, of their combo components, or of combos that
  * share those components. Nobody but the user can lower those numbers.
  */
 export async function loadOversoldStores(tx: DbTx, orders: string | readonly string[]): Promise<OversoldStore[]> {

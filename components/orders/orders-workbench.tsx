@@ -13,6 +13,8 @@ import { useCallback, useMemo, useState, useTransition } from "react";
 
 import { fetchChannelOrdersAction } from "@/app/(dashboard)/orders/actions";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
+import { PickListCreateSheet } from "@/components/logistics/pick-list-create-sheet";
+import { ScanPackLink } from "@/components/logistics/scan-pack-link";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { orderStatusTone, StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
@@ -35,6 +37,7 @@ import type { TaxCodeTable } from "@/lib/tax/rates";
 
 import { OrderCreateDrawer } from "./order-create-drawer";
 import { OrderDetailDrawer } from "./order-detail-drawer";
+import { OrderImportDrawer } from "./order-import-drawer";
 import { orderTags } from "./urgency";
 
 type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean; taxCodes: TaxCodeTable };
@@ -110,6 +113,7 @@ export function OrdersWorkbench({
   const [notice, setNotice] = useState<string | null>(null);
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
+  const [open, setOpen] = useState<"import" | "pick" | null>(null);
   const [connectionId, setConnectionId] = useState(connections.find((c) => c.mode === "sandbox")?.id ?? connections[0]?.id ?? "");
 
   const pushFilters = useCallback(
@@ -209,8 +213,17 @@ export function OrdersWorkbench({
         cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.slaDueAt ?? undefined}>{formatDateTime(row.original.slaDueAt, locale, timeZone)}</time>,
       }
     );
+    if (canFulfil) {
+      cols.push({
+        id: "actions",
+        enableHiding: false,
+        header: () => <span className="sr-only">{t("colActions")}</span>,
+        cell: ({ row }) =>
+          row.original.status === "confirmed" ? <ScanPackLink orderId={row.original.id} number={row.original.orderNumber ?? row.original.externalOrderId ?? undefined} /> : null,
+      });
+    }
     return cols;
-  }, [canViewMoney, locale, nowMs, pushFilters, t, tChannels, timeZone]);
+  }, [canFulfil, canViewMoney, locale, nowMs, pushFilters, t, tChannels, timeZone]);
 
   const table = useReactTable({
     data: rows,
@@ -256,9 +269,12 @@ export function OrdersWorkbench({
           <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
         </div>
         {canManage ? (
-          <Button type="button" className="min-h-11" onClick={() => pushFilters({ new: "1", orderId: undefined })}>
-            {t("createOrder")}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={() => setOpen("import")}>{t("importCsv")}</Button>
+            <Button type="button" className="min-h-11" onClick={() => pushFilters({ new: "1", orderId: undefined })}>
+              {t("createOrder")}
+            </Button>
+          </div>
         ) : null}
       </div>
       {error ? <Alert variant="destructive">{error}</Alert> : null}
@@ -336,6 +352,9 @@ export function OrdersWorkbench({
             <a href={`/orders/export?${exportQuery}`}>{t("exportCsv")}</a>
           </Button>
         ) : null}
+        {canFulfil && selected.length > 0 && warehouses.length > 0 ? (
+          <Button type="button" className="min-h-11 cursor-pointer" onClick={() => setOpen("pick")}>{t("combinedPickList")}</Button>
+        ) : null}
         {canDocuments && selected.length > 0 ? (
           <>
             <Button type="button" variant="outline" className="min-h-11" onClick={() => openDocs(selected, "picklist")}>{t("bulkPicklist")}</Button>
@@ -395,6 +414,24 @@ export function OrdersWorkbench({
         <Button type="button" variant="outline" className="min-h-11" disabled={filters.page * filters.pageSize >= total} onClick={() => pushFilters({ page: String(filters.page + 1) })}>{t("next")}</Button>
       </div>
 
+      {open === "import" && canManage ? (
+        <OrderImportDrawer
+          warehouses={warehouses.map((w) => ({ id: w.id, code: w.code, name: w.name }))}
+          stores={stores.filter((s) => !s.archived).map((s) => ({ id: s.id, name: s.name }))}
+          onClose={() => setOpen(null)}
+        />
+      ) : null}
+      {open === "pick" && canFulfil && selected.length > 0 ? (
+        <PickListCreateSheet
+          orders={selected.map((o) => ({
+            orderId: o.id, orderNumber: o.orderNumber ?? o.externalOrderId ?? t("untitled"), channel: o.channel, storeName: o.store?.name ?? null, status: o.status, warehouseId: o.warehouseId,
+          }))}
+          preselect
+          locations={warehouses.map((w) => ({ id: w.id, code: w.code, name: w.name }))}
+          location={selected.find((o) => o.warehouseId)?.warehouseId ?? warehouses[0]?.id ?? ""}
+          onClose={() => setOpen(null)}
+        />
+      ) : null}
       {openNew && canManage ? (
         <OrderCreateDrawer
           key={presetAccountId ?? "new"}

@@ -166,7 +166,6 @@
 - [Due: Launch] [From: Phase 8 Part 1] MRR counts list prices of active Razorpay / Stripe subscriptions; include discounts, annual billing and currency conversion once live billing data exists.
 
 ## Stage 3 (Food batches, buying list, counts)
-- [Due: Stage 3B] [From: Stage 3A Step 1] Pick lists and packing scans must read `listOrderBatchAllocations`: the batch picked has to be the batch reserved. Nothing checks today that the packer took that batch.
 - [Due: Launch] [From: Stage 3A Step 1] Expiry tracking can only be switched on while a product has no stock. Add a guided conversion (assign batches to the units on hand in one step) for shops that start tracking later.
 - [Due: Launch] [From: Stage 3A Step 1] Live setup: apply migration 036 and deploy the app together (five stock RPCs change signature, and the catalog reads the new product columns).
 - [Due: Launch] [From: Stage 3A Step 1] A blind count (hiding the expected quantity from the person who counts) is not offered; add it as a setting if merchants ask.
@@ -177,8 +176,6 @@
 - [Due: Launch] [From: Stage 3A Step 2] Unsaved stock count lines ask before a link, reload or tab close, but not before the browser's Back button or a command palette jump.
 - [Due: Launch] [From: Stage 3A Step 2] Add a two-connection test for the lock order of the daily expiry scan and a found-item save against a simultaneous sale (fixed in 036 by locking balances first; checked by reading the code, not reproduced).
 - [Due: Launch] [From: Stage 3A Step 2] On Windows, `next build` fails in the prerender of `/_global-error` (`useContext` of null) when the working folder and the path `next` is started from differ in drive-letter case (d: / D:). `npm run build` is not affected; make `scripts/local-env.mjs` normalize the drive letter.
-- [Due: Stage 3B Step 2] [From: Stage 3B Step 1] Build the order upload, pick list and packing scan screens on the migration 037 backend and run the E2E checks. Bulk order upload covers hand-listed stores and Flipkart / Amazon exports; after E2E passes, remove this line and the reserved-batch line above.
-- [Due: Stage 3B Step 2] [From: Stage 3B Step 1] Warehouse staff can no longer set an order with expiry batches to packed / shipped, or book its parcel, without a matching scan (`pack_scan_required`). Point the existing Orders and Logistics buttons to the packing screen instead of only showing the refusal.
 - [Due: Launch] [From: Stage 3B Step 1] KNOWN BOUNDARY: the Flipkart and Amazon column names were written from their usual export layout, not from a real seller's file. Upload one current export of each and add any header that is refused.
 - [Due: Launch] [From: Stage 3B Step 1] Order upload matches rows by our own SKU only; use the saved marketplace SKU links when the seller SKU differs from ours.
 - [Due: Launch] [From: Stage 3B Step 1] The shipping charge in an Amazon order file is not added to the order (the preview warns); add it as a shipping line with its tax.
@@ -186,6 +183,13 @@
 - [Due: Launch] [From: Stage 3B Step 1] KNOWN BOUNDARY: when a connected marketplace itself reports an order as shipped, that is recorded without a packing scan (the parcel has already left).
 - [Due: Launch] [From: Stage 3B Step 1] Live setup: apply migration 037 and deploy the app together (it replaces the unique constraint on marketplace order numbers with a partial index that allows a cancelled upload to be uploaded again).
 - [Due: Launch] [From: Stage 3B Step 1] Add a two-connection test for an order upload running against simultaneous sales of the same products in reverse order (the upload locks all balances first; checked by reading the code, not reproduced).
+- [Due: Launch] [From: Stage 3B Step 2] KNOWN BOUNDARY: uploaded Flipkart / Amazon orders are handled as orders the seller ships and invoices (the upload screen says so), so nothing stops a second courier booking or tax invoice for an order the marketplace already ships or invoices. Decide with real sellers whether to block or warn.
+- [Due: Launch] [From: Stage 3B Step 2] Uploaded marketplace order numbers are stored as typed and the unique index and `order_ingest_one` compare them case-sensitively (the upload's own duplicate check does not). Compare in one letter case everywhere before a seller mixes uploads with a live connection.
+- [Due: Launch] [From: Stage 3B Step 2] A 500-order upload commits in about 6 s on the dev laptop and holds the balances of its products that long; sales of the same products wait (lock limit 10 s). Measure on the production database and lower the row limit if needed.
+- [Due: Launch] [From: Stage 3B Step 2] The buttons "Pick lists" (one sheet per order) and "Combined pick list" sit side by side in the Orders bulk bar; rename the first to "Pick list per order". "Mark completed" on a pick list has no confirmation and can't be undone (its orders can go on a new list).
+- [Due: Launch] [From: Stage 3B Step 2] Scans of a half-packed order live in the browser tab only: links, reload and tab close ask first, but the browser's Back button and a command palette jump don't.
+- [Due: Launch] [From: Stage 3B Step 2] When an expired batch was already booked out by an invoice, a manager has to void the invoice before reallocating; offer both in one step.
+- [Due: Launch] [From: Stage 3B Step 2] The refused-scan sound follows the tab's alert mute; test sound and scan speed with a real barcode scanner in the warehouse.
 
 ## From Phase 8
 - [Due: Launch] [From: Phase 8] Suppliers list: add a per-supplier open AP (balance due) aggregate column.
@@ -224,7 +228,6 @@
 - [Due: Launch] [From: Tax & listings Step 2] The unknown-tax-code banner scans the tenant's live products on each full shell render; add a partial index on `products (tenant_id, lower(btrim(tax_code))) WHERE deleted_at IS NULL AND tax_code IS NOT NULL` in the next migration.
 - [Due: Launch] [From: Tax & listings Step 2] When an image upload fails right after a product is created, the drawer reopens without the queued file, so "retry the image uploads below" has nothing to retry; keep the queue or change the message.
 - [Due: Launch] [From: Tax & listings Step 3] The wholesale account drawer (`components/b2b/account-drawer.tsx`) creates orders without a price preview, so its lines show no tax code, rate or fallback warning before saving (the note is saved and shows on the order); add the preview and `LineTax` there.
-- [Due: Launch] [From: Tax & listings Step 4] Orders from My stores (sites without an API) are typed in one by one; add a CSV order upload with preview that reuses `store_order_ref` to skip orders already entered.
 - [Due: Launch] [From: Tax & listings Step 4] KNOWN BOUNDARY: quantities on hand-listed websites are what a user typed; the app cannot read those sites, so nothing notices a sale there until the order is entered or the quantity is checked again. Consider a reminder for old `last_checked_at` dates.
 - [Due: Launch] [From: Tax & listings Step 4] `app.store_stock(null)` (catalog "Stock needs attention" filter and CSV) works out stock for every listed SKU of the tenant per request; switch to set-based balances if list p95 regresses on large catalogs.
 - [Due: Launch] [From: Tax & listings Step 4] Bulk "Mark as listed" writes one audit row for the whole batch, so a product's own History tab does not list it; fix together with the bulk tax code item above.

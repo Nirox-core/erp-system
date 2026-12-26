@@ -69,6 +69,23 @@ export function applyPackingScan(
   return { ok: true, progress: { ...progress, [key(item.productId, batchId)]: scannedQty }, productId: item.productId, batchId, scannedQty, requiredQty: formatUnits(required) };
 }
 
+/** The item a scanned code stands for, when the order has it. */
+export const packingItemFor = (items: readonly PackingItem[], code: string): PackingItem | null => findItem(items, code);
+
+/** After the order was loaded again: keeps what was scanned as far as the order still needs it. */
+export function carryPackingProgress(items: readonly PackingItem[], progress: PackingProgress): PackingProgress {
+  const kept: Record<string, string> = {};
+  for (const item of items) {
+    const parts = item.trackExpiry ? item.reservedBatches.map((b) => ({ batchId: b.batchId as string | null, required: b.requiredQty })) : [{ batchId: null, required: item.requiredQty }];
+    for (const p of parts) {
+      const k = key(item.productId, p.batchId);
+      const scanned = progress[k];
+      if (scanned !== undefined && parseUnits(scanned) <= parseUnits(p.required)) kept[k] = scanned;
+    }
+  }
+  return kept;
+}
+
 /** Units still to scan per item; `complete` when every batch and item is exact. An expired batch can never complete. */
 export function packingRemaining(items: readonly PackingItem[], progress: PackingProgress): { complete: boolean; remaining: { productId: string; batchId: string | null; quantity: string }[] } {
   const remaining: { productId: string; batchId: string | null; quantity: string }[] = [];

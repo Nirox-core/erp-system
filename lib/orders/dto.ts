@@ -80,6 +80,8 @@ export type OrderListItem = {
   latestInvoiceId: string | null;
   /** A line was taxed at the default rate or by hand and nobody has checked it yet. */
   taxToCheck: boolean;
+  /** Where it ships from. */
+  warehouseId: string | null;
   updatedAt: string;
 };
 

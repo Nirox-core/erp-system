@@ -21,11 +21,14 @@ export function OrderBatches({
   updatedAt,
   allocations,
   canManage,
+  onShelf,
 }: {
   orderId: string;
   updatedAt: string;
   allocations: OrderBatchAllocationDTO[];
   canManage: boolean;
+  /** Not dispatched yet. */
+  onShelf: boolean;
 }) {
   const t = useTranslations("batches");
   const locale = useLocale();
@@ -37,6 +40,8 @@ export function OrderBatches({
   const call = useActionCall(setError);
   if (allocations.length === 0) return null;
   const expired = allocations.some((a) => a.mustReallocate);
+  // Booked out by an invoice: reallocation only works on units that are still reserved.
+  const invoicedExpired = onShelf && !expired && allocations.some((a) => a.expired);
 
   function reallocate() {
     setError(null);
@@ -65,7 +70,7 @@ export function OrderBatches({
               <span className="block text-xs tabular-nums text-muted-foreground">{t("expires", { date: formatDate(a.expiryDate, locale, "UTC") })}</span>
             </span>
             <span className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-              {a.mustReallocate ? <StatusBadge tone="danger">{t("expired")}</StatusBadge> : null}
+              {a.mustReallocate || (onShelf && a.expired) ? <StatusBadge tone="danger">{t("expired")}</StatusBadge> : null}
               {Number(a.reservedQty) > 0 ? <span>{t("reserved")} {formatNumber(a.reservedQty, locale)}</span> : null}
               {Number(a.fulfilledQty) > 0 ? <span>{t("shipped")} {formatNumber(a.fulfilledQty, locale)}</span> : null}
               {Number(a.returnedQty) > 0 ? <span>{t("returned")} {formatNumber(a.returnedQty, locale)}</span> : null}
@@ -73,6 +78,7 @@ export function OrderBatches({
           </li>
         ))}
       </ul>
+      {invoicedExpired ? <p className="rounded-md border border-amber-600/40 p-3 text-sm text-amber-800 dark:text-amber-300">{t("invoicedExpired")}</p> : null}
       {expired ? (
         <div className="space-y-2 rounded-md border border-amber-600/40 p-3">
           <p className="text-sm text-amber-800 dark:text-amber-300">{t(canManage ? "reallocateHint" : "reallocateAsk")}</p>

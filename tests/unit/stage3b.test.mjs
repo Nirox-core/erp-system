@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import { can } from "../../lib/auth/rbac.ts";
 import { combinePickRows } from "../../lib/logistics/pick-list-core.ts";
 import { renderCombinedPickList } from "../../lib/logistics/pick-list-pdf.ts";
-import { applyPackingScan, packingRemaining, packingScans } from "../../lib/logistics/packing-scan.ts";
+import { applyPackingScan, carryPackingProgress, packingItemFor, packingRemaining, packingScans } from "../../lib/logistics/packing-scan.ts";
 import { packingCompleteSchema, pickListCreateSchema } from "../../lib/logistics/pick-pack-schemas.ts";
 import {
   evaluateOrderImport, importPlaceOfSupply, ORDER_IMPORT_PRESETS, ORDER_IMPORT_SAMPLE_HEADERS, OrderImportFileFailure, parseOrderDate, parseOrderImport, resolveLinePrice, sampleOrderImportRows,
@@ -26,6 +26,29 @@ const fileCode = (fn) => {
   return assert.fail("expected a refusal");
 };
 const line = (over) => ({ row: 2, lineId: null, sku: "A", quantity: "1", unitPrice: null, lineTotal: null, discount: "0", ...over });
+
+describe("order CSV: hostile and untidy files", () => {
+  const FK = "Order Id,SKU,Quantity,Selling Price Per Item,Order State";
+  it("a 2 MB cell or header is refused at once", () => {
+    const started = performance.now();
+    const n = 2_000_000;
+    assert.match(fileCode(() => file("flipkart", ".".repeat(n) + "x", "a")), /^unknown_column:/);
+    assert.match(fileCode(() => file("flipkart", ",".repeat(n), "a")), /^unknown_column:/);
+    assert.deepEqual(issues(file("flipkart", FK, `OD1,a${"'".repeat(n)}x,1,5,`).errors), ["2:sku:too_long"]);
+    assert.deepEqual(issues(file("flipkart", FK, `OD1,"a${'""'.repeat(n / 2)}x",1,5,`).errors), ["2:sku:too_long"]);
+    assert.ok(performance.now() - started < 5000, `took ${performance.now() - started} ms`);
+  });
+  it("names the row as the spreadsheet shows it, blank lines counted", () => {
+    assert.deepEqual(issues(generic("W1,,,,,,,,,A,1,5,", "", "", "W2,,,,,,,,,A,0,5,").errors), ["5:quantity:not_positive"]);
+  });
+  it("a mistake in a row that is left out doesn't hold up the file", () => {
+    const r = file("flipkart", FK, "OD1,A,x,-,Cancelled", ",,,,Shipped", "OD2,A,1,5,Approved");
+    assert.deepEqual([r.errors, r.skipped.map((s) => [s.row, s.ref, s.reason]), r.orders.length], [[], [[2, "OD1", "cancelled"], [3, "\u2014", "already_shipped"]], 1]);
+  });
+  it("amounts beyond the money columns are refused in the preview", () => {
+    assert.deepEqual(issues(generic("W1,,,,,,,,,A,9999999999,9999999999,", "W2,,,,,,,,,A,2,10000000,").errors), ["2:quantity:amount_too_large"]);
+  });
+});
 
 describe("order CSV: generic", () => {
   it("rows with the same order number are one order; later rows may leave the shared cells empty", () => {
@@ -242,6 +265,13 @@ describe("packing scan", () => {
     const one = applyPackingScan(twins, {}, { code: "890X", batchNumber: "L1" });
     const two = applyPackingScan(twins, one.progress, { code: "890X", batchNumber: "L1" });
     assert.deepEqual([one.batchId, two.batchId], ["b1", "b2"]);
+  });
+  it("after a reload, scans that the order still needs are kept and the rest is dropped", () => {
+    const kept = { "p1|": "1", "p2|b1": "2", "p2|gone": "1", "p9|": "1" };
+    assert.deepEqual(carryPackingProgress(items, kept), { "p1|": "1", "p2|b1": "2" });
+    assert.deepEqual(carryPackingProgress([{ ...items[0], requiredQty: "1" }], { "p1|": "2" }), {}, "more than needed now: scan again");
+    assert.equal(packingItemFor(items, "890x")?.productId, "p2");
+    assert.equal(packingItemFor(items, "NOPE"), null);
   });
   it("input schemas refuse extra fields and too many rows", () => {
     const id = "00000000-0000-4000-8000-000000000001";

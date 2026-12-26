@@ -81,9 +81,9 @@ export class CsvParseFailure extends Error {
 /**
  * Parse CSV text into records. Handles a UTF-8 BOM, quoted fields with embedded commas / quotes /
  * newlines, CRLF or LF records. Fully blank lines are skipped. `maxRecords` bounds work on hostile
- * input (header + data rows).
+ * input (header + data rows). `rowNumbers` receives the spreadsheet row of each record, blank lines counted.
  */
-export function parseCsv(text: string, maxRecords = CATALOG_IMPORT_MAX_ROWS + 1, delimiter: "," | "\t" = ","): string[][] {
+export function parseCsv(text: string, maxRecords = CATALOG_IMPORT_MAX_ROWS + 1, delimiter: "," | "\t" = ",", rowNumbers?: number[]): string[][] {
   if (text.includes("\u0000")) throw new CsvParseFailure("binary");
   const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const records: string[][] = [];
@@ -92,12 +92,16 @@ export function parseCsv(text: string, maxRecords = CATALOG_IMPORT_MAX_ROWS + 1,
   let inQuotes = false;
   let fieldStarted = false;
 
+  let row = 0;
+
   const endRecord = () => {
+    row += 1;
     record.push(field);
     const blank = record.length === 1 && record[0].trim() === "";
     if (!blank) {
       if (records.length >= maxRecords) throw new CsvParseFailure("too_many_rows");
       records.push(record);
+      rowNumbers?.push(row);
     }
     record = [];
     field = "";

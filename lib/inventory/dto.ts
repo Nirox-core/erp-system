@@ -46,6 +46,8 @@ export type OrderBatchAllocationDTO = {
   /** Shipped and not yet returned: the most an RTO can bring back. */
   returnableQty: string;
   mustReallocate: boolean;
+  /** The batch is past its date and units of it are still held or booked out for this order. */
+  expired: boolean;
 };
 
 export type StockCountListItem = {

@@ -7,6 +7,7 @@ import { useRef, useState, useTransition } from "react";
 import { createShipmentAction, shopRatesAction } from "@/app/(dashboard)/logistics/actions";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { useActionMessage } from "@/components/settings/use-action-message";
+import { ScanPackLink, solvedByPackScan } from "@/components/logistics/scan-pack-link";
 import { ShippingModeBadge } from "@/components/logistics/logistics-badges";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -56,6 +57,7 @@ export function DispatchDrawer({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [scanFirst, setScanFirst] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [rates, setRates] = useState<RateShopResult | null>(null);
   const [selected, setSelected] = useState<RateOptionDto | null>(null);
@@ -69,6 +71,7 @@ export function DispatchDrawer({
 
   function shop() {
     setError(null);
+    setScanFirst(false);
     setRates(null);
     setSelected(null);
     startTransition(async () => {
@@ -98,6 +101,7 @@ export function DispatchDrawer({
   function book() {
     if (!canDispatch) return;
     setError(null);
+    setScanFirst(false);
     setNotice(null);
     startTransition(async () => {
       const fd = document.getElementById("dispatch-extra") as HTMLFormElement | null;
@@ -134,6 +138,7 @@ export function DispatchDrawer({
       });
       if (!res.ok) {
         setError(message(res));
+        setScanFirst(solvedByPackScan(res));
         return;
       }
       idem.current = newIdempotencyKey();
@@ -157,7 +162,13 @@ export function DispatchDrawer({
         {marketplaceManaged ? (
           <Alert className="mt-3">{t("marketplaceHint")}</Alert>
         ) : null}
-        {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
+        {canDispatch && order.status === "confirmed" && !scanFirst ? <ScanPackLink orderId={order.id} className="mt-3" /> : null}
+        {error ? (
+          <Alert variant="destructive" className="mt-3 space-y-2">
+            <p>{error}</p>
+            {scanFirst ? <ScanPackLink orderId={order.id} className="w-full text-foreground" /> : null}
+          </Alert>
+        ) : null}
         {notice ? <Alert variant="success" className="mt-3">{notice}</Alert> : null}
 
         {marketplaceManaged && canDispatch ? (

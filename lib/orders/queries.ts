@@ -104,6 +104,7 @@ type OrderRow = {
   store_name: string | null;
   store_order_ref: string | null;
   tax_to_check: boolean;
+  warehouse_id: string | null;
   updated_at: DbTimestamp;
 };
 
@@ -122,7 +123,7 @@ const ORDER_LIST_COLUMNS = sql`
   o.manual_store_id, o.store_order_ref,
   (select ms.name from public.manual_stores ms where ms.tenant_id = o.tenant_id and ms.id = o.manual_store_id) as store_name,
   ${TAX_TO_CHECK} as tax_to_check,
-  o.updated_at`;
+  o.warehouse_id, o.updated_at`;
 
 function toOrderListItem(r: OrderRow, canViewMoney: boolean): OrderListItem {
   return {
@@ -143,6 +144,7 @@ function toOrderListItem(r: OrderRow, canViewMoney: boolean): OrderListItem {
     stockShort: r.stock_short,
     latestInvoiceId: r.latest_invoice_id,
     taxToCheck: r.tax_to_check,
+    warehouseId: r.warehouse_id,
     updatedAt: toIso(r.updated_at),
   };
 }

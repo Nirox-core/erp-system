@@ -10,7 +10,7 @@ export default async function LogisticsLayout({ children }: { children: React.Re
   const canRto = can(session.role, "logistics.rto");
   return (
     <div className="mx-auto w-full max-w-7xl space-y-4 px-1">
-      <LogisticsSubnav canDispatch={canDispatch} canRto={canRto} />
+      <LogisticsSubnav canDispatch={canDispatch} canRto={canRto} canFulfil={can(session.role, "orders.fulfil")} />
       {children}
     </div>
   );

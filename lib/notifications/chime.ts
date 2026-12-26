@@ -37,6 +37,27 @@ export function playNotificationChime(): void {
   }
 }
 
+/** Low buzz for a refused scan, clearly different from the alert chime. Silent when alert sounds are muted in this tab. */
+export function playScanErrorTone(): void {
+  if (typeof window === "undefined" || !window.AudioContext) return;
+  try {
+    if (isTabChimeMuted()) return;
+    const ctx = new AudioContext();
+    const gain = ctx.createGain();
+    gain.gain.value = 0.15;
+    gain.connect(ctx.destination);
+    const tone = ctx.createOscillator();
+    tone.type = "square";
+    tone.frequency.value = 180;
+    tone.connect(gain);
+    tone.onended = () => void ctx.close().catch(() => {});
+    tone.start();
+    tone.stop(ctx.currentTime + 0.35);
+  } catch {
+    /* no audio device: the red message is still there */
+  }
+}
+
 const CHIME_MUTE_KEY = "oms_notification_chime_muted";
 
 export function isTabChimeMuted(): boolean {

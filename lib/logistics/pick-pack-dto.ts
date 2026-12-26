@@ -9,6 +9,9 @@ export type PickListItem = {
   warehouseId: string;
   warehouseCode: string;
   orderCount: number;
+  /** Different products, and different batches among them. */
+  itemCount: number;
+  batchCount: number;
   createdBy: string | null;
   createdAt: string;
   closedAt: string | null;
@@ -32,6 +35,8 @@ export type CombinedPickList = PickListItem & {
   hasExpiredBatches: boolean;
 };
 
+/** An order that can go on a new pick list now. */
+export type ReadyOrder = { orderId: string; orderNumber: string; channel: string; storeName: string | null; status: string; warehouseId: string | null };
 export type PickListProblem = { orderId: string; orderNumber: string | null; reason: string };
 
 export type PackingBlock = "status" | "already_verified" | "stock_not_reserved" | "reserved_batch_expired";

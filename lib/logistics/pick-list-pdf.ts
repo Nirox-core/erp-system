@@ -56,10 +56,11 @@ export function renderCombinedPickList(list: Pick<CombinedPickList, "number" | "
     const name = wrapText(l.name, COLS.barcode - COLS.sku - 8, 8).slice(0, 2);
     const barcode = wrapText(l.barcode ?? "-", COLS.batch - COLS.barcode - 6, 8, "mono");
     const batch = wrapText(l.batchNumber ?? "-", COLS.expiry - COLS.batch - 6, 8, "mono");
+    const bin = wrapText(l.binCode ?? "-", COLS.sku - COLS.bin - 6, 9, "bold");
     const orders = wrapText(l.orders.map((o) => `${o.orderNumber} x ${o.quantity}`).join("   "), RIGHT - COLS.sku, 8);
-    const height = Math.max((sku.length + name.length) * 10, barcode.length * 10, batch.length * 10);
+    const height = Math.max((sku.length + name.length) * 10, barcode.length * 10, batch.length * 10, bin.length * 10);
     room(height + 14);
-    page.text(COLS.bin, y, (l.binCode ?? "-").slice(0, 12), { size: 9, font: "bold" });
+    bin.forEach((v, i) => page.text(COLS.bin, y + i * 10, v, { size: 9, font: "bold" }));
     sku.forEach((v, i) => page.text(COLS.sku, y + i * 10, v, { size: 9, font: "bold" }));
     name.forEach((v, i) => page.text(COLS.sku, y + (sku.length + i) * 10, v, { size: 8 }));
     barcode.forEach((v, i) => page.text(COLS.barcode, y + i * 10, v, { size: 8, font: "mono" }));

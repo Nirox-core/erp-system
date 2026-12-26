@@ -34,6 +34,7 @@ import type { OrderDetail } from "@/lib/orders/dto";
 
 import { DispatchDrawer } from "./dispatch-drawer";
 import { RouteBadge, ShipmentStatusBadge, ShippingModeBadge } from "./logistics-badges";
+import { ScanPackLink, solvedByPackScan } from "./scan-pack-link";
 import { ShipmentDetailDrawer } from "./shipment-detail-drawer";
 
 type Filters = {
@@ -100,7 +101,7 @@ export function ShipmentsWorkbench({
   // One key per bulk run: replaced once a run has answered, kept when the request itself failed.
   const bulkKey = useRef(newIdempotencyKey());
   const [carton, setCarton] = useState({ length: "30", width: "25", height: "15" });
-  const [failures, setFailures] = useState<string[]>([]);
+  const [failures, setFailures] = useState<{ orderId: string; number: string; reason: string; scan: boolean }[]>([]);
 
   const orderId = searchParams.get("orderId");
   const shipmentId = searchParams.get("shipmentId");
@@ -232,19 +233,21 @@ export function ShipmentsWorkbench({
         id: "action",
         header: "",
         cell: ({ row }) => (
-          <Button
-            type="button"
-            size="sm"
-            className="min-h-11"
-            variant="outline"
-            onClick={() => {
-              const next = new URLSearchParams(searchParams.toString());
-              next.set("orderId", row.original.orderId);
-              router.push(`/logistics?${next.toString()}`);
-            }}
-          >
-            {t("openDispatch")}
-          </Button>
+          <div className="flex justify-end gap-2">
+            {row.original.status === "confirmed" ? <ScanPackLink orderId={row.original.orderId} number={row.original.orderNumber ?? undefined} /> : null}
+            <Button
+              type="button"
+              className="min-h-11 cursor-pointer"
+              variant="outline"
+              onClick={() => {
+                const next = new URLSearchParams(searchParams.toString());
+                next.set("orderId", row.original.orderId);
+                router.push(`/logistics?${next.toString()}`);
+              }}
+            >
+              {t("openDispatch")}
+            </Button>
+          </div>
         ),
       },
     ],
@@ -400,7 +403,14 @@ export function ShipmentsWorkbench({
 
       {failures.length > 0 ? (
         <Alert variant="destructive">
-          <ul>{failures.map((line) => <li key={line}>{line}</li>)}</ul>
+          <ul className="space-y-2">
+            {failures.map((f) => (
+              <li key={f.orderId} className="flex flex-wrap items-center justify-between gap-2">
+                <span className="tabular-nums">{f.number}: {f.reason}</span>
+                {f.scan ? <ScanPackLink orderId={f.orderId} number={f.number} className="text-foreground" /> : null}
+              </li>
+            ))}
+          </ul>
         </Alert>
       ) : null}
 
@@ -446,8 +456,8 @@ export function ShipmentsWorkbench({
                 setFailures(
                   failed.map((r) => {
                     const order = dispatchRows.find((d) => d.orderId === r.orderId)?.orderNumber ?? r.orderId.slice(0, 8);
-                    const reason = r.detail === "weight_missing" ? t("weightMissing") : message({ ok: false, error: r.error ?? "unexpected" } as Parameters<typeof message>[0]);
-                    return `${order}: ${reason}`;
+                    const reason = r.detail === "weight_missing" ? t("weightMissing") : message({ ok: false, error: r.error ?? "unexpected", detail: r.detail } as Parameters<typeof message>[0]);
+                    return { orderId: r.orderId, number: order, reason, scan: solvedByPackScan({ error: r.error ?? "unexpected", detail: r.detail } as Parameters<typeof solvedByPackScan>[0]) };
                   })
                 );
                 setNotice(t("bulkResult", { booked: res.data.length - failed.length, failed: failed.length }));

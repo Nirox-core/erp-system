@@ -11,8 +11,8 @@ import { withOrdersRead } from "@/lib/orders/queries";
 import type { Paged } from "./dto";
 import type { PackingItem } from "./packing-scan";
 import { combinePickRows, type PickListStatus, type PickRow } from "./pick-list-core";
-import type { CombinedPickList, ManualItem, OrderPackingDetail, PackingLookup, PickListItem, PickListOrder, PickListProblem } from "./pick-pack-dto";
-import { packingLookupSchema, pickListFiltersSchema } from "./pick-pack-schemas";
+import type { CombinedPickList, ManualItem, OrderPackingDetail, PackingLookup, PickListItem, PickListOrder, PickListProblem, ReadyOrder } from "./pick-pack-dto";
+import { packingLookupSchema, PICK_LIST_MAX_ORDERS, pickListFiltersSchema } from "./pick-pack-schemas";
 
 /**
  * Pick lists and the packing scan: reads. Permission orders.fulfil (admin, operations, warehouse), checked against the role in
@@ -32,13 +32,15 @@ const HEAD = sql`l.id, l.pick_list_number, l.status, l.warehouse_id, w.code as w
   (select count(*)::int from public.pick_list_orders x where x.tenant_id = l.tenant_id and x.pick_list_id = l.id) as order_count,
   (select u.full_name from public.users u where u.id = l.created_by) as created_by,
   l.created_at, coalesce(l.completed_at, l.cancelled_at) as closed_at`;
-const headDto = (r: HeadRow): PickListItem => ({
+const headDto = (r: HeadRow, counts: { items: number; batches: number }): PickListItem => ({
   id: r.id,
   number: r.pick_list_number,
   status: r.status,
   warehouseId: r.warehouse_id,
   warehouseCode: r.warehouse_code,
   orderCount: r.order_count,
+  itemCount: counts.items,
+  batchCount: counts.batches,
   createdBy: r.created_by,
   createdAt: toIso(r.created_at),
   closedAt: r.closed_at === null ? null : toIso(r.closed_at),
@@ -55,7 +57,15 @@ export async function listPickLists(input: z.input<typeof pickListFiltersSchema>
     const rows = await tx.execute<HeadRow>(sql`
       select ${HEAD} from public.pick_lists l join public.warehouses w on w.tenant_id = l.tenant_id and w.id = l.warehouse_id
       where ${where} order by l.created_at desc, l.id limit ${f.pageSize} offset ${(f.page - 1) * f.pageSize}`);
-    return { rows: rows.map(headDto), total: count?.total ?? 0, page: f.page, pageSize: f.pageSize };
+    const counts = await tx.execute<{ id: string; items: number; batches: number }>(sql`
+      select x.pick_list_id as id, count(distinct r.product_id)::int as items, count(distinct r.batch_id)::int as batches
+      from public.pick_list_orders x
+      join public.orders o on o.tenant_id = x.tenant_id and o.id = x.order_id and o.status not in ('cancelled', 'return_rto')
+      cross join lateral app.order_pack_requirements(o.tenant_id, o.id, true) r
+      where x.tenant_id = app.current_tenant_id() and x.pick_list_id in (select v::uuid from jsonb_array_elements_text(${JSON.stringify(rows.map((r) => r.id))}::jsonb) v)
+      group by x.pick_list_id`);
+    const byList = new Map(counts.map((c) => [c.id, c]));
+    return { rows: rows.map((r) => headDto(r, byList.get(r.id) ?? { items: 0, batches: 0 })), total: count?.total ?? 0, page: f.page, pageSize: f.pageSize };
   });
 }
 
@@ -98,7 +108,7 @@ export async function loadCombinedPickList(tx: DbTx, pickListId: string): Promis
     )
   );
   return {
-    ...headDto(head),
+    ...headDto(head, { items: new Set(lines.map((l) => l.productId)).size, batches: new Set(lines.flatMap((l) => l.batchId ?? [])).size }),
     warehouseName: head.warehouse_name,
     orders,
     lines,
@@ -110,6 +120,28 @@ export async function loadCombinedPickList(tx: DbTx, pickListId: string): Promis
 export async function getCombinedPickList(pickListId: string): Promise<CombinedPickList | null> {
   if (!UUID.test(pickListId)) return null;
   return withOrdersRead("orders.fulfil", (tx) => loadCombinedPickList(tx, pickListId));
+}
+
+/**
+ * Orders one location can pick now, the most urgent first. app.pick_list_problems decides, so the list offers exactly what
+ * app.rpc_pick_list_create accepts; `more` when there are others beyond the size of one pick list.
+ */
+export async function listOrdersReadyToPick(warehouseId: string): Promise<{ orders: ReadyOrder[]; more: boolean }> {
+  if (!UUID.test(warehouseId)) return { orders: [], more: false };
+  return withOrdersRead("orders.fulfil", async (tx) => {
+    const rows = await tx.execute<{ id: string; number: string; channel: string; status: string; warehouse_id: string; store_name: string | null }>(sql`
+      select o.id, ${orderNumber} as number, o.channel, o.status, o.warehouse_id,
+             (select ms.name from public.manual_stores ms where ms.tenant_id = o.tenant_id and ms.id = o.manual_store_id) as store_name
+      from public.orders o
+      where o.tenant_id = app.current_tenant_id() and o.deleted_at is null and o.status in ('pending', 'confirmed') and not o.stock_short
+        and o.warehouse_id = ${warehouseId}::uuid
+        and not exists (select 1 from app.pick_list_problems(o.tenant_id, o.warehouse_id, array[o.id]))
+      order by o.sla_due_at nulls last, coalesce(o.placed_at, o.created_at), o.id limit ${PICK_LIST_MAX_ORDERS + 1}`);
+    return {
+      orders: rows.slice(0, PICK_LIST_MAX_ORDERS).map((r) => ({ orderId: r.id, orderNumber: r.number, channel: r.channel, storeName: r.store_name, status: r.status, warehouseId: r.warehouse_id })),
+      more: rows.length > PICK_LIST_MAX_ORDERS,
+    };
+  });
 }
 
 /** Which of the chosen orders are in the way, and why. Orders of another workspace look like missing ones. */
@@ -130,7 +162,7 @@ async function loadPackingDetail(tx: DbTx, orderId: string): Promise<OrderPackin
     short: boolean; verified: boolean; packed_at: DbTimestamp | null;
   }>(sql`
     select o.id, ${orderNumber} as number, o.status, o.warehouse_id, o.updated_at, o.customer_name as shipping_name, o.channel,
-           o.stock_short or exists (select 1 from public.order_items i where i.tenant_id = o.tenant_id and i.order_id = o.id and i.reserved_qty < i.quantity
+           o.stock_short or exists (select 1 from public.order_items i where i.tenant_id = o.tenant_id and i.order_id = o.id and i.reserved_qty + i.fulfilled_qty - i.returned_qty < i.quantity
              and exists (select 1 from app.order_line_components(o.tenant_id, i.id))) as short,
            app.order_pack_verified(o.tenant_id, o.id) as verified,
            (select v.packed_at from public.order_pack_verifications v where v.tenant_id = o.tenant_id and v.order_id = o.id order by v.seq desc limit 1) as packed_at

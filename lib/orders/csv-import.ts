@@ -135,6 +135,12 @@ export type OrderImportParse = {
   warnings: OrderImportIssue[];
 };
 
+/** Checked before any pattern runs on a cell, so a hostile file can't keep the server busy. */
+const MAX_COLUMNS = 300;
+const MAX_HEADER_CHARS = 200;
+const MAX_CELL_CHARS = 2000;
+/** One line of an upload, before tax. 200 such lines still fit the money columns. */
+const MAX_LINE_AMOUNT = BigInt(20_000_000);
 const normalizeHeader = (h: string): string => h.trim().toLowerCase().replace(/[\s_-]+/g, " ").replace(/[.:]+$/, "");
 const MAX_LENGTH: Partial<Record<Field, number>> = {
   order_ref: 120, line_id: 120, customer_name: 200, buyer_name: 200, shipping_address: 400, address_2: 200, address_3: 200, city: 100, state: 100, postal_code: 20, sku: 120,
@@ -142,6 +148,8 @@ const MAX_LENGTH: Partial<Record<Field, number>> = {
 
 function resolveColumns(preset: OrderImportPreset, header: readonly string[]): Map<Field, number> {
   const columns = new Map<Field, number>();
+  const long = header.length > MAX_COLUMNS ? MAX_COLUMNS : header.findIndex((h) => h.length > MAX_HEADER_CHARS);
+  if (long >= 0) throw new OrderImportFileFailure("unknown_column", header[long].slice(0, 60) || `#${long + 1}`);
   if (preset === "generic") {
     header.forEach((raw, i) => {
       const name = raw.trim().toLowerCase();
@@ -253,9 +261,10 @@ function splitAddress(value: string): [string, string | null] {
 /** `today`: the workspace's calendar day; orders from the future are refused. Throws OrderImportFileFailure. */
 export function parseOrderImport(text: string, preset: OrderImportPreset, today: string): OrderImportParse {
   let records: string[][];
+  const rowNumbers: number[] = [];
   try {
     const firstLine = text.slice(0, text.search(/[\r\n]|$/));
-    records = parseCsv(text, ORDER_IMPORT_MAX_ROWS + 1, preset === "amazon" && firstLine.includes("\t") ? "\t" : ",");
+    records = parseCsv(text, ORDER_IMPORT_MAX_ROWS + 1, preset === "amazon" && firstLine.includes("\t") ? "\t" : ",", rowNumbers);
   } catch (err) {
     if (err instanceof CsvParseFailure && err.code !== "too_large") throw new OrderImportFileFailure(err.code);
     throw err;
@@ -269,9 +278,16 @@ export function parseOrderImport(text: string, preset: OrderImportPreset, today:
   const groups = new Map<string, Group>();
 
   body.forEach((record, i) => {
-    const row = i + 2;
+    const row = rowNumbers[i + 1];
     if (record.every((c) => c.trim() === "")) return;
     const fail = (field: Field | null, code: string) => out.errors.push({ row, field, code });
+    // First: a mistake in a row that is left out anyway must not hold up the file.
+    const peek = (field: Field) => (record[columns.get(field) ?? -1] ?? "").slice(0, 120).trim();
+    const skip = preset === "generic" ? null : skipReason(peek("status"), peek("fulfilment"));
+    if (skip) {
+      out.skipped.push({ row, ref: peek("order_ref") || "—", reason: skip });
+      return;
+    }
     const cells = new Map<Field, string>();
     let broken = false;
     if (record.length > header.length && record.slice(header.length).some((c) => c.trim() !== "")) {
@@ -279,7 +295,13 @@ export function parseOrderImport(text: string, preset: OrderImportPreset, today:
       broken = true;
     }
     for (const [field, at] of columns) {
-      const value = unwrap(record[at] ?? "", field, preset);
+      const raw = record[at] ?? "";
+      if (raw.length > MAX_CELL_CHARS) {
+        fail(field, "too_long");
+        broken = true;
+        continue;
+      }
+      const value = unwrap(raw, field, preset);
       if (value === "") continue;
       if (CONTROL_CHARS.test(value)) fail(field, "control_characters");
       else if (FORMULA_START.test(value) && !(field === "customer_phone" && PLUS_PHONE.test(value))) fail(field, "formula_injection");
@@ -297,11 +319,6 @@ export function parseOrderImport(text: string, preset: OrderImportPreset, today:
       return;
     }
     if (!/^[\x20-\x7E]+$/.test(ref)) return fail("order_ref", "invalid_reference");
-    const skip = preset === "generic" ? null : skipReason(cells.get("status") ?? null, cells.get("fulfilment") ?? null);
-    if (skip) {
-      out.skipped.push({ row, ref, reason: skip });
-      return;
-    }
     const key = ref.toLowerCase();
     const group: Group = groups.get(key) ?? { ref, rows: [], shared: new Map(), lines: [], seen: new Set() };
     groups.set(key, group);
@@ -341,6 +358,14 @@ export function parseOrderImport(text: string, preset: OrderImportPreset, today:
       return;
     }
     if (preset === "amazon" && /[1-9]/.test(cells.get("shipping_fee") ?? "")) out.warnings.push({ row, field: "shipping_fee", code: "shipping_fee_ignored" });
+    const one = parseUnits("1");
+    if (quantity !== null && parseUnits(quantity) * parseUnits(unitPrice ?? "1") > MAX_LINE_AMOUNT * one * one) {
+      fail("quantity", "amount_too_large");
+      broken = true;
+    } else if (lineTotal !== null && parseUnits(lineTotal) > MAX_LINE_AMOUNT * one) {
+      fail("line_total", "amount_too_large");
+      broken = true;
+    }
     if (broken || !sku || quantity === null) return;
     // Two rows with the same item: a file pasted twice, unless the marketplace gave each its own item number.
     const lineId = cells.get("line_id") ?? null;

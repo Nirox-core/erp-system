@@ -127,11 +127,12 @@ export async function listOrderBatchAllocations(orderId: string): Promise<OrderB
   return withCatalogRead("inventory.ledger", async (tx) => {
     const rows = await tx.execute<{
       batch_id: string; product_id: string; sku: string; batch_number: string; expiry_date: string;
-      reserved: string; fulfilled: string; returned: string; returnable: string; must_reallocate: boolean;
+      reserved: string; fulfilled: string; returned: string; returnable: string; must_reallocate: boolean; expired: boolean;
     }>(sql`
       select a.batch_id, a.product_id, p.sku, sb.batch_number, sb.expiry_date::text as expiry_date, a.reserved_qty::text as reserved,
              a.fulfilled_qty::text as fulfilled, a.returned_qty::text as returned, (a.fulfilled_qty - a.returned_qty)::text as returnable,
-             a.reserved_qty > 0 and sb.expiry_date < app.tenant_today(a.tenant_id) as must_reallocate
+             a.reserved_qty > 0 and sb.expiry_date < app.tenant_today(a.tenant_id) as must_reallocate,
+             a.reserved_qty + a.fulfilled_qty > a.returned_qty and sb.expiry_date < app.tenant_today(a.tenant_id) as expired
       from public.stock_batch_allocations a
       join public.stock_batches sb on sb.tenant_id = a.tenant_id and sb.id = a.batch_id
       join public.products p on p.tenant_id = a.tenant_id and p.id = a.product_id
@@ -148,6 +149,7 @@ export async function listOrderBatchAllocations(orderId: string): Promise<OrderB
       returnedQty: r.returned,
       returnableQty: r.returnable,
       mustReallocate: r.must_reallocate,
+      expired: r.expired,
     }));
   });
 }

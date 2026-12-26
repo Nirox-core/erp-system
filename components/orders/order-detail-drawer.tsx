@@ -21,6 +21,7 @@ import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { LineTax, LineTaxOverride, NO_TAX_CHOICE, taxChoiceIncomplete, type TaxChoice } from "@/components/commerce/line-tax";
 import { OrderBatches } from "@/components/orders/order-batches";
 import { EwayBillCard } from "@/components/invoices/eway-bill-card";
+import { ScanPackLink, solvedByPackScan } from "@/components/logistics/scan-pack-link";
 import { ShippingModeBadge } from "@/components/logistics/logistics-badges";
 import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
 import { canChangeShippingMode, orderShippingMode, type ShippingMode } from "@/lib/logistics/routing";
@@ -90,6 +91,7 @@ export function OrderDetailDrawer({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [scanFirst, setScanFirst] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const idempotencyKey = useRef(newIdempotencyKey());
   const invoiceKeys = useRef(new Map<string, string>());
@@ -108,12 +110,18 @@ export function OrderDetailDrawer({
     if (status === "confirmed" || status === "cancelled") return canManage;
     return canFulfil;
   });
+  // Managers may still pack such an order without a scan; warehouse staff may not.
+  // An invoice may come before packing: its units count as fulfilled while they are still on the shelf.
+  const onShelf = order.status === "confirmed" || order.status === "packed";
+  const holdsBatches = onShelf && batchAllocations.some((a) => Number(a.reservedQty) + Number(a.returnableQty) > 0);
+  const canScanPack = canFulfil && (order.status === "confirmed" || (order.status === "packed" && holdsBatches));
 
   function onTransition(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
     const fd = new FormData(form);
     setError(null);
+    setScanFirst(false);
     setNotice(null);
     startTransition(async () => {
       const result = await transitionOrderAction({
@@ -128,6 +136,7 @@ export function OrderDetailDrawer({
       });
       if (!result.ok) {
         setError(message(result));
+        setScanFirst(solvedByPackScan(result));
         reportError(result);
         return;
       }
@@ -247,7 +256,12 @@ export function OrderDetailDrawer({
             </ul>
           </Alert>
         ) : null}
-        {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
+        {error ? (
+          <Alert variant="destructive" className="mt-3 space-y-2">
+            <p>{error}</p>
+            {scanFirst ? <ScanPackLink orderId={order.id} className="w-full text-foreground" /> : null}
+          </Alert>
+        ) : null}
         {notice ? <Alert variant="success" className="mt-3">{notice}</Alert> : null}
 
         <div className="mt-4 flex flex-wrap gap-2">
@@ -264,6 +278,7 @@ export function OrderDetailDrawer({
               </a>
             </Button>
           ) : null}
+          {canScanPack && !scanFirst ? <ScanPackLink orderId={order.id} /> : null}
           <ShippingModeBadge mode={shippingMode} />
         </div>
         {showShippingToggle ? (
@@ -397,7 +412,7 @@ export function OrderDetailDrawer({
           {canOverrideTax && order.taxState === "invoiced" ? <p className="text-xs text-muted-foreground">{t("taxInvoicedHint")}</p> : null}
         </section>
 
-        <OrderBatches orderId={order.id} updatedAt={order.updatedAt} allocations={batchAllocations} canManage={canManage} />
+        <OrderBatches orderId={order.id} updatedAt={order.updatedAt} allocations={batchAllocations} canManage={canManage} onShelf={onShelf} />
 
         <section className="mt-4">
           <h3 className="text-sm font-medium">{t("timeline")}</h3>
@@ -505,6 +520,12 @@ export function OrderDetailDrawer({
         <p className="mt-4 text-sm text-muted-foreground">{formatAddress(order.shippingAddress) || t("noAddress")}</p>
         {order.notes ? <p className="mt-2 text-sm">{order.notes}</p> : null}
 
+        {canScanPack && holdsBatches && !canManage ? (
+          <Alert className="mt-4 space-y-2">
+            <p>{t("scanPackHint")}</p>
+            <ScanPackLink orderId={order.id} variant="default" className="w-full" />
+          </Alert>
+        ) : null}
         {allowed.length > 0 ? (
           <form onSubmit={onTransition} className="mt-4 space-y-3">
             <fieldset disabled={pending} className="space-y-3">

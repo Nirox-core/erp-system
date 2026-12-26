@@ -41,6 +41,8 @@ const imports = await import("@/app/(dashboard)/orders/import-actions");
 const sampleRoute = await import("@/app/(dashboard)/orders/import/sample/route");
 const lists = await import("@/app/(dashboard)/logistics/pick-lists/actions");
 const listPdf = await import("@/app/(dashboard)/logistics/pick-lists/[pickListId]/pdf/route");
+const invoices = await import("@/app/(dashboard)/invoices/actions");
+const logistics = await import("@/app/(dashboard)/logistics/actions");
 const packing = await import("@/app/(dashboard)/logistics/packing/actions");
 const pickQueries = await import("@/lib/logistics/pick-lists");
 const { applyPackingScan, packingRemaining, packingScans } = await import("@/lib/logistics/packing-scan");
@@ -234,17 +236,27 @@ describe("Stage 3B: order upload", { concurrency: false }, () => {
   it("combined pick list: shelf and expiry order, combos as parts, PDF logged, nothing about money", async () => {
     await as("warehouse");
     const input = { warehouseId: wh, orderIds: created.map((o) => o.orderId), idempotencyKey: key("pick") };
+    const readyIds = async () => {
+      const ready = await pickQueries.listOrdersReadyToPick(wh);
+      noMoney(ready);
+      assert.ok(ready.orders.length <= 100);
+      return ready.orders.map((o) => o.orderId).filter((id) => input.orderIds.includes(id)).sort();
+    };
+    const [cut] = await owner<{ n: number }[]>`select count(*)::int as n from public.orders where tenant_id = ${TENANT_ONE} and status in ('pending', 'confirmed')`;
+    if (cut.n <= 100) assert.deepEqual(await readyIds(), [...input.orderIds].sort());
     const made = ok(await lists.createCombinedPickListAction(input));
     assert.equal(ok(await lists.createCombinedPickListAction(input)).replayed, true);
     const again = await lists.createCombinedPickListAction({ ...input, idempotencyKey: key("pick") });
     denied(again, "pick_list_state", "already_in_pick_list");
     assert.deepEqual((again as { orders?: { orderId: string }[] }).orders?.map((o) => o.orderId).sort(), [...input.orderIds].sort());
 
+    assert.deepEqual(await readyIds(), [], "an order on an open list is not offered again");
     const list = await pickQueries.getCombinedPickList(made.pickListId);
     assert.ok(list);
     assert.deepEqual(list.lines.map((l) => [l.sku, l.batchNumber, l.totalQty, l.orders.length]), [[`UBOX-${RUN}`, null, "3", 1], [`UMILK-${RUN}`, "L1", "2", 1], [`UMILK-${RUN}`, "L2", "3", 2]]);
     noMoney(list);
-    assert.ok((await pickQueries.listPickLists({ warehouseId: wh })).rows.some((r) => r.id === made.pickListId && r.orderCount === 2));
+    assert.ok((await pickQueries.listPickLists({ warehouseId: wh })).rows.some((r) => r.id === made.pickListId && r.orderCount === 2 && r.itemCount === 2 && r.batchCount === 2));
+    assert.deepEqual([list.itemCount, list.batchCount], [2, 2]);
     const open = (id: string) => listPdf.GET(new Request("http://localhost/x"), { params: Promise.resolve({ pickListId: id }) });
     const res = await open(made.pickListId);
     const pdf = Buffer.from(await res.arrayBuffer()).toString("latin1");
@@ -255,6 +267,7 @@ describe("Stage 3B: order upload", { concurrency: false }, () => {
     assert.equal((await audits("pick_list.created", made.pickListId)).length, 1);
     assert.equal((await open(randomUUID())).status, 404);
     await as("sales");
+    await assert.rejects(pickQueries.listOrdersReadyToPick(wh));
     assert.equal((await open(made.pickListId)).status, 403);
     denied(await lists.createCombinedPickListAction(input), "forbidden");
     await as("warehouse");
@@ -314,5 +327,110 @@ describe("Stage 3B: order upload", { concurrency: false }, () => {
     assert.equal((await pickQueries.getCombinedPickList(list.pickListId))?.hasExpiredBatches, true);
     ok(await move(orderId, "cancelled"));
     assert.equal(await batchState(), "L2:9/0 L1:0/0");
+  });
+
+  /** One confirmed order for `quantity` milk, uploaded like any other. */
+  async function milkOrder(ref: string, quantity: string): Promise<string> {
+    await as("ops");
+    const r = ok(await imports.commitOrderImportAction(upload("generic", [GENERIC, row(`${ref}${RUN}`, "UMILK", quantity)].join("\n"), { idempotencyKey: key("milk") })));
+    assert.equal(r.status, "committed", JSON.stringify(r.errors));
+    return r.created[0].orderId;
+  }
+  async function invoice(orderId: string, documentType: "tax_invoice" | "delivery_challan"): Promise<string> {
+    await as("ops");
+    return ok(await invoices.issueInvoiceAction({ orderId, documentType, dueDate: null, overrideCredit: false, notes: null, idempotencyKey: key("inv") })).invoiceId;
+  }
+  async function scanAll(orderId: string) {
+    await as("warehouse");
+    const { order } = ok(await packing.findOrderToPackAction(orderId));
+    assert.ok(order);
+    assert.equal(order.blocked, null);
+    const scans = order.requiredItems.flatMap((i) => i.reservedBatches.map((b) => ({ productId: i.productId, batchId: b.batchId, scannedQty: b.requiredQty })));
+    ok(await packing.completeOrderPackingAction({ orderId, expectedUpdatedAt: order.updatedAt, scans, idempotencyKey: key("pack") }));
+    return scans;
+  }
+  const blockedNow = async (orderId: string) => ok(await packing.findOrderToPackAction(orderId)).order?.blocked;
+  async function receive(batchNumber: string, days: number, quantity: string) {
+    await as("ops");
+    ok(await inventory.adjustStockAction({ warehouseId: wh, productId: milk, movementType: "receipt", quantityDelta: quantity, batches: [{ batchNumber, expiryDate: day(days), quantity }], idempotencyKey: key("in") }));
+  }
+
+  it("an invoice or challan before packing changes nothing about picking, scanning and the expiry check", async () => {
+    await receive("L4", 50, "20");
+    for (const type of ["tax_invoice", "delivery_challan"] as const) {
+      const orderId = await milkOrder(`I${type.slice(0, 1)}`, "2");
+      await invoice(orderId, type);
+      await as("warehouse");
+      denied(await move(orderId, "packed"), "pack_mismatch", "pack_scan_required");
+      denied(await move(orderId, "shipped"), "pack_mismatch", "pack_scan_required");
+      const list = ok(await lists.createCombinedPickListAction({ warehouseId: wh, orderIds: [orderId], idempotencyKey: key("pick") }));
+      assert.deepEqual((await pickQueries.getCombinedPickList(list.pickListId))?.lines.map((l) => [l.batchNumber, l.totalQty]), [["L4", "2"]]);
+      const scans = await scanAll(orderId);
+      assert.deepEqual(scans.map((s) => s.scannedQty), ["2"]);
+      assert.equal(await blockedNow(orderId), "already_verified");
+      ok(await move(orderId, "shipped"));
+    }
+    // Scanned first, invoiced after: the scan still counts.
+    const later = await milkOrder("IL", "1");
+    await scanAll(later);
+    await invoice(later, "tax_invoice");
+    await as("warehouse");
+    assert.equal(await blockedNow(later), "already_verified");
+    ok(await move(later, "shipped"));
+  });
+
+  it("a batch that expires after the invoice stays here; void and reallocate, then it is scanned again", async () => {
+    await receive("L5", 30, "2");
+    const orderId = await milkOrder("IX", "2");
+    const invoiceId = await invoice(orderId, "tax_invoice");
+    await owner`update public.stock_batches set expiry_date = ${day(-1)}::date where product_id = ${milk} and batch_number = 'L5'`;
+    denied(await move(orderId, "packed"), "insufficient_unexpired_stock", "reserved_batch_expired");
+    assert.equal(await blockedNow(orderId), "reserved_batch_expired");
+    const [held] = await inv.listOrderBatchAllocations(orderId);
+    assert.deepEqual([held.mustReallocate, held.expired], [false, true]);
+    ok(await invoices.voidInvoiceAction({ invoiceId, reason: "Batch expired", idempotencyKey: key("void") }));
+    const [o] = await owner<{ updated_at: Date }[]>`select updated_at from public.orders where id = ${orderId}`;
+    ok(await orders.reallocateOrderBatchesAction({ orderId, expectedUpdatedAt: o.updated_at.toISOString(), idempotencyKey: key("realloc") }));
+    await scanAll(orderId);
+    assert.deepEqual((await inv.listOrderBatchAllocations(orderId)).filter((a) => Number(a.reservedQty) > 0).map((a) => a.batchNumber), ["L4"]);
+  });
+
+  it("batches replaced after the parcel was booked: staff scan again before it leaves; a manager's unscanned parcel may leave", async () => {
+    const book = async (orderId: string) =>
+      ok(await logistics.createShipmentAction({
+        orderId, boxes: [{ weight: "1", length: "10", width: "10", height: "10", contents: [] }], weightUnit: "kg", dimensionUnit: "cm", labelFormat: "thermal_4x6", courierConnectionId: null, serviceCode: null,
+        manual: { transporterName: "Local van", lrNumber: null, vehicleNumber: null, freight: null }, ewayBillNumber: null, ewayBillValidUntil: null, idempotencyKey: key("shp"),
+      })).shipmentId;
+    const pickedUp = (shipmentId: string) => logistics.recordShipmentEventAction({ shipmentId, status: "picked_up", location: null, reasonCode: null, idempotencyKey: key("ev") });
+    await receive("L6", 20, "1");
+    const orderId = await milkOrder("SH", "1");
+    await scanAll(orderId);
+    const shipmentId = await book(orderId);
+    await owner`update public.stock_batches set expiry_date = ${day(-1)}::date where product_id = ${milk} and batch_number = 'L6'`;
+    await as("ops");
+    const [o] = await owner<{ updated_at: Date }[]>`select updated_at from public.orders where id = ${orderId}`;
+    ok(await orders.reallocateOrderBatchesAction({ orderId, expectedUpdatedAt: o.updated_at.toISOString(), idempotencyKey: key("realloc") }));
+    await as("warehouse");
+    denied(await pickedUp(shipmentId), "pack_mismatch", "pack_scan_required");
+    await scanAll(orderId);
+    ok(await pickedUp(shipmentId));
+
+    const unscanned = await milkOrder("SM", "1");
+    ok(await move(unscanned, "packed"));
+    const direct = await book(unscanned);
+    await as("warehouse");
+    ok(await pickedUp(direct));
+  });
+
+  it("the largest upload, 500 confirmed orders, stays far below the 30 s statement limit", async () => {
+    await as("ops");
+    ok(await inventory.adjustStockAction({ warehouseId: wh, productId: box, movementType: "receipt", quantityDelta: "600", idempotencyKey: key("in") }));
+    const text = [GENERIC, ...Array.from({ length: 500 }, (_, i) => row(`B${RUN}-${i}`, "UBOX", "1"))].join("\n");
+    const started = performance.now();
+    const r = ok(await imports.commitOrderImportAction(upload("generic", text, { idempotencyKey: key("big") })));
+    const ms = Math.round(performance.now() - started);
+    console.log(`500 orders committed in ${ms} ms`);
+    assert.deepEqual([r.status, r.created.length], ["committed", 500]);
+    assert.ok(ms < 20_000, `${ms} ms`);
   });
 });

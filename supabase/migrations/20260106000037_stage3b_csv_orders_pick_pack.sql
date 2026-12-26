@@ -453,8 +453,10 @@ $$;
 -- C. What an order needs to be packed
 -- ===========================================================================
 -- One row per product, or per held batch for products with expiry dates. Combos appear as their components (the snapshot taken
--- when the order was placed). p_dispatched also counts units that already left, for reading a finished pick list.
-CREATE FUNCTION app.order_pack_requirements(p_tenant uuid, p_order uuid, p_dispatched boolean DEFAULT false)
+-- when the order was placed). A tax invoice or challan may come before packing and turns reserved into fulfilled units while
+-- the goods are still on the shelf: held is reserved + fulfilled - returned, here and in every check below. p_history also
+-- counts units that came back, for reading a finished pick list.
+CREATE FUNCTION app.order_pack_requirements(p_tenant uuid, p_order uuid, p_history boolean DEFAULT false)
 RETURNS TABLE (product_id uuid, batch_id uuid, quantity numeric, expired boolean)
 LANGUAGE sql
 STABLE
@@ -471,9 +473,10 @@ AS $$
         AND NOT EXISTS (SELECT 1 FROM public.order_item_components c WHERE c.tenant_id = i.tenant_id AND c.order_item_id = i.id)
     ) x GROUP BY x.product_id
   ), held AS (
-    SELECT a.product_id, a.batch_id, a.reserved_qty + CASE WHEN p_dispatched THEN a.fulfilled_qty ELSE 0 END AS q,
-           a.reserved_qty > 0 AND s.expiry_date < app.tenant_today(p_tenant) AS expired
+    SELECT a.product_id, a.batch_id, a.reserved_qty + a.fulfilled_qty - CASE WHEN p_history THEN 0 ELSE a.returned_qty END AS q,
+           (a.reserved_qty > 0 OR o.status IN ('pending', 'confirmed', 'packed')) AND s.expiry_date < app.tenant_today(p_tenant) AS expired
     FROM public.stock_batch_allocations a JOIN public.stock_batches s ON s.tenant_id = a.tenant_id AND s.id = a.batch_id
+    JOIN public.orders o ON o.tenant_id = a.tenant_id AND o.id = a.reference_id
     WHERE a.tenant_id = p_tenant AND a.reference_type = 'order' AND a.reference_id = p_order
   )
   SELECT n.product_id, h.batch_id, coalesce(h.q, n.q)::numeric(14, 4), coalesce(h.expired, false)
@@ -516,7 +519,7 @@ DECLARE
 BEGIN
   SELECT count(*), count(*) FILTER (WHERE s.expiry_date < app.tenant_today(p_tenant)) INTO v_batches, v_expired
   FROM public.stock_batch_allocations a JOIN public.stock_batches s ON s.tenant_id = a.tenant_id AND s.id = a.batch_id
-  WHERE a.tenant_id = p_tenant AND a.reference_type = 'order' AND a.reference_id = p_order AND a.reserved_qty > 0;
+  WHERE a.tenant_id = p_tenant AND a.reference_type = 'order' AND a.reference_id = p_order AND a.reserved_qty + a.fulfilled_qty > a.returned_qty;
   IF v_expired > 0 THEN
     RAISE EXCEPTION 'a batch held for this order has expired' USING ERRCODE = 'OM036', DETAIL = 'reserved_batch_expired';
   END IF;
@@ -538,6 +541,22 @@ SELECT app.p37_patch('app.rpc_shipment_create(jsonb, text)'::regprocedure,
   IF v_o.warehouse_id IS NULL THEN
     RAISE EXCEPTION 'order has no fulfilment location'$r$);
 
+-- The parcel leaves: expired batches stay here, and a scan that no longer matches (the batches were replaced after the parcel
+-- was booked) has to be repeated by warehouse staff. An order a manager packed without any scan may leave. Carrier updates
+-- (no session) are never refused.
+SELECT app.p37_patch('app.shipment_ship_order(uuid, uuid)'::regprocedure,
+  $f$  IF v_o.status NOT IN ('confirmed', 'packed') THEN
+    RETURN;
+  END IF;
+$f$, $r$  IF v_o.status NOT IN ('confirmed', 'packed') THEN
+    RETURN;
+  END IF;
+  IF app.current_tenant_id() IS NOT NULL THEN
+    PERFORM app.order_pack_gate(p_tenant, v_o.id, CASE WHEN EXISTS (
+      SELECT 1 FROM public.order_pack_verifications v WHERE v.tenant_id = p_tenant AND v.order_id = v_o.id) THEN app.current_role() END);
+  END IF;
+$r$);
+
 -- ===========================================================================
 -- D. Pick lists
 -- ===========================================================================
@@ -554,7 +573,7 @@ AS $$
       WHEN o.status NOT IN ('pending', 'confirmed') THEN 'order_not_pickable'
       WHEN o.warehouse_id IS DISTINCT FROM p_warehouse THEN 'warehouse_mismatch'
       WHEN o.stock_short OR EXISTS (
-        SELECT 1 FROM public.order_items i WHERE i.tenant_id = p_tenant AND i.order_id = o.id AND i.reserved_qty < i.quantity
+        SELECT 1 FROM public.order_items i WHERE i.tenant_id = p_tenant AND i.order_id = o.id AND i.reserved_qty + i.fulfilled_qty - i.returned_qty < i.quantity
           AND EXISTS (SELECT 1 FROM app.order_line_components(p_tenant, i.id))) THEN 'stock_not_reserved'
       WHEN EXISTS (
         SELECT 1 FROM public.pick_list_orders l JOIN public.pick_lists pl ON pl.tenant_id = l.tenant_id AND pl.id = l.pick_list_id
@@ -693,7 +712,7 @@ BEGIN
     RAISE EXCEPTION 'order cannot be packed' USING ERRCODE = 'OM040', DETAIL = v_o.status || '>packed';
   END IF;
   IF v_o.stock_short OR EXISTS (
-       SELECT 1 FROM public.order_items i WHERE i.tenant_id = v_tenant AND i.order_id = v_o.id AND i.reserved_qty < i.quantity
+       SELECT 1 FROM public.order_items i WHERE i.tenant_id = v_tenant AND i.order_id = v_o.id AND i.reserved_qty + i.fulfilled_qty - i.returned_qty < i.quantity
          AND EXISTS (SELECT 1 FROM app.order_line_components(v_tenant, i.id))) THEN
     RAISE EXCEPTION 'order does not hold all its stock' USING ERRCODE = 'OM055', DETAIL = 'stock_not_reserved';
   END IF;
