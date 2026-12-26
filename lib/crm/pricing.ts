@@ -104,8 +104,7 @@ async function loadAvailable(tx: DbTx, warehouseId: string | null | undefined, i
   const rows = await tx.execute<{ id: string; available: string | null }>(sql`
     select p.id, (case when p.is_bundle
         then app.bundle_available_qty(p.tenant_id, p.id, array[${warehouseId}::uuid])
-      else coalesce((select b.available from public.stock_balances b
-        where b.tenant_id = p.tenant_id and b.product_id = p.id and b.warehouse_id = ${warehouseId}::uuid), 0)
+      else app.stock_sellable(p.tenant_id, ${warehouseId}::uuid, p.id)
       end)::text as available
     from public.products p where p.tenant_id = app.current_tenant_id() and p.id in (${list})
   `);

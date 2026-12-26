@@ -11,6 +11,8 @@ import { can, PERMISSIONS, type Permission } from "@/lib/auth/rbac";
 import { invalidInput, requireRoleLocked } from "@/lib/catalog/action-helpers";
 import { withTenant } from "@/lib/db";
 import type { ActionFailure, ActionResultWith } from "@/lib/db/errors";
+import { rpcDto } from "@/lib/db/json";
+import { orderReallocateSchema } from "@/lib/inventory/schemas";
 import { ordersFailure } from "@/lib/orders/action-helpers";
 import { toRpcAddress } from "@/lib/orders/dto";
 import { loadB2bBuyer, priceForDocument, repriceOrderLine, tenantBaseCurrency, type BuyerContext } from "@/lib/orders/pricing";
@@ -474,5 +476,42 @@ export async function previewDocumentAction(
     return { ok: true, data };
   } catch (err) {
     return ordersFailure(err, "orders-preview");
+  }
+}
+
+/**
+ * Gives an order's held batches back and holds the first-expiring unexpired ones instead: the way out when a held batch
+ * expired before dispatch (`insufficient_unexpired_stock`, detail `reserved_batch_expired`).
+ */
+export async function reallocateOrderBatchesAction(
+  input: z.input<typeof orderReallocateSchema>
+): Promise<ActionResultWith<{ orderId: string; replayed: boolean }>> {
+  const guard = await guardTenantAction("orders.manage", "orders.batches.reallocate");
+  if (!guard.ok) return guard.failure;
+  const parsed = orderReallocateSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  try {
+    const data = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, ["tenant_admin", "operations_manager"]);
+      const rows = await tx.execute<{ r: unknown }>(
+        sql`select app.rpc_order_reallocate_batches(${v.orderId}::uuid, ${v.expectedUpdatedAt}::timestamptz, ${v.idempotencyKey}) as r`
+      );
+      const r = rpcDto<{ orderId: string; status: string; replayed: boolean }>(rows[0]?.r, "rpc_order_reallocate_batches");
+      if (!r.replayed) {
+        await logAction(tx, {
+          action: AUDIT_ACTIONS.orderBatchesReallocated,
+          entityType: "order",
+          entityId: r.orderId,
+          summary: "Order batches reallocated (first expiry first)",
+          metadata: { status: r.status },
+        });
+      }
+      return { orderId: r.orderId, replayed: r.replayed };
+    });
+    revalidateOrders();
+    return { ok: true, data };
+  } catch (err) {
+    return ordersFailure(err, "order-reallocate-batches");
   }
 }

@@ -13,6 +13,7 @@ import {
   loadNotificationPushSubscription,
   scanDigestDue,
   scanDueNotifications,
+  scanExpiryDue,
   scanRiskDue,
   type ClaimedNotificationJob,
 } from "@/lib/db/sync-worker";
@@ -128,6 +129,14 @@ export async function runNotificationWorker(opts: {
     } catch (err) {
       // A failed risk scan must not hold back message delivery; it is due again on the next run.
       console.error("[notify-worker] risk scan failed", err instanceof Error ? err.message : typeof err);
+    }
+    try {
+      // Also re-checks low stock and queues marketplace pushes for SKUs that lost sellable units overnight.
+      const expiry = await scanExpiryDue(20);
+      summary.dueRaised += expiry.raised;
+      if (expiry.failed > 0) console.error(`[notify-worker] expiry scan failed for ${expiry.failed} workspace(s); see Postgres warnings`);
+    } catch (err) {
+      console.error("[notify-worker] expiry scan failed", err instanceof Error ? err.message : typeof err);
     }
     try {
       const digests = await scanDigestDue(20);

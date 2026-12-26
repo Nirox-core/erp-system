@@ -166,6 +166,16 @@
 - [Due: Launch] [From: Phase 8 Part 1] `feature_flags` can be switched per workspace or platform-wide in `/admin`, but only features that already check a flag react; add checks as features become switchable.
 - [Due: Launch] [From: Phase 8 Part 1] MRR counts list prices of active Razorpay / Stripe subscriptions; include discounts, annual billing and currency conversion once live billing data exists.
 
+## Stage 3 (Food batches, buying list, counts)
+- [Due: Stage 3A Step 2] [From: Stage 3A Step 1] Build the screens for batches (expiry tab at `/inventory?expiry=expired|expiring_soon`, which the alerts already link to), batch fields in stock adjust / move / transfer / return / goods receipt / RTO forms, product stocking settings, buying list, stock counts and "Reallocate batches". Until then those forms answer `batch_required` for a product that tracks expiry.
+- [Due: Stage 3A Step 2] [From: Stage 3A Step 1] Show `expired` next to `available` wherever stock is listed (`available` no longer includes expired units), and warn when someone receives a batch whose expiry date has already passed (it is accepted, so it can be recorded and written off).
+- [Due: Stage 3A Step 2] [From: Stage 3A Step 1] Playwright for the 3A screens at 1440px and 390px; the backend step had no UI to test.
+- [Due: Stage 3B] [From: Stage 3A Step 1] Pick lists and packing scans must read `listOrderBatchAllocations`: the batch picked has to be the batch reserved. Nothing checks today that the packer took that batch.
+- [Due: Launch] [From: Stage 3A Step 1] Expiry tracking can only be switched on while a product has no stock. Add a guided conversion (assign batches to the units on hand in one step) for shops that start tracking later.
+- [Due: Launch] [From: Stage 3A Step 1] Live setup: apply migration 036 and deploy the app together (five stock RPCs change signature, and the catalog reads the new product columns).
+- [Due: Launch] [From: Stage 3A Step 1] A blind count (hiding the expected quantity from the person who counts) is not offered; add it as a setting if merchants ask.
+- [Due: Launch] [From: Stage 3A Step 1] KNOWN BOUNDARY: marketplace quantities drop expired units when the daily scan runs (first notification worker run after midnight in the workspace's time zone); an order placed in between is flagged as short, never shipped from an expired batch.
+
 ## From Phase 8
 - [Due: Launch] [From: Phase 8] Suppliers list: add a per-supplier open AP (balance due) aggregate column.
 - [Due: Launch] [From: Phase 8] `recordFreightBillAction` has no UI; add a manual carrier-bill entry form (today bills arrive by CSV or the sandbox simulator).

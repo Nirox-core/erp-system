@@ -27,6 +27,9 @@ export const PERMISSIONS = {
   "inventory.view": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
   "inventory.ledger": ["tenant_admin", "operations_manager", "warehouse_staff"],
   "inventory.adjust": ["tenant_admin", "operations_manager", "warehouse_staff"],
+  // Physical counts: staff count and submit, managers post the difference.
+  "inventory.count": ["tenant_admin", "operations_manager", "warehouse_staff"],
+  "inventory.count_approve": ["tenant_admin", "operations_manager"],
   "inventory.settings": ["tenant_admin", "operations_manager"],
   "inventory.export": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
   // Phase 4 marketplaces. Everyone can see which channels a SKU is live on; only admins and
@@ -94,6 +97,8 @@ export const PERMISSIONS = {
   // DTOs; supplier prices, PO totals, payables, valuation and settlements are managers only.
   "procurement.view": ["tenant_admin", "operations_manager"],
   "procurement.manage": ["tenant_admin", "operations_manager"],
+  // Quantities to buy. Supplier prices and costs only with catalog.view_cost; drafting needs procurement.manage.
+  "procurement.buying_list": ["tenant_admin", "operations_manager", "warehouse_staff"],
   "procurement.receive": ["tenant_admin", "operations_manager", "warehouse_staff"],
   "procurement.pay": ["tenant_admin", "operations_manager"],
   "procurement.void_payment": ["tenant_admin"],

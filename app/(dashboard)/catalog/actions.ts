@@ -77,7 +77,11 @@ type ProductColumns = {
   variant_of: string | null;
   variant_attributes: Record<string, string>;
   track_inventory: boolean;
+  track_expiry: boolean;
+  expiry_warning_days: number;
+  replenishment_mode: string;
 };
+type StockingColumns = "track_expiry" | "expiry_warning_days" | "replenishment_mode";
 
 type ProductFieldsInput = z.infer<typeof productUpdateSchema>;
 
@@ -85,7 +89,7 @@ const sameTaxCode = (a: string | null, b: string | null): boolean =>
   a === b || (a !== null && b !== null && normalizeTaxCode(a) === normalizeTaxCode(b));
 
 /** Validated input -> DB columns (weights / dimensions converted to canonical kg / cm). */
-function toColumns(v: Omit<ProductFieldsInput, "productId" | "expectedUpdatedAt">): ProductColumns {
+function toColumns(v: Omit<ProductFieldsInput, "productId" | "expectedUpdatedAt" | "trackExpiry" | "expiryWarningDays" | "replenishmentMode">): Omit<ProductColumns, StockingColumns> {
   return {
     sku: v.sku,
     name: v.name,
@@ -116,6 +120,7 @@ const COLUMN_KEYS = [
   "sku", "name", "description", "brand", "category", "barcode", "barcode_type", "uom", "cost_price",
   "mrp", "selling_price", "weight_kg", "length_cm", "width_cm", "height_cm", "hsn_sac", "tax_code",
   "tax_profile_id", "reorder_point", "variant_of", "variant_attributes", "track_inventory",
+  "track_expiry", "expiry_warning_days", "replenishment_mode",
 ] as const satisfies readonly (keyof ProductColumns)[];
 
 /** Audit snapshot with an explicit column list (lock metadata like updated_at is excluded). */
@@ -133,7 +138,7 @@ const PRODUCT_COLUMNS_SQL = sql`
   mrp::text as mrp, selling_price::text as selling_price,
   weight_kg::text as weight_kg, length_cm::text as length_cm, width_cm::text as width_cm,
   height_cm::text as height_cm, hsn_sac, tax_code, tax_profile_id, reorder_point, variant_of,
-  variant_attributes, track_inventory
+  variant_attributes, track_inventory, track_expiry, expiry_warning_days, replenishment_mode
 `;
 
 function revalidateCatalog(): void {
@@ -153,7 +158,12 @@ export async function createProductAction(
   const parsed = productCreateSchema.safeParse(input);
   if (!parsed.success) return invalidInput(parsed.error);
   const v = parsed.data;
-  const c = toColumns(v);
+  const c: ProductColumns = {
+    ...toColumns(v),
+    track_expiry: v.trackExpiry,
+    expiry_warning_days: v.expiryWarningDays,
+    replenishment_mode: v.replenishmentMode,
+  };
 
   let productId: string;
   try {
@@ -166,14 +176,15 @@ export async function createProductAction(
           tenant_id, sku, name, description, brand, category, barcode, barcode_type, uom,
           cost_price, mrp, selling_price, weight_kg, length_cm, width_cm, height_cm,
           hsn_sac, tax_code, tax_profile_id, reorder_point, variant_of, variant_attributes,
-          is_bundle, track_inventory
+          is_bundle, track_inventory, track_expiry, expiry_warning_days, replenishment_mode
         ) values (
           app.current_tenant_id(), ${c.sku}, ${c.name}, ${c.description}, ${c.brand}, ${c.category},
           ${c.barcode}, ${c.barcode_type}, ${c.uom},
           ${c.cost_price}::numeric, ${c.mrp}::numeric, ${c.selling_price}::numeric,
           ${c.weight_kg}::numeric, ${c.length_cm}::numeric, ${c.width_cm}::numeric, ${c.height_cm}::numeric,
           ${c.hsn_sac}, ${c.tax_code}, ${c.tax_profile_id}::uuid, ${c.reorder_point}, ${c.variant_of}::uuid,
-          ${JSON.stringify(c.variant_attributes)}::jsonb, ${v.isBundle}, ${c.track_inventory}
+          ${JSON.stringify(c.variant_attributes)}::jsonb, ${v.isBundle}, ${c.track_inventory},
+          ${c.track_expiry}, ${c.expiry_warning_days}, ${c.replenishment_mode}
         )
         returning id
       `);
@@ -251,7 +262,10 @@ export async function updateProductAction(
           hsn_sac = ${c.hsn_sac}, tax_code = ${c.tax_code}, tax_profile_id = ${c.tax_profile_id}::uuid,
           reorder_point = ${c.reorder_point}, variant_of = ${c.variant_of}::uuid,
           variant_attributes = ${JSON.stringify(c.variant_attributes)}::jsonb,
-          track_inventory = ${c.track_inventory}
+          track_inventory = ${c.track_inventory},
+          track_expiry = ${v.trackExpiry ?? before.track_expiry},
+          expiry_warning_days = ${v.expiryWarningDays ?? before.expiry_warning_days},
+          replenishment_mode = ${v.replenishmentMode ?? before.replenishment_mode}
         where id = ${v.productId}::uuid and deleted_at is null
       `);
       const rows = await tx.execute<ProductColumns & { updated_at: DbTimestamp }>(sql`
@@ -854,6 +868,8 @@ type SqlImportRow = {
   action: CatalogImportRowResult["action"];
   warehouse_code: string | null;
   stock_qty: string | null;
+  batch_number: string | null;
+  expiry_date: string | null;
   product_id: string | null;
   is_bundle: boolean;
   bundle_items: { sku: string; product_id: string | null; quantity: number }[] | null;
@@ -916,6 +932,8 @@ function mergeImportResult(
     action: r.action,
     warehouseCode: r.warehouse_code,
     stockQty: r.stock_qty,
+    batchNumber: r.batch_number,
+    expiryDate: r.expiry_date,
     productId: r.product_id,
     isBundle: r.is_bundle,
     bundleItems: r.bundle_items

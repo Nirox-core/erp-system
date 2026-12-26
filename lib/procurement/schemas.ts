@@ -1,7 +1,7 @@
 /** Phase 8 procurement forms and server actions. Client-safe; tenant, totals and costs are never inputs. */
 import { z } from "zod";
 
-import { idempotencyKeySchema, moneySchema, quantitySchema } from "../catalog/schemas.ts";
+import { idempotencyKeySchema, moneySchema, quantitySchema, stockBatchesSchema } from "../catalog/schemas.ts";
 
 export const PO_STATUSES = ["draft", "sent", "partially_received", "completed", "cancelled"] as const;
 export type PurchaseOrderStatus = (typeof PO_STATUSES)[number];
@@ -107,7 +107,7 @@ export const goodsReceiptSchema = z
     notes: text(1000),
     idempotencyKey: idempotencyKeySchema,
     lines: z
-      .array(z.object({ itemId: uuid, quantity: quantitySchema }).strict())
+      .array(z.object({ itemId: uuid, quantity: quantitySchema, batches: stockBatchesSchema }).strict())
       .min(1)
       .max(200)
       .refine((v) => new Set(v.map((l) => l.itemId)).size === v.length, "duplicate_line"),

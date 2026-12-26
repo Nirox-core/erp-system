@@ -15,6 +15,7 @@ const CONSTRAINT_FIELD: Record<string, string> = {
 const OUR_DETAIL_CODES = new Set<ActionFailure["error"]>([
   "purchase_order_state", "over_receive", "supplier_in_use", "reconciliation_state", "not_stockable", "payment_mismatch", "document_state",
   "ai_credits_exhausted", "ai_sql_rejected", "ai_live_not_enabled", "ai_provider_error", "ai_view_forbidden", "feature_disabled",
+  "batch_required", "batch_invalid",
 ]);
 
 function errorField(err: unknown, key: "constraint_name"): string | null {
@@ -33,6 +34,8 @@ const camel = (v: string) => v.replace(/_([a-z])/g, (_, c: string) => c.toUpperC
 export function phase8Failure(err: unknown, context: string): ActionFailure {
   const failure = toActionFailure(err, context);
   if (OUR_DETAIL_CODES.has(failure.error)) return failure;
+  // The buying list moved on between loading and drafting; other stale answers carry nothing to show.
+  if (failure.error === "stale") return { ok: false, error: "stale", detail: failure.detail === "buying_list_changed" ? failure.detail : null };
   const constraint = errorField(err, "constraint_name");
   const known = constraint ? CONSTRAINT_FIELD[constraint] : undefined;
   if (failure.error === "duplicate") return { ok: false, error: "duplicate", fieldErrors: known ? { [known]: ["duplicate"] } : undefined };

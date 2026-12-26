@@ -44,6 +44,11 @@
     "retry": "Try again",
     "forbiddenGeneric": "Your role can’t open this page. Ask a Tenant Admin if you need access.",
     "billing_not_configured": "Live billing isn't configured for this environment.",
+    "insufficient_unexpired_stock": "Not enough unexpired stock. Expired units can't be sold or shipped: use another location, or reallocate the order to a newer batch.",
+    "batch_required": "This product tracks expiry dates. Enter the batch number and expiry date.",
+    "batch_invalid": "The batch details don't match the stock or the order. Check the batch number, dates and quantities.",
+    "expiry_tracking_locked": "Expiry tracking can only be turned on or off while the product has no stock.",
+    "stock_count_state": "This stock count can't do that right now. Reload it to see its status and any lines to count again.",
     "insufficient_stock": "Not enough stock in that bucket ({detail}).",
     "idempotency_conflict": "This request was already submitted with different values. Refresh and try again.",
     "product_in_use": "This product can't be deleted while it still has {detail}.",
@@ -1668,6 +1673,13 @@
         "component_is_bundle": "Bundles can't contain other bundles.",
         "component_not_stockable": "Components must be stock-tracked SKUs.",
         "component_deleted": "This component SKU was deleted.",
+        "invalid_date": "Dates look like 2026-12-31 (year-month-day).",
+        "batch_incomplete": "Fill in both the batch number and the expiry date.",
+        "batch_needs_stock": "A batch needs a stock quantity.",
+        "batch_required": "This SKU tracks expiry dates: add a batch number and an expiry date.",
+        "expiry_not_tracked": "This SKU doesn't track expiry dates. Leave the batch columns empty.",
+        "mfg_after_expiry": "The manufacturing date is after the expiry date.",
+        "mfg_date_mismatch": "This batch is already saved with another manufacturing date.",
         "component_not_found": "No product or earlier row has this component SKU.",
         "unknown_tax_code": "This tax code has no rate. Add it in Settings, Tax rates, or leave the cell blank."
       },
@@ -3050,7 +3062,9 @@
         "created": "Return / RTO"
       },
       "inventory": {
-        "low_stock": "Low stock"
+        "low_stock": "Low stock",
+        "expiring_soon": "Stock expiring soon",
+        "expired": "Stock expired"
       },
       "sync": {
         "failed": "Sync failed"

@@ -103,6 +103,11 @@ async function loadMeta(tx: DbTx, costVisible: boolean): Promise<CatalogMeta> {
 // Products
 // ---------------------------------------------------------------------------
 // Bundles are virtual: floor(min(component available / qty)) per warehouse, summed (app.bundle_available_qty).
+/**
+ * Units of balance row `b` (product `p`) that sit in expired batches. They are on hand but can never be sold, so
+ * `available` leaves them out everywhere and `expired` reports them next to it for a write-off.
+ */
+const EXPIRED_AT_B = sql`(case when p.track_expiry then app.stock_expired_qty(b.tenant_id, b.warehouse_id, b.product_id) else 0 end)`;
 const AVAILABLE_EXPR = sql`(case when p.is_bundle then app.bundle_available_qty(p.tenant_id, p.id, null) else coalesce(s.available, 0) end)`;
 
 function productSelect(costVisible: boolean): SQL {
@@ -131,7 +136,8 @@ function productSelect(costVisible: boolean): SQL {
       p.weight_kg::text as weight_kg, p.length_cm::text as length_cm,
       p.width_cm::text as width_cm, p.height_cm::text as height_cm,
       p.hsn_sac, p.tax_code, p.tax_profile_id, p.reorder_point, p.variant_of, p.variant_attributes,
-      p.is_bundle, p.track_inventory,
+      p.is_bundle, p.track_inventory, p.track_expiry, p.expiry_warning_days, p.replenishment_mode,
+      coalesce(s.expired, 0)::text as expired,
       ${AVAILABLE_EXPR}::text as available,
       coalesce(s.reserved, 0)::text as reserved,
       coalesce(s.damaged, 0)::text as damaged,
@@ -141,7 +147,7 @@ function productSelect(costVisible: boolean): SQL {
     from public.products p
     ${costJoin}
     left join lateral (
-      select sum(b.available) as available, sum(b.reserved) as reserved,
+      select sum(b.available - ${EXPIRED_AT_B}) as available, sum(${EXPIRED_AT_B}) as expired, sum(b.reserved) as reserved,
              sum(b.damaged) as damaged, sum(b.in_transit) as in_transit
       from public.stock_balances b
       where b.tenant_id = p.tenant_id and b.product_id = p.id
@@ -248,7 +254,9 @@ type StockLevelRow = {
   product_id: string;
   sku: string;
   name: string;
+  track_expiry: boolean;
   available: string;
+  expired: string;
   reserved: string;
   damaged: string;
   in_transit: string;
@@ -270,7 +278,9 @@ function toStockLevel(r: StockLevelRow): StockLevelDTO {
     productId: r.product_id,
     sku: r.sku,
     name: r.name,
+    trackExpiry: r.track_expiry,
     available: r.available,
+    expired: r.expired,
     reserved: r.reserved,
     damaged: r.damaged,
     inTransit: r.in_transit,
@@ -287,8 +297,8 @@ function toStockLevel(r: StockLevelRow): StockLevelDTO {
 
 const STOCK_LEVEL_COLUMNS = sql`
   w.id as warehouse_id, w.code as warehouse_code, w.name as warehouse_name, w.is_retail_store,
-  p.id as product_id, p.sku, p.name,
-  coalesce(b.available, 0)::text as available, coalesce(b.reserved, 0)::text as reserved,
+  p.id as product_id, p.sku, p.name, p.track_expiry,
+  (coalesce(b.available, 0) - ${EXPIRED_AT_B})::text as available, ${EXPIRED_AT_B}::text as expired, coalesce(b.reserved, 0)::text as reserved,
   coalesce(b.damaged, 0)::text as damaged, coalesce(b.in_transit, 0)::text as in_transit,
   coalesce(st.reorder_point, p.reorder_point::numeric, 0)::text as reorder_point,
   st.reorder_point::text as reorder_point_override, st.reorder_qty::text as reorder_qty,
@@ -345,7 +355,7 @@ export async function getProductDetail(productId: string): Promise<ProductDetail
       available: string;
     }>(sql`
       select c.id, c.sku, c.name, c.variant_attributes,
-             coalesce((select sum(b.available) from public.stock_balances b
+             coalesce((select sum(app.stock_sellable(b.tenant_id, b.warehouse_id, b.product_id)) from public.stock_balances b
                        where b.tenant_id = c.tenant_id and b.product_id = c.id), 0)::text as available
       from public.products c
       where c.variant_of = ${id} and c.deleted_at is null
@@ -361,7 +371,7 @@ export async function getProductDetail(productId: string): Promise<ProductDetail
           available: string;
         }>(sql`
           select bi.component_product_id, c.sku, c.name, bi.quantity::text as quantity,
-                 coalesce((select sum(b.available) from public.stock_balances b
+                 coalesce((select sum(app.stock_sellable(b.tenant_id, b.warehouse_id, b.product_id)) from public.stock_balances b
                            where b.tenant_id = c.tenant_id and b.product_id = c.id), 0)::text as available
           from public.product_bundle_items bi
           join public.products c on c.tenant_id = bi.tenant_id and c.id = bi.component_product_id
@@ -509,7 +519,7 @@ function stockLevelWhere(f: StockLevelFilters): SQL {
 /** Per-warehouse x SKU availability grid. Readable by every role (no cost fields). */
 /**
  * Available quantity per product at one location (POS / order / quote pickers). Simple SKUs read
- * stock_balances; bundles are virtual (app.bundle_available_by_warehouse) and never get balance rows.
+ * stock_balances less expired batches; bundles are virtual (app.bundle_available_by_warehouse) and never get balance rows.
  * A missing balance row reads as 0. Caps at 200 ids.
  */
 export async function listAvailabilityAt(warehouseId: string, productIds: string[]): Promise<Map<string, string>> {
@@ -521,9 +531,7 @@ export async function listAvailabilityAt(warehouseId: string, productIds: string
              (case when p.is_bundle
                 then coalesce((select ba.available
                                from app.bundle_available_by_warehouse(p.tenant_id, p.id, array[${warehouseId}::uuid]) ba), 0)
-                else coalesce((select b.available from public.stock_balances b
-                               where b.tenant_id = p.tenant_id and b.warehouse_id = ${warehouseId}::uuid
-                                 and b.product_id = p.id), 0)
+                else app.stock_sellable(p.tenant_id, ${warehouseId}::uuid, p.id)
               end)::text as available
       from public.products p
       where p.deleted_at is null
@@ -595,16 +603,21 @@ export async function listLedgerEntries(
       actor_name: string | null;
       movement_group_id: string | null;
       transfer_id: string | null;
+      batch_id: string | null;
+      batch_number: string | null;
+      expiry_date: string | null;
     }>(sql`
       select sl.id, sl.seq::text as seq, sl.created_at, sl.warehouse_id, w.code as warehouse_code,
              sl.product_id, p.sku, p.deleted_at is not null as product_deleted, sl.bucket, sl.quantity_delta::text as quantity_delta,
              sl.balance_after::text as balance_after, sl.movement_type, sl.reason, sl.notes,
              sl.reference_type, sl.reference_id, sl.channel, sl.actor_user_id,
              case when app.current_role() = 'warehouse_staff' then u.full_name
-                  else coalesce(u.full_name, u.email) end as actor_name, sl.movement_group_id, sl.transfer_id
+                  else coalesce(u.full_name, u.email) end as actor_name, sl.movement_group_id, sl.transfer_id,
+             sl.batch_id, sb.batch_number, sb.expiry_date::text as expiry_date
       from public.stock_ledger sl
       join public.warehouses w on w.tenant_id = sl.tenant_id and w.id = sl.warehouse_id
       join public.products p on p.tenant_id = sl.tenant_id and p.id = sl.product_id
+      left join public.stock_batches sb on sb.tenant_id = sl.tenant_id and sb.id = sl.batch_id
       left join public.users u on u.id = sl.actor_user_id
       where ${sql.join(parts, sql` and `)}
       order by sl.seq desc
@@ -632,6 +645,7 @@ export async function listLedgerEntries(
       actorName: r.actor_name,
       operationId: r.movement_group_id,
       transferId: r.transfer_id,
+      batch: r.batch_id && r.batch_number && r.expiry_date ? { id: r.batch_id, batchNumber: r.batch_number, expiryDate: r.expiry_date } : null,
     }));
   });
 }
@@ -664,11 +678,19 @@ export async function listTransfers(
       created_at: DbTimestamp;
       received_at: DbTimestamp | null;
       cancelled_at: DbTimestamp | null;
+      batches: TransferDTO["batches"];
     }>(sql`
       select t.id, t.status, t.from_warehouse_id, fw.code as from_code, t.to_warehouse_id, tw.code as to_code,
              t.product_id, p.sku, p.name, p.deleted_at is not null as product_deleted, t.quantity::text as quantity,
              t.received_quantity::text as received_quantity, t.damaged_quantity::text as damaged_quantity,
-             t.notes, t.created_at, t.received_at, t.cancelled_at
+             t.notes, t.created_at, t.received_at, t.cancelled_at,
+             (case when p.track_expiry then coalesce((
+                select jsonb_agg(jsonb_build_object('id', x.id, 'batchNumber', x.batch_number, 'expiryDate', x.expiry_date, 'quantity', x.qty::text)
+                                 order by x.expiry_date, x.batch_number)
+                from (select sb.id, sb.batch_number, sb.expiry_date::text as expiry_date, sum(sl.quantity_delta) as qty
+                      from public.stock_ledger sl join public.stock_batches sb on sb.tenant_id = sl.tenant_id and sb.id = sl.batch_id
+                      where sl.tenant_id = t.tenant_id and sl.transfer_id = t.id and sl.bucket = 'in_transit' and sl.quantity_delta > 0
+                      group by sb.id) x), '[]'::jsonb) else '[]'::jsonb end) as batches
       from public.stock_transfers t
       join public.warehouses fw on fw.tenant_id = t.tenant_id and fw.id = t.from_warehouse_id
       join public.warehouses tw on tw.tenant_id = t.tenant_id and tw.id = t.to_warehouse_id
@@ -695,6 +717,7 @@ export async function listTransfers(
       createdAt: toIso(r.created_at),
       receivedAt: r.received_at === null ? null : toIso(r.received_at),
       cancelledAt: r.cancelled_at === null ? null : toIso(r.cancelled_at),
+      batches: r.batches,
     }));
   });
 }
@@ -852,7 +875,7 @@ export async function exportProductsCsv(
       ...(ctx.costVisible ? ["cost_price", "margin_pct"] : []),
       "weight_kg", "length_cm", "width_cm", "height_cm", "reorder_point",
       "is_bundle", "parent_sku", "available", "reserved", "damaged", "in_transit",
-      "listed_on", "website_quantities", "stock_needs_attention",
+      "listed_on", "website_quantities", "stock_needs_attention", "expired", "track_expiry", "replenishment_mode",
     ];
     const lines = [header.join(",")];
     for (const r of kept) {
@@ -866,6 +889,7 @@ export async function exportProductsCsv(
           numericCell(r.reorder_point ?? 0), r.is_bundle ? "true" : "false", textCell(r.parent_sku),
           numericCell(r.available), numericCell(r.reserved), numericCell(r.damaged), numericCell(r.in_transit),
           textCell(r.listed_on), textCell(r.website_quantities), r.stock_attention ? "true" : "false",
+          numericCell(r.expired), r.track_expiry ? "true" : "false", textCell(r.replenishment_mode),
         ].join(",")
       );
     }
@@ -906,14 +930,14 @@ export async function exportStockLevelsCsv(
     const truncated = rows.length > CATALOG_EXPORT_ROW_CAP;
     const kept = truncated ? rows.slice(0, CATALOG_EXPORT_ROW_CAP) : rows;
     const lines = [
-      "warehouse_code,warehouse_name,sku,name,available,reserved,damaged,in_transit,reorder_point,bin,low_stock",
+      "warehouse_code,warehouse_name,sku,name,available,reserved,damaged,in_transit,reorder_point,bin,low_stock,expired",
     ];
     for (const r of kept) {
       lines.push(
         [
           textCell(r.warehouse_code), textCell(r.warehouse_name), textCell(r.sku), textCell(r.name),
           numericCell(r.available), numericCell(r.reserved), numericCell(r.damaged), numericCell(r.in_transit),
-          numericCell(r.reorder_point), textCell(r.bin_code), r.alert_type ? "true" : "false",
+          numericCell(r.reorder_point), textCell(r.bin_code), r.alert_type ? "true" : "false", numericCell(r.expired),
         ].join(",")
       );
     }

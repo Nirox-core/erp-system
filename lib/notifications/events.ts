@@ -1,6 +1,6 @@
 /**
  * Phase 7 event catalog (pure). Mirrors the SQL helpers in
- * supabase/migrations/20251225000023_phase7_realtime_alerts.sql and 20251226000025 (risk.*), 20251227000026 (ai.*), 20260102000033 (security.*) (app.notify_event_roles,
+ * supabase/migrations/20251225000023_phase7_realtime_alerts.sql and 20251226000025 (risk.*), 20251227000026 (ai.*), 20260102000033 (security.*), 20260105000036 (inventory.expir*) (app.notify_event_roles,
  * app.notify_event_severity, app.notify_list_link). The database is the source of truth for who
  * sees a row (RLS on audience_roles / audience_user_ids); these helpers keep UI and tests in step.
  */
@@ -12,6 +12,8 @@ export const NOTIFICATION_EVENT_TYPES = [
   "order.sla_warning",
   "return.created",
   "inventory.low_stock",
+  "inventory.expiring_soon",
+  "inventory.expired",
   "sync.failed",
   "quote.accepted",
   "quote.revision_requested",
@@ -63,6 +65,8 @@ export function eventRoles(event: NotificationEventType): readonly MembershipRol
       return ["tenant_admin", "operations_manager", "warehouse_staff", "viewer"];
     case "return.created":
     case "inventory.low_stock":
+    case "inventory.expiring_soon":
+    case "inventory.expired":
       return OPS_FLOOR;
     case "ndr.action_needed":
     case "sync.failed":
@@ -128,6 +132,10 @@ export function listLink(event: NotificationEventType, channel?: string | null):
       return "/orders?status=return_rto";
     case "inventory.low_stock":
       return "/inventory?lowStockOnly=1";
+    case "inventory.expiring_soon":
+      return "/inventory?expiry=expiring_soon";
+    case "inventory.expired":
+      return "/inventory?expiry=expired";
     case "sync.failed":
       return "/integrations/sync";
     case "quote.accepted":

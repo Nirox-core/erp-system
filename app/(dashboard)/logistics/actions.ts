@@ -13,6 +13,7 @@ import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import { assertFresh, invalidInput, requireRoleLocked } from "@/lib/catalog/action-helpers";
+import { toRpcBatches } from "@/lib/catalog/schemas";
 import { withTenant, type DbTx } from "@/lib/db";
 import type { ActionFailure, ActionResult, ActionResultWith } from "@/lib/db/errors";
 import { logisticsFailure } from "@/lib/logistics/action-helpers";
@@ -976,6 +977,7 @@ export async function receiveRtoAction(
     complete: v.closeShort,
     reason: v.reason,
     credit_note_id: v.creditNoteId,
+    ...(v.batches.length > 0 && { batches: toRpcBatches(v.batches) }),
   };
   try {
     const data = await withTenant(async (tx) => {
@@ -988,7 +990,7 @@ export async function receiveRtoAction(
           action: AUDIT_ACTIONS.shipmentRtoReceived,
           entityType: "shipment",
           entityId: r.shipment_id,
-          after: { receipt_id: r.receipt_id, completed: r.completed, remaining: r.remaining, items: payload.items, credit_note_id: v.creditNoteId },
+          after: { receipt_id: r.receipt_id, completed: r.completed, remaining: r.remaining, items: payload.items, credit_note_id: v.creditNoteId, ...(payload.batches && { batches: payload.batches }) },
           metadata: { order_id: r.order_id, reason: v.reason },
         });
       }

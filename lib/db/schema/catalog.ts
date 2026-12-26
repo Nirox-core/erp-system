@@ -1,6 +1,8 @@
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  date,
   integer,
   jsonb,
   numeric,
@@ -59,6 +61,9 @@ export const products = pgTable("products", {
   taxCode: text("tax_code"),
   taxProfileId: uuid("tax_profile_id"),
   reorderPoint: integer("reorder_point"),
+  trackExpiry: boolean("track_expiry").notNull(),
+  expiryWarningDays: integer("expiry_warning_days").notNull(),
+  replenishmentMode: text("replenishment_mode").notNull(),
   deletedAt: ts("deleted_at"),
   createdAt: ts("created_at").notNull(),
   updatedAt: ts("updated_at").notNull(),
@@ -183,7 +188,84 @@ export const stockLedger = pgTable("stock_ledger", {
   actorUserId: uuid("actor_user_id"),
   movementGroupId: uuid("movement_group_id"),
   transferId: uuid("transfer_id"),
+  batchId: uuid("batch_id"),
   createdAt: ts("created_at").notNull(),
+});
+
+/** Migration 036. Amounts always add up to stock_balances; both are written by the ledger trigger only. */
+export const stockBatches = pgTable("stock_batches", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  warehouseId: uuid("warehouse_id").notNull(),
+  productId: uuid("product_id").notNull(),
+  batchNumber: text("batch_number").notNull(),
+  mfgDate: date("mfg_date"),
+  expiryDate: date("expiry_date").notNull(),
+  availableQty: numeric("available_qty", { precision: 14, scale: 4 }).notNull(),
+  reservedQty: numeric("reserved_qty", { precision: 14, scale: 4 }).notNull(),
+  damagedQty: numeric("damaged_qty", { precision: 14, scale: 4 }).notNull(),
+  inTransitQty: numeric("in_transit_qty", { precision: 14, scale: 4 }).notNull(),
+  expiringNotifiedAt: ts("expiring_notified_at"),
+  expiredNotifiedAt: ts("expired_notified_at"),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+});
+
+/** Which batches an order or quotation holds, shipped and got back. */
+export const stockBatchAllocations = pgTable(
+  "stock_batch_allocations",
+  {
+    tenantId: uuid("tenant_id").notNull(),
+    referenceType: text("reference_type").$type<"order" | "quotation">().notNull(),
+    referenceId: uuid("reference_id").notNull(),
+    warehouseId: uuid("warehouse_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    batchId: uuid("batch_id").notNull(),
+    reservedQty: numeric("reserved_qty", { precision: 14, scale: 4 }).notNull(),
+    fulfilledQty: numeric("fulfilled_qty", { precision: 14, scale: 4 }).notNull(),
+    returnedQty: numeric("returned_qty", { precision: 14, scale: 4 }).notNull(),
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.referenceType, t.referenceId, t.batchId] })]
+);
+
+export const stockCountSessions = pgTable("stock_count_sessions", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  warehouseId: uuid("warehouse_id").notNull(),
+  binId: uuid("bin_id"),
+  countNumber: text("count_number").notNull(),
+  status: text("status").$type<"draft" | "in_progress" | "pending_approval" | "posted" | "cancelled">().notNull(),
+  notes: text("notes"),
+  createdBy: uuid("created_by"),
+  submittedBy: uuid("submitted_by"),
+  submittedAt: ts("submitted_at"),
+  approvedBy: uuid("approved_by"),
+  postedAt: ts("posted_at"),
+  stockOperationId: uuid("stock_operation_id"),
+  cancelledBy: uuid("cancelled_by"),
+  cancelledAt: ts("cancelled_at"),
+  cancelReason: text("cancel_reason"),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+});
+
+export const stockCountLines = pgTable("stock_count_lines", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  sessionId: uuid("session_id").notNull(),
+  productId: uuid("product_id").notNull(),
+  batchId: uuid("batch_id"),
+  expectedQty: numeric("expected_qty", { precision: 14, scale: 4 }).notNull(),
+  countedQty: numeric("counted_qty", { precision: 14, scale: 4 }),
+  /** Generated: counted_qty - expected_qty. */
+  varianceQty: numeric("variance_qty", { precision: 14, scale: 4 }).generatedAlwaysAs(sql`counted_qty - expected_qty`),
+  reason: text("reason"),
+  countedBy: uuid("counted_by"),
+  countedAt: ts("counted_at"),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
 });
 
 export const stockAlerts = pgTable("stock_alerts", {

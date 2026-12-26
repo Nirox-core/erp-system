@@ -7,7 +7,15 @@ import { z } from "zod";
 
 import { COURIERS } from "@/adapters/courier/registry";
 import { COURIER_PROFILES, COURIER_PROVIDER_IDS, COURIER_REGIONS, NDR_ACTIONS, type CourierProviderId } from "@/adapters/courier/types";
-import { idempotencyKeySchema, measurementSchema, moneySchema, nonNegativeQuantitySchema, quantitySchema } from "@/lib/catalog/schemas";
+import {
+  batchFields,
+  checkBatchIdentity,
+  idempotencyKeySchema,
+  measurementSchema,
+  moneySchema,
+  nonNegativeQuantitySchema,
+  quantitySchema,
+} from "@/lib/catalog/schemas";
 import { DIMENSION_UNITS, WEIGHT_UNITS } from "@/lib/catalog/units";
 
 import { ruleConditionsSchema } from "./rules";
@@ -214,6 +222,16 @@ export const rtoReceiveSchema = z
           !items.some((a) => a.componentId === null && items.some((b) => b.orderItemId === a.orderItemId && b.componentId !== null)),
         "mixed_grading"
       ),
+    /** Products with expiry tracking: the batch on each pack in hand. Must be batches the order shipped. */
+    batches: z
+      .array(
+        z
+          .object({ productId: uuid, bucket: z.enum(["available", "damaged"]), ...batchFields, quantity: quantitySchema })
+          .strict()
+          .superRefine(checkBatchIdentity)
+      )
+      .max(500)
+      .default([]),
     /** Close the return although some units are missing (a reason is then required). */
     closeShort: z.boolean().default(false),
     reason: optional(printable(300)),

@@ -127,6 +127,8 @@ export type ReceivingDetail = {
     sku: string;
     name: string;
     barcode: string | null;
+    /** The line needs batch numbers and expiry dates (goodsReceiptSchema lines[].batches). */
+    trackExpiry: boolean;
     supplierSku: string | null;
     quantityOrdered: string;
     quantityReceived: string;

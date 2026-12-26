@@ -7,9 +7,14 @@ import type { z } from "zod";
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction } from "@/lib/auth/guards";
+import { requireRoleLocked } from "@/lib/catalog/action-helpers";
+import { toRpcBatches } from "@/lib/catalog/schemas";
 import { withTenant, type DbTx } from "@/lib/db";
 import type { ActionResult, ActionResultWith } from "@/lib/db/errors";
 import { rpcDto } from "@/lib/db/json";
+import type { BuyingListDraftResult } from "@/lib/inventory/dto";
+import { loadBuyingList } from "@/lib/inventory/queries";
+import { buyingListDraftSchema } from "@/lib/inventory/schemas";
 import { invalid, phase8Failure } from "@/lib/procurement/action-helpers";
 import type { GoodsReceiptResult } from "@/lib/procurement/dto";
 import {
@@ -188,7 +193,10 @@ export async function receivePurchaseOrderAction(input: z.input<typeof goodsRece
   const parsed = goodsReceiptSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error);
   const v = parsed.data;
-  const lines = v.lines.map((l) => ({ item_id: l.itemId, quantity: l.quantity }));
+  const lines = v.lines.map((l) => {
+    const batches = toRpcBatches(l.batches);
+    return { item_id: l.itemId, quantity: l.quantity, ...(batches && { batches }) };
+  });
   try {
     const data = await withTenant(async (tx) => {
       const rows = await tx.execute<{ r: unknown }>(sql`
@@ -270,5 +278,46 @@ export async function voidSupplierPaymentAction(input: z.input<typeof supplierPa
     return { ok: true };
   } catch (err) {
     return phase8Failure(err, "procurement.payment.void");
+  }
+}
+
+/**
+ * One-click draft from the buying list; never sent to the supplier by itself. The list is read again under a workspace lock,
+ * so two people drafting the same group cannot both succeed: the second gets `stale` (detail `buying_list_changed`).
+ */
+export async function createDraftPoFromBuyingListAction(input: z.input<typeof buyingListDraftSchema>): Promise<ActionResultWith<BuyingListDraftResult>> {
+  const guard = await guardTenantAction("procurement.manage", "procurement.buying_list.draft");
+  if (!guard.ok) return guard.failure;
+  const parsed = buyingListDraftSchema.safeParse(input);
+  if (!parsed.success) return invalid(parsed.error);
+  const v = parsed.data;
+  const payload = {
+    supplier_id: v.supplierId, warehouse_id: v.warehouseId, notes: v.notes,
+    lines: v.lines.map((l) => ({ product_id: l.productId, quantity: l.quantity, ...(l.unitPrice && { unit_price: l.unitPrice }) })),
+  };
+  try {
+    const data = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, ["tenant_admin", "operations_manager"]);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('buying_list:' || app.current_tenant_id()::text, 0))`);
+      const list = await loadBuyingList(tx, v.warehouseId, false);
+      const listed = new Set([...list.buyWhenOrdered, ...list.keepInStock].flatMap((g) => g.lines.map((l) => l.productId)));
+      const onList = v.lines.every((l) => listed.has(l.productId.toLowerCase()));
+      const rows = await tx.execute<{ r: unknown }>(sql`select app.rpc_buying_list_draft_po(${JSON.stringify(payload)}::jsonb, ${onList}, ${v.idempotencyKey}) as r`);
+      const res = rpcDto<BuyingListDraftResult>(rows[0]?.r, "rpc_buying_list_draft_po");
+      if (!res.replayed) {
+        await logAction(tx, {
+          action: AUDIT_ACTIONS.purchaseOrderCreated, entityType: "purchase_order", entityId: res.purchaseOrderId,
+          summary: `Drafted purchase order ${res.poNumber} from the buying list`,
+          after: { status: res.status, total: res.total, currency: res.currency },
+          metadata: { po_number: res.poNumber, source: "buying_list", supplier_id: v.supplierId, warehouse_id: v.warehouseId, line_count: v.lines.length, unpriced_skus: res.unpricedSkus },
+        });
+      }
+      const { purchaseOrderId, poNumber, status, total, currency, unpricedSkus, replayed } = res;
+      return { purchaseOrderId, poNumber, status, total, currency, unpricedSkus, replayed };
+    });
+    refresh("/inventory");
+    return { ok: true, data };
+  } catch (err) {
+    return phase8Failure(err, "procurement.buying_list.draft");
   }
 }

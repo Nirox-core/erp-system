@@ -89,7 +89,7 @@ describe("parseCatalogImport", () => {
     assert.deepEqual(Object.keys(rpc[0]).sort(), [
       "barcode", "category", "cost_price", "mrp", "name", "reason", "row", "selling_price", "sku",
       "stock_qty", "tax_code", "uom", "warehouse_code", "weight_kg",
-    ].concat("bundle_items").sort());
+    ].concat("bundle_items", "batch_number", "expiry_date", "mfg_date").sort());
   });
 
   it("accepts a header subset in any order (sku required)", () => {

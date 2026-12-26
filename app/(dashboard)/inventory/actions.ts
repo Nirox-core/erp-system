@@ -17,6 +17,7 @@ import {
   stockTransferCancelSchema,
   stockTransferDispatchSchema,
   stockTransferReceiveSchema,
+  toRpcBatches,
 } from "@/lib/catalog/schemas";
 import { withTenant, type DbTx } from "@/lib/db";
 import type { ActionResult, ActionResultWith } from "@/lib/db/errors";
@@ -27,6 +28,13 @@ import type { ActionResult, ActionResultWith } from "@/lib/db/errors";
  * transaction. The action-log row is written in the same transaction, once per new operation
  * (an idempotent replay writes nothing new).
  */
+const batchesJson = (batches: Parameters<typeof toRpcBatches>[0]): string | null => {
+  const rows = toRpcBatches(batches);
+  return rows ? JSON.stringify(rows) : null;
+};
+/** Batches for the action log: only when there are any, so other rows keep their shape. */
+const batchLog = (batches: Parameters<typeof toRpcBatches>[0]) => (batches.length > 0 ? { batches: toRpcBatches(batches) } : {});
+
 type RpcRow = { operation_id: string; transfer_id: string | null; replayed: boolean };
 
 async function finish(
@@ -72,7 +80,7 @@ export async function adjustStockAction(
       const rows = await tx.execute<RpcRow>(sql`
         select * from app.rpc_stock_adjust(
           ${v.warehouseId}::uuid, ${v.productId}::uuid, ${v.bucket}::public.stock_bucket,
-          ${v.quantityDelta}::numeric, ${v.movementType}, ${v.reason}, ${v.notes}, ${v.idempotencyKey}
+          ${v.quantityDelta}::numeric, ${v.movementType}, ${v.reason}, ${v.notes}, ${v.idempotencyKey}, ${batchesJson(v.batches)}::jsonb
         )
       `);
       return finish(tx, rows, {
@@ -86,6 +94,7 @@ export async function adjustStockAction(
           movement_type: v.movementType,
           quantity_delta: v.quantityDelta,
           reason: v.reason,
+          ...batchLog(v.batches),
         },
       });
     });
@@ -109,7 +118,8 @@ export async function moveStockBucketAction(
       const rows = await tx.execute<RpcRow>(sql`
         select * from app.rpc_stock_move_bucket(
           ${v.warehouseId}::uuid, ${v.productId}::uuid, ${v.fromBucket}::public.stock_bucket,
-          ${v.toBucket}::public.stock_bucket, ${v.quantity}::numeric, ${v.reason}, ${v.notes}, ${v.idempotencyKey}
+          ${v.toBucket}::public.stock_bucket, ${v.quantity}::numeric, ${v.reason}, ${v.notes}, ${v.idempotencyKey},
+          ${batchesJson(v.batches)}::jsonb
         )
       `);
       return finish(tx, rows, {
@@ -123,6 +133,7 @@ export async function moveStockBucketAction(
           to_bucket: v.toBucket,
           quantity: v.quantity,
           reason: v.reason,
+          ...batchLog(v.batches),
         },
       });
     });
@@ -146,7 +157,7 @@ export async function dispatchTransferAction(
       const rows = await tx.execute<RpcRow>(sql`
         select * from app.rpc_stock_transfer_dispatch(
           ${v.fromWarehouseId}::uuid, ${v.toWarehouseId}::uuid, ${v.productId}::uuid,
-          ${v.quantity}::numeric, ${v.notes}, ${v.idempotencyKey}
+          ${v.quantity}::numeric, ${v.notes}, ${v.idempotencyKey}, ${batchesJson(v.batches)}::jsonb
         )
       `);
       return finish(tx, rows, {
@@ -159,6 +170,7 @@ export async function dispatchTransferAction(
           to_warehouse_id: v.toWarehouseId,
           product_id: v.productId,
           quantity: v.quantity,
+          ...batchLog(v.batches),
         },
       });
     });
@@ -182,7 +194,7 @@ export async function receiveTransferAction(
       const rows = await tx.execute<RpcRow>(sql`
         select * from app.rpc_stock_transfer_receive(
           ${v.transferId}::uuid, ${v.damagedQuantity}::numeric, ${v.lostQuantity}::numeric, ${v.notes},
-          ${v.idempotencyKey}
+          ${v.idempotencyKey}, ${batchesJson(v.batches)}::jsonb
         )
       `);
       return finish(tx, rows, {
@@ -190,7 +202,7 @@ export async function receiveTransferAction(
         entityType: "stock_transfer",
         entityId: v.transferId,
         summary: `Transfer received (damaged on arrival: ${v.damagedQuantity}, lost in transit: ${v.lostQuantity})`,
-        metadata: { damaged_quantity: v.damagedQuantity, lost_quantity: v.lostQuantity },
+        metadata: { damaged_quantity: v.damagedQuantity, lost_quantity: v.lostQuantity, ...batchLog(v.batches) },
       });
     });
     revalidateInventory();
@@ -241,7 +253,8 @@ export async function recordReturnAction(
       const rows = await tx.execute<RpcRow>(sql`
         select * from app.rpc_stock_return(
           ${v.warehouseId}::uuid, ${v.productId}::uuid, ${v.quantity}::numeric, ${v.condition},
-          ${v.referenceType}, ${v.referenceId}, ${v.channel}, ${v.reason}, ${v.notes}, ${v.idempotencyKey}
+          ${v.referenceType}, ${v.referenceId}, ${v.channel}, ${v.reason}, ${v.notes}, ${v.idempotencyKey},
+          ${batchesJson(v.batches)}::jsonb
         )
       `);
       return finish(tx, rows, {
@@ -256,6 +269,7 @@ export async function recordReturnAction(
           reference_type: v.referenceType,
           reference_id: v.referenceId,
           channel: v.channel,
+          ...batchLog(v.batches),
         },
       });
     });

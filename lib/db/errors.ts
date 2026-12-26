@@ -24,6 +24,11 @@ export type AppErrorCode =
   | "product_in_use"
   | "transfer_closed"
   | "not_stockable"
+  | "stock_count_state"
+  | "insufficient_unexpired_stock"
+  | "batch_required"
+  | "batch_invalid"
+  | "expiry_tracking_locked"
   | "stale"
   | "channel_inactive"
   | "listing_conflict"
@@ -117,6 +122,11 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM032: "channel_not_disconnected",
   OM033: "job_not_retryable",
   OM034: "lease_lost",
+  OM035: "stock_count_state",
+  OM036: "insufficient_unexpired_stock",
+  OM037: "batch_required",
+  OM038: "batch_invalid",
+  OM039: "expiry_tracking_locked",
   OM040: "invalid_transition",
   OM041: "stale",
   OM042: "credit_limit",

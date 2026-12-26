@@ -110,11 +110,11 @@ describe("phase 6.5 part 1", () => {
     assert.match(res.headers.get("content-disposition") ?? "", /attachment; filename="catalog-import-sample.csv"/);
     const text = await res.text();
     const lines = text.replace(/^\uFEFF/, "").trim().split("\r\n");
-    // 6.6 appends the bundle_items column.
-    assert.equal(lines[0], `${HEADER},bundle_items`);
+    // 6.6 appends bundle_items, stage 3A the batch columns.
+    assert.equal(lines[0], `${HEADER},bundle_items,batch_number,expiry_date,mfg_date`);
     assert.equal(lines.length, 5);
     assert.ok(lines[3]!.startsWith(`EXISTING-SKU-001,,,,,,,,,,${whCode},40,`), lines[3]);
-    assert.ok(lines[4]!.startsWith("COMBO-TEE-MUG,") && lines[4]!.endsWith(",TSHIRT-BLK-M:1|MUG-CER-350:1"), lines[4]);
+    assert.ok(lines[4]!.startsWith("COMBO-TEE-MUG,") && lines[4]!.endsWith(",TSHIRT-BLK-M:1|MUG-CER-350:1,,,"), lines[4]);
   });
 
   it("CSV import: preview, rejected commit, commit, replay and redacted audit row", async () => {

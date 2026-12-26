@@ -10,12 +10,15 @@
  *     on an existing bundle -> replace its recipe; on an existing simple SKU -> bundle_type_change
  * Components resolve case-insensitively against live SKUs or simple SKUs created in the same file
  * (SQL applies simple rows first, then bundles, in one transaction).
+ *   - batch_number + expiry_date (YYYY-MM-DD): required for stock of a SKU with expiry tracking; a new
+ *     SKU whose first row has a batch is created with expiry tracking on. One row per batch.
  * This module only checks shape: formula injection, decimals, formats, caps, duplicate pairs.
  */
 import { z } from "zod";
 
 import { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS } from "./bundle-limits.ts";
 import { CATEGORY_MAX_LENGTH, normalizeCategory } from "./category.ts";
+import { calendarDaySchema } from "./schemas.ts";
 
 export { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS };
 
@@ -37,6 +40,9 @@ export const CATALOG_IMPORT_HEADERS = [
   "stock_qty",
   "reason",
   "bundle_items",
+  "batch_number",
+  "expiry_date",
+  "mfg_date",
 ] as const;
 export type CatalogImportHeader = (typeof CATALOG_IMPORT_HEADERS)[number];
 
@@ -167,6 +173,11 @@ const QTY = /^-?\d{1,10}(\.\d{1,4})?$/;
 
 export type BundleItemInput = { sku: string; quantity: number };
 
+const dayCellSchema = z
+  .string()
+  .transform((v) => v.trim())
+  .pipe(calendarDaySchema);
+
 const BUNDLE_PAIR = /^([A-Za-z0-9][A-Za-z0-9._/-]{0,63})\s*:\s*(\d{1,4})$/;
 
 /**
@@ -251,6 +262,17 @@ export const catalogImportRowSchema = z
     stock_qty: optional(stockQtySchema),
     reason: optional(safeText(200)),
     bundle_items: optional(bundleItemsCellSchema),
+    batch_number: optional(safeText(60)),
+    expiry_date: optional(dayCellSchema),
+    mfg_date: optional(dayCellSchema),
+  })
+  .superRefine((row, ctx) => {
+    const issue = (field: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message });
+    if (row.batch_number || row.expiry_date || row.mfg_date) {
+      if (!row.batch_number) issue("batch_number", "batch_incomplete");
+      else if (!row.expiry_date) issue("expiry_date", "batch_incomplete");
+      else if (row.mfg_date && row.mfg_date > row.expiry_date) issue("mfg_date", "mfg_after_expiry");
+    }
   })
   .superRefine((row, ctx) => {
     // Runs even when a field failed (zod keeps the raw value), so only act on a parsed recipe.
@@ -340,6 +362,8 @@ export function parseCatalogImport(text: string): CatalogImportParseResult {
         action: "error",
         warehouseCode: null,
         stockQty: null,
+        batchNumber: null,
+        expiryDate: null,
         productId: null,
         isBundle: (cells[header.indexOf("bundle_items")] ?? "").trim() !== "",
         bundleItems: null,
@@ -360,9 +384,9 @@ export function parseCatalogImport(text: string): CatalogImportParseResult {
       reject(parsed.error.issues.map((issue) => ({ field: String(issue.path[0] ?? "row"), code: issue.message })));
       return;
     }
-    // Same SKU twice for the same warehouse cell: ambiguous (sum? overwrite?) -> reject the repeat.
+    // Same SKU twice for the same warehouse (and batch) cell: ambiguous (sum? overwrite?) -> reject the repeat.
     // Blank vs explicit default-warehouse codes are caught again in SQL after resolution.
-    const pairKey = `${parsed.data.sku}\u0000${parsed.data.warehouse_code ?? ""}`;
+    const pairKey = `${parsed.data.sku}\u0000${parsed.data.warehouse_code ?? ""}\u0000${parsed.data.batch_number?.toLowerCase() ?? ""}\u0000${parsed.data.expiry_date ?? ""}`;
     if (pairs.has(pairKey)) {
       reject([{ field: "sku", code: "duplicate_row" }]);
       return;
@@ -399,6 +423,12 @@ export type CatalogImportRowErrorCode =
   | "component_not_stockable"
   | "component_deleted"
   | "component_not_found"
+  | "batch_incomplete"
+  | "batch_needs_stock"
+  | "batch_required"
+  | "expiry_not_tracked"
+  | "mfg_after_expiry"
+  | "mfg_date_mismatch"
   /** Added by the import action (not SQL): a new SKU names a tax code without a rate. */
   | "unknown_tax_code";
 
@@ -421,6 +451,8 @@ export type CatalogImportRowResult = {
   action: CatalogImportRowAction;
   warehouseCode: string | null;
   stockQty: string | null;
+  batchNumber: string | null;
+  expiryDate: string | null;
   productId: string | null;
   /** Row creates / updates a virtual bundle (or names an existing one). */
   isBundle: boolean;
@@ -471,6 +503,9 @@ export function toRpcRows(rows: CatalogImportRow[]): CatalogImportRpcRow[] {
     stock_qty: r.stock_qty,
     reason: r.reason,
     bundle_items: r.bundle_items,
+    batch_number: r.batch_number,
+    expiry_date: r.expiry_date,
+    mfg_date: r.mfg_date,
   }));
 }
 
@@ -500,6 +535,9 @@ export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogIm
       stock_qty: "25",
       reason: "Opening stock",
       bundle_items: "",
+      batch_number: "",
+      expiry_date: "",
+      mfg_date: "",
     },
     {
       sku: "MUG-CER-350",
@@ -516,6 +554,9 @@ export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogIm
       stock_qty: "",
       reason: "",
       bundle_items: "",
+      batch_number: "",
+      expiry_date: "",
+      mfg_date: "",
     },
     {
       sku: "EXISTING-SKU-001",
@@ -532,6 +573,9 @@ export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogIm
       stock_qty: "40",
       reason: "Supplier delivery",
       bundle_items: "",
+      batch_number: "",
+      expiry_date: "",
+      mfg_date: "",
     },
     {
       sku: "COMBO-TEE-MUG",
@@ -548,6 +592,9 @@ export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogIm
       stock_qty: "",
       reason: "",
       bundle_items: "TSHIRT-BLK-M:1|MUG-CER-350:1",
+      batch_number: "",
+      expiry_date: "",
+      mfg_date: "",
     },
   ];
 }

@@ -32,6 +32,9 @@ export const quantityDeltaSchema = decimal(/^-?\d{1,10}(\.\d{1,4})?$/).refine(
 /** Non-negative quantity (reorder points, damaged-on-arrival). */
 export const nonNegativeQuantitySchema = decimal(/^\d{1,10}(\.\d{1,4})?$/);
 
+export const REPLENISHMENT_MODES = ["keep_in_stock", "buy_when_ordered"] as const;
+export type ReplenishmentMode = (typeof REPLENISHMENT_MODES)[number];
+
 /** Client-generated per-submission key: a double-click or retry replays instead of duplicating. */
 export const idempotencyKeySchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{7,119}$/);
 
@@ -97,6 +100,13 @@ const productFields = {
   trackInventory: z.boolean().default(true),
 };
 
+const expiryWarningDaysSchema = z.coerce.number().int().min(1).max(365);
+const stockingFields = {
+  trackExpiry: z.boolean().default(false),
+  expiryWarningDays: expiryWarningDaysSchema.default(30),
+  replenishmentMode: z.enum(REPLENISHMENT_MODES).default("keep_in_stock"),
+};
+
 type BarcodeFields = { barcode: string | null; barcodeType: (typeof BARCODE_TYPES)[number] | null };
 
 function checkBarcode(value: BarcodeFields, ctx: z.RefinementCtx): void {
@@ -111,6 +121,7 @@ function checkBarcode(value: BarcodeFields, ctx: z.RefinementCtx): void {
 export const productCreateSchema = z
   .object({
     ...productFields,
+    ...stockingFields,
     isBundle: z.boolean().default(false),
     bundleItems: z.array(bundleItemSchema).max(BUNDLE_MAX_COMPONENTS).default([]),
   })
@@ -125,6 +136,10 @@ export const productCreateSchema = z
     const ids = value.bundleItems.map((i) => i.componentProductId);
     if (new Set(ids).size !== ids.length) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bundleItems"], message: "duplicate_component" });
+    }
+    // Combos hold no stock: their components are the ones with batches.
+    if (value.trackExpiry && (value.isBundle || !value.trackInventory)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["trackExpiry"], message: value.isBundle ? "bundle_cannot_track_expiry" : "needs_stock_tracking" });
     }
     if (value.isBundle && value.variantOf) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["variantOf"], message: "bundle_cannot_be_variant" });
@@ -151,8 +166,15 @@ export const productUpdateSchema = z
     /** updated_at the form was loaded with (required); a mismatch returns `stale` instead of overwriting. */
     expectedUpdatedAt: z.string().datetime({ offset: true }),
     ...productFields,
+    /** Left out = unchanged, so a form that does not show these settings never resets them. */
+    trackExpiry: z.boolean().optional(),
+    expiryWarningDays: expiryWarningDaysSchema.optional(),
+    replenishmentMode: z.enum(REPLENISHMENT_MODES).optional(),
   })
-  .superRefine(checkBarcode);
+  .superRefine(checkBarcode)
+  .superRefine((v, ctx) => {
+    if (v.trackExpiry && !v.trackInventory) ctx.addIssue({ code: "custom", path: ["trackExpiry"], message: "needs_stock_tracking" });
+  });
 
 export const productDeleteSchema = z.object({
   productId: z.guid(),
@@ -224,6 +246,77 @@ export const binUpdateSchema = z.object({
 });
 
 // ---------------------------------------------------------------------------
+// Batches (products with expiry tracking)
+// ---------------------------------------------------------------------------
+/** A real calendar day. Expiry dates are plain dates in the workspace's time zone, never timestamps. */
+export const calendarDaySchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "invalid_date")
+  .refine((v) => {
+    const d = new Date(`${v}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v);
+  }, "invalid_date");
+
+/** Same limits as the CHECKs on public.stock_batches. */
+export const batchNumberSchema = z.string().trim().min(1, "required").max(60, "too_long").refine((v) => !/\p{C}/u.test(v), "control_characters");
+const expiryDateSchema = calendarDaySchema.refine((v) => v >= "2000-01-01" && v <= "2100-12-31", "date_out_of_range");
+
+export const batchFields = {
+  /** An existing batch, or a batch number with its expiry date. */
+  batchId: emptyToNull(z.guid()),
+  batchNumber: emptyToNull(batchNumberSchema),
+  expiryDate: emptyToNull(expiryDateSchema),
+  mfgDate: emptyToNull(calendarDaySchema),
+};
+type BatchFields = { batchId: string | null; batchNumber: string | null; expiryDate: string | null; mfgDate: string | null };
+
+export function checkBatchIdentity(v: BatchFields, ctx: z.RefinementCtx): void {
+  if (v.batchId) return;
+  if (!v.batchNumber) ctx.addIssue({ code: "custom", path: ["batchNumber"], message: "required" });
+  if (!v.expiryDate) ctx.addIssue({ code: "custom", path: ["expiryDate"], message: "required" });
+  if (v.mfgDate && v.expiryDate && v.mfgDate > v.expiryDate) ctx.addIssue({ code: "custom", path: ["mfgDate"], message: "mfg_after_expiry" });
+}
+
+export const STOCK_BATCHES_MAX = 200;
+const batchKey = (b: BatchFields) => b.batchId ?? `${b.batchNumber?.toLowerCase()}|${b.expiryDate}`;
+
+/**
+ * How a movement splits over batches; the quantities add up to the movement (checked in SQL). Whether a product needs
+ * batches is only known to the database, which answers `batch_required` or `batch_invalid`.
+ */
+export const stockBatchesSchema = z
+  .array(z.object({ ...batchFields, quantity: quantitySchema }).strict().superRefine(checkBatchIdentity))
+  .max(STOCK_BATCHES_MAX, "too_many")
+  .refine((rows) => new Set(rows.map(batchKey)).size === rows.length, "duplicate_batch")
+  .default([]);
+
+/** Parts of a mixed parcel: the same batch may have good and damaged units. */
+export const bucketBatchesSchema = z
+  .array(z.object({ ...batchFields, bucket: z.enum(["available", "damaged"]), quantity: quantitySchema }).strict().superRefine(checkBatchIdentity))
+  .max(STOCK_BATCHES_MAX, "too_many")
+  .refine((rows) => new Set(rows.map((b) => `${b.bucket}|${batchKey(b)}`)).size === rows.length, "duplicate_batch")
+  .default([]);
+
+type BatchInput = BatchFields & { quantity?: string; bucket?: string; productId?: string };
+/** Validated batches -> the jsonb argument of the stock RPCs; null when there are none. */
+export function toRpcBatches(batches: readonly BatchInput[]): Record<string, string>[] | null {
+  if (batches.length === 0) return null;
+  return batches.map((b) => {
+    const row: Record<string, string> = {};
+    if (b.productId) row.product_id = b.productId;
+    if (b.bucket) row.bucket = b.bucket;
+    if (b.batchId) row.batch_id = b.batchId;
+    else {
+      if (b.batchNumber) row.batch_number = b.batchNumber;
+      if (b.expiryDate) row.expiry_date = b.expiryDate;
+      if (b.mfgDate) row.mfg_date = b.mfgDate;
+    }
+    if (b.quantity) row.quantity = b.quantity;
+    return row;
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Stock movements
 // ---------------------------------------------------------------------------
 const reasonSchema = z.string().trim().min(1).max(200);
@@ -238,6 +331,7 @@ export const stockAdjustSchema = z
     quantityDelta: quantityDeltaSchema,
     reason: optionalText(200),
     notes: notesSchema,
+    batches: stockBatchesSchema,
     idempotencyKey: idempotencyKeySchema,
   })
   .superRefine((value, ctx) => {
@@ -262,6 +356,7 @@ export const stockMoveBucketSchema = z
     quantity: quantitySchema,
     reason: reasonSchema,
     notes: notesSchema,
+    batches: stockBatchesSchema,
     idempotencyKey: idempotencyKeySchema,
   })
   .refine((v) => v.fromBucket !== v.toBucket, { path: ["toBucket"], message: "same_bucket" });
@@ -273,6 +368,8 @@ export const stockTransferDispatchSchema = z
     productId: z.guid(),
     quantity: quantitySchema,
     notes: notesSchema,
+    /** Empty = first expiry first, unexpired units only. */
+    batches: stockBatchesSchema,
     idempotencyKey: idempotencyKeySchema,
   })
   .refine((v) => v.fromWarehouseId !== v.toWarehouseId, { path: ["toWarehouseId"], message: "same_warehouse" });
@@ -284,6 +381,8 @@ export const stockTransferReceiveSchema = z
     /** Units that never arrived (written off; booked nowhere). A note is required. */
     lostQuantity: nonNegativeQuantitySchema.default("0"),
     notes: notesSchema,
+    /** Needed only when a parcel with several batches has damaged or lost units: then every unit that arrived, good and damaged. */
+    batches: bucketBatchesSchema,
     idempotencyKey: idempotencyKeySchema,
   })
   .superRefine((v, ctx) => {
@@ -315,6 +414,7 @@ export const stockReturnSchema = z
     channel: emptyToNull(z.string().trim().regex(/^[a-z0-9_]{1,40}$/)),
     reason: optionalText(200),
     notes: notesSchema,
+    batches: stockBatchesSchema,
     idempotencyKey: idempotencyKeySchema,
   })
   .superRefine((v, ctx) => {

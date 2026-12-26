@@ -7,10 +7,13 @@
 import type { DbTimestamp } from "../db/timestamps.ts";
 import { toIso } from "../db/timestamps.ts";
 import type { BarcodeType } from "./barcode";
+import type { ReplenishmentMode } from "./schemas.ts";
 import type { DimensionUnit, WeightUnit } from "./units";
 
 export type StockTotals = {
+  /** Units that can be sold: expired batches are left out and reported in `expired`. */
   available: string;
+  expired: string;
   reserved: string;
   damaged: string;
   inTransit: string;
@@ -41,6 +44,10 @@ type ProductCommon = {
   variantAttributes: Record<string, string>;
   isBundle: boolean;
   trackInventory: boolean;
+  /** Stock is kept in batches with an expiry date. Fixed while any stock is on hand. */
+  trackExpiry: boolean;
+  expiryWarningDays: number;
+  replenishmentMode: ReplenishmentMode;
   /** Totals across warehouses (bundles: derived buildable quantity in `available`). */
   stock: StockTotals;
   /** Open low-stock / out-of-stock alerts across warehouses. */
@@ -121,7 +128,10 @@ export type StockLevelDTO = {
   productId: string;
   sku: string;
   name: string;
+  trackExpiry: boolean;
+  /** Sellable units; `expired` units are on the shelf as well and wait for a write-off. */
   available: string;
+  expired: string;
   reserved: string;
   damaged: string;
   inTransit: string;
@@ -177,6 +187,7 @@ export type LedgerEntryDTO = {
   actorName: string | null;
   operationId: string | null;
   transferId: string | null;
+  batch: { id: string; batchNumber: string; expiryDate: string } | null;
 };
 
 export type TransferDTO = {
@@ -197,6 +208,8 @@ export type TransferDTO = {
   createdAt: string;
   receivedAt: string | null;
   cancelledAt: string | null;
+  /** What was sent per batch, first expiry first (empty without expiry tracking). */
+  batches: { id: string; batchNumber: string; expiryDate: string; quantity: string }[];
 };
 
 export type StockAlertDTO = {
@@ -270,6 +283,10 @@ export type ProductRow = {
   variant_attributes: Record<string, unknown> | null;
   is_bundle: boolean;
   track_inventory: boolean;
+  track_expiry: boolean;
+  expiry_warning_days: number;
+  replenishment_mode: string;
+  expired: string;
   available: string;
   reserved: string;
   damaged: string;
@@ -322,8 +339,12 @@ export function toProductDTO(row: ProductRow, costVisible: boolean): ProductDTO 
     variantAttributes: stringRecord(row.variant_attributes),
     isBundle: row.is_bundle,
     trackInventory: row.track_inventory,
+    trackExpiry: row.track_expiry,
+    expiryWarningDays: Number(row.expiry_warning_days),
+    replenishmentMode: row.replenishment_mode === "buy_when_ordered" ? "buy_when_ordered" : "keep_in_stock",
     stock: {
       available: row.available,
+      expired: row.expired,
       reserved: row.reserved,
       damaged: row.damaged,
       inTransit: row.in_transit,

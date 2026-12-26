@@ -172,15 +172,13 @@ export async function getDashboardData(includeFinancials: boolean): Promise<Dash
       -- Same source as the inventory alerts screen: open stock_alerts (per warehouse threshold,
       -- maintained by the ledger trigger) + the live snapshot. Never a stock_ledger SUM.
       select p.sku, p.name,
-             coalesce(b.available, 0)::text as on_hand,
+             app.stock_sellable(a.tenant_id, a.warehouse_id, a.product_id)::text as on_hand,
              ceil(a.threshold)::int as reorder_point
       from public.stock_alerts a
       join public.products p on p.id = a.product_id and p.tenant_id = a.tenant_id and p.deleted_at is null
-      left join public.stock_balances b
-        on b.tenant_id = a.tenant_id and b.warehouse_id = a.warehouse_id and b.product_id = a.product_id
       where a.status = 'open'
       order by (a.alert_type = 'out_of_stock') desc,
-               coalesce(b.available, 0) / greatest(a.threshold, 1), a.opened_at
+               app.stock_sellable(a.tenant_id, a.warehouse_id, a.product_id) / greatest(a.threshold, 1), a.opened_at
       limit 6
     `);
 

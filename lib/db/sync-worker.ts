@@ -263,6 +263,14 @@ export async function scanRiskDue(limit: number): Promise<RiskScanCounts> {
   return rows[0]?.r ?? { scanned: 0, raised: 0, failed: 0 };
 }
 
+/** Cron only: once per workspace day, batches that ran out or are about to. Each batch is announced once per event. */
+export async function scanExpiryDue(limit: number): Promise<RiskScanCounts> {
+  const c = getClient();
+  await assertRole(c);
+  const rows = await c<{ r: RiskScanCounts | null }[]>`select app.expiry_scan_due(${limit}::int) as r`;
+  return rows[0]?.r ?? { scanned: 0, raised: 0, failed: 0 };
+}
+
 export type DigestDueCounts = { built: number; failed: number };
 
 /** Cron only: today's anomaly digest for workspaces that have none yet. SQL only, no model call and no credits. */

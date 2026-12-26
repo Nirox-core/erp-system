@@ -107,6 +107,11 @@ export function catalogFailure(err: unknown, context: string): ActionFailure {
 const OUR_DETAIL_CODES = new Set<ActionFailure["error"]>([
   "quota_exceeded",
   "insufficient_stock",
+  "stock_count_state",
+  "insufficient_unexpired_stock",
+  "batch_required",
+  "batch_invalid",
+  "expiry_tracking_locked",
   "product_in_use",
   "transfer_closed",
   "plan_too_small",
