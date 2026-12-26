@@ -217,6 +217,9 @@ Owners see all of this at `/settings/security-events`, platform staff at `/admin
 its Security Events page needs 034. Then set
 `ALERT_OPS_EMAIL` in Vercel.
 
+**Going live with 035:** apply it first, then deploy the app: every page reads the new series columns. It classifies the
+existing GST lines and stamps existing document numbers once, so run it outside business hours on a large database.
+
 **Reset links and mail scanners.** `GET /auth/callback` only moves the token into an HttpOnly cookie; the token is spent by
 the "Continue" button on `/reset-password/confirm`. A scanner that opens the link therefore cannot use it up.
 

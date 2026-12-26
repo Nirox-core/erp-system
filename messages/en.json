@@ -102,6 +102,7 @@
     "email_not_confirmed": "Confirm your email address first. Open the link we sent you, then try again.",
     "mfa_required": "Finish two-step login first, then try again.",
     "mfa_enforced": "Your role needs two-step login, so it can't be turned off. You can connect a different authenticator app instead.",
+    "india_only": "This is only available to workspaces in India.",
     "mfa_state_changed": "Your two-step login changed in the meantime. Reload the page and try again.",
     "invalid_code": "That code isn't right. Check the app for the current code and try again.",
     "invalid_password": "That isn't your current password.",
@@ -2319,7 +2320,10 @@
       "gstr1_b2cs": "GSTR-1 B2CS",
       "gstr1_cdnr": "GSTR-1 CDNR (credit notes, registered buyers)",
       "gstr1_cdnur": "GSTR-1 CDNUR (credit notes, unregistered buyers)",
-      "gstr1_hsn": "GSTR-1 HSN",
+      "gstr1_nil": "GSTR-1 Table 8 (nil-rated, exempt, non-GST)",
+      "gstr1_hsn_b2b": "GSTR-1 HSN, registered buyers (B2B)",
+      "gstr1_hsn_b2c": "GSTR-1 HSN, unregistered buyers (B2C)",
+      "gstr1_docs": "GSTR-1 Table 13 (documents issued)",
       "register": "Sales register"
     },
     "format": {
@@ -2334,7 +2338,7 @@
     "exportBadRange": "Check the date range (up to 366 days, start before end).",
     "exportFailed": "The export could not be created. Try again.",
     "exportNoInrRate": "{number} is in a foreign currency and has no locked INR exchange rate, so GSTR-1 cannot be exported for this period.",
-    "gstrScope": "GSTR-1 files leave out export invoices (find them in the sales register) and invoices fetched from marketplaces.",
+    "gstrScope": "GSTR-1 files leave out export invoices (find them in the sales register) and marketplace invoices whose channel sent no tax lines.",
     "amountPaid": "Paid",
     "amountCredited": "Credited",
     "amountRefunded": "Refunded in cash",

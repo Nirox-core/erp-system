@@ -8,6 +8,8 @@ import { z } from "zod";
 
 import { idempotencyKeySchema, moneySchema, quantitySchema } from "@/lib/catalog/schemas";
 import { ACCOUNTING_EXPORT_KINDS } from "@/lib/exports/kinds";
+import { EWAY_MAX_DISTANCE_KM, TRANSPORT_DOC_NO, TRANSPORT_MODES, TRANSPORTER_ID, VEHICLE_NUMBER, VEHICLE_TYPES } from "@/lib/tax/eway-bill";
+import { FY_SERIES } from "@/lib/tax/indian-fy";
 import { TAX_CODE_PATTERN } from "@/lib/tax/rates";
 
 export const ORDER_STATUSES = [
@@ -341,6 +343,49 @@ export const documentSeriesSchema = z.object({
   prefix: z.string().trim().regex(/^[A-Za-z0-9/_-]{1,16}$/, "invalid_prefix"),
   padding: z.coerce.number().int().min(1).max(12),
 });
+
+/** Prefixes for one Indian financial year, one entry per confirmed series (an unchanged prefix confirms it as it is). */
+export const fiscalYearPrefixesSchema = z.object({
+  fiscalYear: z.string().regex(/^FY \d{4}-\d{2}$/, "invalid_fiscal_year"),
+  series: z
+    .array(z.object({ seriesKey: z.enum(FY_SERIES), prefix: z.string().trim().regex(/^[A-Za-z0-9/_-]{1,16}$/, "invalid_prefix") }))
+    .min(1, "series_required")
+    .max(FY_SERIES.length)
+    .superRefine((rows, ctx) => {
+      rows.forEach((row, index) => {
+        if (rows.findIndex((r) => r.seriesKey === row.seriesKey) !== index) ctx.addIssue({ code: "custom", path: [index, "seriesKey"], message: "duplicate" });
+        if (rows.findIndex((r) => r.prefix === row.prefix) !== index) ctx.addIssue({ code: "custom", path: [index, "prefix"], message: "duplicate" });
+      });
+    }),
+});
+
+/** Vehicle and transporter ids are typed with spaces, hyphens and small letters: "mh 12 ab-1234" -> MH12AB1234. */
+const compactId = (pattern: RegExp, message: string) =>
+  z.preprocess(
+    (v) => (typeof v === "string" ? v.replace(/[\s-]+/g, "").toUpperCase() || null : v ?? null),
+    z.string().regex(pattern, message).nullable()
+  );
+const calendarDate = z.iso.date("invalid_date");
+
+/** Every transport field of one invoice or challan; a field left empty is cleared. */
+export const ewayBillDetailsSchema = z
+  .object({
+    invoiceId: uuid,
+    transportMode: nullable(z.enum(TRANSPORT_MODES)),
+    distanceKm: nullable(z.coerce.number().int("invalid_distance").min(1, "invalid_distance").max(EWAY_MAX_DISTANCE_KM, "invalid_distance")),
+    vehicleNumber: compactId(VEHICLE_NUMBER, "invalid_vehicle"),
+    vehicleType: nullable(z.enum(VEHICLE_TYPES)),
+    transporterId: compactId(TRANSPORTER_ID, "invalid_transporter"),
+    transporterName: nullable(z.string().trim().min(1).max(100)),
+    transporterDocNo: nullable(z.string().trim().regex(TRANSPORT_DOC_NO, "invalid_doc_no")),
+    transporterDocDate: nullable(calendarDate),
+    ewayBillNo: compactId(/^\d{12}$/, "invalid_eway_bill"),
+    /** When NIC issued the number; empty = now, for a number that is new. */
+    ewayBillGeneratedAt: nullable(iso),
+  })
+  .superRefine((v, ctx) => {
+    if (v.ewayBillGeneratedAt && !v.ewayBillNo) ctx.addIssue({ code: "custom", path: ["ewayBillNo"], message: "eway_bill_required" });
+  });
 
 /** 1 base = rate quote (e.g. USD -> INR 83.1234). Up to 10 decimals, strictly positive. */
 export const exchangeRateSchema = z

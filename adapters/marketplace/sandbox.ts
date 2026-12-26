@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 
 import { PdfDocument } from "../../lib/documents/pdf.ts";
 import { renderShippingLabel } from "../../lib/logistics/label.ts";
-import { extractTaxable, formatUnits, lineGross, parseUnits } from "../../lib/money/decimal.ts";
+import { extractTaxable, formatUnits, lineGross, parseUnits, sumUnits } from "../../lib/money/decimal.ts";
 
 import { checkListingCompliance } from "./compliance.ts";
 import { CONNECTORS } from "./registry.ts";
@@ -20,6 +20,7 @@ import {
   adapterFailure,
   type AdapterResult,
   type ChannelDocument,
+  type ChannelDocumentLine,
   type ChannelLabel,
   type ChannelOrder,
   type ChannelOrderStatus,
@@ -31,6 +32,7 @@ import {
   type ListingStatusResult,
   type MarketplaceAdapter,
   type MarketplaceRegion,
+  type SandboxOrder,
 } from "./types.ts";
 
 /** Sandbox order / document currency per region (matches what the real channel would report). */
@@ -45,6 +47,26 @@ const REGION_ADDRESS: Record<MarketplaceRegion, ChannelOrder["shippingAddress"]>
 };
 /** Simulated inclusive sales tax on sandbox orders (percent). */
 const SANDBOX_TAX_RATE = "18";
+
+/**
+ * GST cases the Indian sandbox feed cycles through, one per feed page: within the seller's usual state (27) and across
+ * states, consumers and registered buyers, and the kinds of 0% supply. Other regions keep one address and the 18% tax.
+ */
+type GstScenario = { state: string; gstin: string | null; rate: string; category: ChannelDocumentLine["taxCategory"] };
+const GST_SCENARIOS: readonly GstScenario[] = [
+  { state: "27", gstin: null, rate: SANDBOX_TAX_RATE, category: "taxable" },
+  { state: "29", gstin: null, rate: SANDBOX_TAX_RATE, category: "taxable" },
+  { state: "27", gstin: "27AAPFU0939F1ZV", rate: SANDBOX_TAX_RATE, category: "taxable" },
+  { state: "29", gstin: "29AAGCB7383J1Z4", rate: "5", category: "taxable" },
+  { state: "27", gstin: null, rate: "0", category: "nil_rated" },
+  { state: "29", gstin: null, rate: "0", category: "exempt" },
+  { state: "27", gstin: "27AAPFU0939F1ZV", rate: "0", category: "exempt" },
+  { state: "29", gstin: "29AAGCB7383J1Z4", rate: "0", category: "non_gst" },
+];
+const GST_ADDRESS: Record<string, ChannelOrder["shippingAddress"]> = {
+  "27": REGION_ADDRESS.IN,
+  "29": { city: "Bengaluru", region: "29", postalCode: "560001", countryCode: "IN" },
+};
 const ORDERS_PER_PAGE = 2;
 const MAX_SANDBOX_PAGES = 50;
 
@@ -179,12 +201,25 @@ export class SandboxMarketplaceAdapter implements MarketplaceAdapter {
     return `SBX-${PREFIX[this.connectorId]}-${this.digest(`order:${page}:${index}`)}`;
   }
 
+  /** The second order of a page takes the next page's case, so one page always mixes two. */
+  private scenario(page: number, index: number): GstScenario {
+    return this.region === "IN" ? GST_SCENARIOS[(page + index) % GST_SCENARIOS.length] : { ...GST_SCENARIOS[0] };
+  }
+
+  private scenarioOf(externalOrderId: string): GstScenario | null {
+    for (let page = 0; page < MAX_SANDBOX_PAGES; page += 1) {
+      for (let i = 0; i < ORDERS_PER_PAGE; i += 1) if (this.orderId(page, i) === externalOrderId) return this.scenario(page, i);
+    }
+    return null;
+  }
+
   private mockOrder(page: number, index: number, skus: { externalSku: string; price: string }[], status: ChannelOrderStatus): ChannelOrder {
     const hint = skus.length ? skus[(page * ORDERS_PER_PAGE + index) % skus.length] : { externalSku: "SBX-UNMAPPED-SKU", price: "499" };
     const quantity = String(1 + ((page + index) % 2));
     const unitPrice = formatUnits(parseUnits(hint.price), 2);
     const lineTotal = lineGross(parseUnits(quantity), parseUnits(unitPrice), 2);
-    const taxable = extractTaxable(lineTotal, parseUnits(SANDBOX_TAX_RATE), 2);
+    const scenario = this.scenario(page, index);
+    const taxable = extractTaxable(lineTotal, parseUnits(scenario.rate), 2);
     const placed = new Date();
     return {
       externalOrderId: this.orderId(page, index),
@@ -195,7 +230,7 @@ export class SandboxMarketplaceAdapter implements MarketplaceAdapter {
       currency: REGION_CURRENCY[this.region],
       paymentType: index % 2 === 0 ? "prepaid" : "cod",
       customerName: `Sandbox Buyer ${page}-${index}`,
-      shippingAddress: REGION_ADDRESS[this.region],
+      shippingAddress: this.region === "IN" ? GST_ADDRESS[scenario.state] : REGION_ADDRESS[this.region],
       lines: [
         {
           externalLineId: `${this.orderId(page, index)}-1`,
@@ -203,7 +238,7 @@ export class SandboxMarketplaceAdapter implements MarketplaceAdapter {
           name: null,
           quantity,
           unitPrice,
-          taxRate: SANDBOX_TAX_RATE,
+          taxRate: scenario.rate,
           taxAmount: formatUnits(lineTotal - taxable, 2),
           lineTotal: formatUnits(lineTotal, 2),
         },
@@ -262,8 +297,61 @@ export class SandboxMarketplaceAdapter implements MarketplaceAdapter {
     return { ok: true, data: { awb, carrier, pdf }, httpStatus: 200 };
   }
 
-  /** One invoice per order; amounts / currency are left to the ERP (copied from the order). */
-  async fetchInvoices(input: { externalOrderIds: string[] }): Promise<AdapterResult<ChannelDocument[]>> {
+  /**
+   * The GST lines an Indian marketplace would print for this mock order; {} for other regions or an unknown order. The
+   * buyer pays what the order says; CGST and SGST are always equal, so an odd paisa of tax stays in the taxable value.
+   */
+  private gstDocument(orderId: string, order: SandboxOrder | null | undefined): Partial<ChannelDocument> {
+    if (this.region !== "IN" || !order || order.externalOrderId !== orderId || order.currency !== "INR" || order.lines.length === 0) return {};
+    const scenario = this.scenarioOf(orderId);
+    const sellerState = order.sellerState ?? "27";
+    const placeOfSupply = order.shipRegion ?? scenario?.state ?? sellerState;
+    const intra = placeOfSupply === sellerState;
+    const lines = order.lines.map((l): ChannelDocumentLine => {
+      const total = parseUnits(l.lineTotal);
+      const rate = parseUnits(l.taxRate);
+      let tax = total - extractTaxable(total, rate, 2);
+      if (intra && (tax / BigInt(100)) % BigInt(2) !== BigInt(0)) tax -= BigInt(100);
+      const half = formatUnits(tax / BigInt(2), 2);
+      return {
+        externalLineId: l.externalLineId,
+        externalSku: l.externalSku,
+        description: l.name,
+        hsnSac: l.hsnSac ?? "6109",
+        uom: l.uom,
+        quantity: l.quantity,
+        unitPrice: l.unitPrice,
+        discount: "0",
+        taxableValue: formatUnits(total - tax, 2),
+        taxRate: formatUnits(rate),
+        taxCategory: rate > BigInt(0) ? "taxable" : scenario && scenario.category !== "taxable" ? scenario.category : "nil_rated",
+        cgstAmount: intra ? half : "0",
+        sgstAmount: intra ? half : "0",
+        igstAmount: intra ? "0" : formatUnits(tax, 2),
+        lineTotal: formatUnits(total, 2),
+      };
+    });
+    const sum = (key: "taxableValue" | "lineTotal") => sumUnits(lines.map((l) => parseUnits(l[key])));
+    return {
+      currency: order.currency,
+      subtotal: formatUnits(sum("taxableValue"), 2),
+      taxTotal: formatUnits(sum("lineTotal") - sum("taxableValue"), 2),
+      grandTotal: formatUnits(sum("lineTotal"), 2),
+      tax: {
+        regime: "IN_GST",
+        supplyType: intra ? "intra_state" : "inter_state",
+        placeOfSupply,
+        sellerGstin: null,
+        sellerState,
+        buyerGstin: scenario?.gstin ?? null,
+        buyerName: scenario?.gstin ? "Sandbox Business Buyer" : null,
+      },
+      lines,
+    };
+  }
+
+  /** One invoice per order. Indian orders carry GST lines; elsewhere amounts / currency are left to the ERP (copied from the order). */
+  async fetchInvoices(input: { externalOrderIds: string[]; sandboxOrder?: SandboxOrder | null }): Promise<AdapterResult<ChannelDocument[]>> {
     const docs = input.externalOrderIds.map((orderId): ChannelDocument => {
       const number = `SBXINV-${this.digest(`inv:${orderId}`, 8)}`;
       return {
@@ -276,6 +364,7 @@ export class SandboxMarketplaceAdapter implements MarketplaceAdapter {
         subtotal: null,
         taxTotal: null,
         grandTotal: null,
+        ...this.gstDocument(orderId, input.sandboxOrder),
         pdf: sandboxPdf(`Tax Invoice ${number}`, [`Marketplace order: ${orderId}`, `Channel: ${this.connectorId}`]),
       };
     });
@@ -283,7 +372,7 @@ export class SandboxMarketplaceAdapter implements MarketplaceAdapter {
   }
 
   /** Full credit note against the sandbox invoice of each order (RTO / return). */
-  async fetchCreditNotes(input: { externalOrderIds: string[] }): Promise<AdapterResult<ChannelDocument[]>> {
+  async fetchCreditNotes(input: { externalOrderIds: string[]; sandboxOrder?: SandboxOrder | null }): Promise<AdapterResult<ChannelDocument[]>> {
     const docs = input.externalOrderIds.map((orderId): ChannelDocument => {
       const number = `SBXCN-${this.digest(`cn:${orderId}`, 8)}`;
       return {
@@ -296,6 +385,7 @@ export class SandboxMarketplaceAdapter implements MarketplaceAdapter {
         subtotal: null,
         taxTotal: null,
         grandTotal: null,
+        ...this.gstDocument(orderId, input.sandboxOrder),
         invoiceExternalId: `SBX-INV-${orderId}`,
         reason: "Sandbox return to origin",
         pdf: sandboxPdf(`Credit Note ${number}`, [`Marketplace order: ${orderId}`, `Against invoice: SBX-INV-${orderId}`]),

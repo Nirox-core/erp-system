@@ -549,7 +549,7 @@ describe("phase 5A orders, POS, billing and exports (real sessions, real DB)", (
     assert.equal((await rows("gstr1_cdnur")).some((r) => r[1] === giftNote.credit_number), false);
 
     // Two units sold and one credited on each invoice, under an HSN only this test uses.
-    const net = (await rows("gstr1_hsn")).filter((r) => r[0] === hsn);
+    const net = [...(await rows("gstr1_hsn_b2b")), ...(await rows("gstr1_hsn_b2c"))].filter((r) => r[0] === hsn);
     assert.equal(net.reduce((sum, r) => sum + Number(r[3]), 0), 2);
     assert.equal(net.find((r) => r[5] === "0")?.[6], "8312.35");
     assert.equal(paise(net.find((r) => r[5] !== "0")?.[6]), paise(registered.subtotal) - paise(registeredNote.taxable));
@@ -562,7 +562,7 @@ describe("phase 5A orders, POS, billing and exports (real sessions, real DB)", (
     try {
       await setCountry("AE");
       const logged = await exportsLogged();
-      for (const kind of ["gstr1_b2b", "gstr1_b2cl", "gstr1_b2cs", "gstr1_cdnr", "gstr1_cdnur", "gstr1_hsn"]) {
+      for (const kind of ["gstr1_b2b", "gstr1_b2cl", "gstr1_b2cs", "gstr1_cdnr", "gstr1_cdnur", "gstr1_nil", "gstr1_hsn_b2b", "gstr1_hsn_b2c", "gstr1_docs"]) {
         const res = await csvRoute.GET(new Request(`http://local/invoices/export?kind=${kind}&countryCode=IN&${range}`));
         assert.equal(res.status, 403, kind);
       }

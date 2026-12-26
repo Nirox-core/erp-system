@@ -8,6 +8,7 @@ import type {
   AdapterResult,
   ChannelDocument,
   ChannelOrder,
+  SandboxOrder,
   ConnectorId,
   ListingInput,
   MarketplaceAdapter,
@@ -98,6 +99,29 @@ const contextSchema = z.object({
     .max(10)
     .nullable()
     .optional(),
+  /** Document jobs on sandbox connections only (app.sandbox_order_tax). */
+  sandbox_tax: z
+    .object({
+      external_order_id: z.string(),
+      currency: z.string(),
+      ship_region: z.string().nullable(),
+      seller_state: z.string().nullable(),
+      lines: z.array(
+        z.object({
+          external_line_id: z.string().nullable(),
+          external_sku: z.string().nullable(),
+          name: z.string(),
+          hsn_sac: z.string().nullable(),
+          uom: z.string(),
+          quantity: dec,
+          unit_price: dec,
+          tax_rate: dec,
+          line_total: dec,
+        })
+      ),
+    })
+    .nullable()
+    .optional(),
   listing: z
     .object({
       id: z.guid(),
@@ -185,6 +209,61 @@ function orderPayload(o: ChannelOrder): Record<string, unknown> {
   };
 }
 
+/** Adapter tax lines -> the shape app.marketplace_tax_lines validates; nothing when the channel sent only a header. */
+function documentTaxPayload(d: ChannelDocument): Record<string, unknown> {
+  if (!d.tax || !d.lines?.length) return {};
+  return {
+    tax: {
+      regime: d.tax.regime,
+      supply_type: d.tax.supplyType,
+      place_of_supply: d.tax.placeOfSupply,
+      seller_gstin: d.tax.sellerGstin,
+      seller_state: d.tax.sellerState,
+      buyer_gstin: d.tax.buyerGstin,
+      buyer_name: d.tax.buyerName,
+    },
+    lines: d.lines.map((l) => ({
+      external_line_id: l.externalLineId,
+      external_sku: l.externalSku,
+      description: l.description,
+      hsn_sac: l.hsnSac,
+      uom: l.uom,
+      quantity: l.quantity,
+      unit_price: l.unitPrice,
+      discount: l.discount,
+      taxable_value: l.taxableValue,
+      tax_rate: l.taxRate,
+      tax_category: l.taxCategory,
+      cgst_amount: l.cgstAmount,
+      sgst_amount: l.sgstAmount,
+      igst_amount: l.igstAmount,
+      line_total: l.lineTotal,
+    })),
+  };
+}
+
+function sandboxOrder(ctx: JobContext): SandboxOrder | null {
+  const o = ctx.sandbox_tax;
+  if (!o) return null;
+  return {
+    externalOrderId: o.external_order_id,
+    currency: o.currency,
+    shipRegion: o.ship_region,
+    sellerState: o.seller_state,
+    lines: o.lines.map((l) => ({
+      externalLineId: l.external_line_id,
+      externalSku: l.external_sku,
+      name: l.name,
+      hsnSac: l.hsn_sac,
+      uom: l.uom,
+      quantity: l.quantity,
+      unitPrice: l.unit_price,
+      taxRate: l.tax_rate,
+      lineTotal: l.line_total,
+    })),
+  };
+}
+
 function storageName(externalId: string): string {
   return externalId.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 120) || "document";
 }
@@ -216,6 +295,7 @@ async function documentPayloads(job: ClaimedJob, docs: ChannelDocument[]): Promi
       invoice_external_id: d.invoiceExternalId ?? null,
       reason: d.reason ?? null,
       storage_path: storagePath,
+      ...documentTaxPayload(d),
     });
   }
   return out;
@@ -380,10 +460,8 @@ async function runOrderJob(
         return failure("context_invalid", "Order no longer exists", false, log);
       }
       const ids = order?.external_order_id ? [order.external_order_id] : [];
-      const result =
-        job.job_type === "invoice_fetch"
-          ? await adapter.fetchInvoices({ externalOrderIds: ids })
-          : await adapter.fetchCreditNotes({ externalOrderIds: ids });
+      const input = { externalOrderIds: ids, sandboxOrder: job.sandbox ? sandboxOrder(ctx) : null };
+      const result = job.job_type === "invoice_fetch" ? await adapter.fetchInvoices(input) : await adapter.fetchCreditNotes(input);
       if (!result.ok) return fromResult(result, log, () => ({}));
       let documents: Record<string, unknown>[];
       try {

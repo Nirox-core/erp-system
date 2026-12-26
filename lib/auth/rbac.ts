@@ -53,6 +53,10 @@ export const PERMISSIONS = {
   "invoices.manage": ["tenant_admin", "operations_manager"],
   "invoices.export": ["tenant_admin", "operations_manager"],
   "invoices.series": ["tenant_admin"],
+  // Transport details only: warehouse staff type the vehicle number and never see the invoice amounts.
+  "invoices.eway": ["tenant_admin", "operations_manager", "warehouse_staff"],
+  // Yearly 1 April confirmation of the number prefixes (India).
+  "invoices.fy_confirm": ["tenant_admin", "operations_manager"],
   "b2b.view": ["tenant_admin", "operations_manager", "sales_rep", "viewer"],
   "b2b.manage": ["tenant_admin", "operations_manager"],
   "fx.manage": ["tenant_admin", "operations_manager"],

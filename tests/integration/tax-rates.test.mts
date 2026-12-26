@@ -72,7 +72,7 @@ const jars = new Map<string, typeof requestState.jar>();
 const as = (key: string) => {
   requestState.jar = jars.get(key)!;
 };
-const save = async (defaultRate: string, codes: { code: string; rate: string }[]) =>
+const save = async (defaultRate: string, codes: { code: string; rate: string; category?: "nil_rated" | "exempt" | "non_gst" }[]) =>
   settings.updateTaxRatesAction({ expectedUpdatedAt: (await getTaxRates())!.updatedAt, defaultRate, codes });
 
 describe("settings: tax rates", () => {
@@ -118,7 +118,7 @@ describe("settings: tax rates", () => {
     const now = await mine();
     assert.deepEqual(
       now.config,
-      { ...original.config, default_rate: "18", rates: { [CODE.toLowerCase()]: "5" } },
+      { ...original.config, default_rate: "18", rates: { [CODE.toLowerCase()]: "5" }, rate_categories: {} },
       "GSTIN, state and the inclusive flag are kept"
     );
     assert.equal(await audits(), count + 1);
@@ -129,6 +129,18 @@ describe("settings: tax rates", () => {
     const bad = await save("101", []);
     assert.deepEqual(!bad.ok && Object.keys(bad.fieldErrors ?? {}), ["defaultRate"]);
     assert.equal(await audits(), count + 1);
+
+    // The GSTR-1 table 8 kind of a 0% code is saved, survives a form that does not send it, and goes with the 0% rate.
+    const kept = { code: CODE.toLowerCase(), rate: "5" };
+    const zero = `${CODE}Z`;
+    const kinds = async () => (await mine()).config.rate_categories;
+    assert.equal((await save("18", [kept, { code: zero, rate: "0", category: "exempt" }])).ok, true);
+    assert.deepEqual(await kinds(), { [zero.toUpperCase()]: "exempt" });
+    assert.equal((await save("18", [kept, { code: zero, rate: "0" }])).ok, true);
+    assert.deepEqual(await kinds(), { [zero.toUpperCase()]: "exempt" });
+    assert.equal((await save("18", [kept, { code: zero, rate: "5", category: "exempt" }])).ok, false);
+    assert.equal((await save("18", [kept])).ok, true);
+    assert.deepEqual(await kinds(), {});
   });
 
   it("a code in use can change capitals but cannot be removed, however the product spells it", async () => {

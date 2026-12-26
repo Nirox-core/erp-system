@@ -201,7 +201,7 @@ test("GSTR-1: B2B / B2CL / B2CS split and void + non-GST documents excluded", ()
 
 test("GSTR-1 HSN summary aggregates quantity, value and CGST/SGST; rates sort numerically", () => {
   const five = { ...exportDoc().lines[0], taxRate: "5", taxAmount: "10", lineTotal: "210", components: [] };
-  const hsn = buildAccountingExport("gstr1_hsn", "generic", [
+  const hsn = buildAccountingExport("gstr1_hsn_b2c", "generic", [
     exportDoc(),
     exportDoc({ number: "INV-2" }),
     exportDoc({ number: "INV-3", lines: [five] }),
@@ -256,9 +256,9 @@ test("GSTR-1 HSN summary is net of credit notes, also when the sale was in an ea
   const half = { ...exportDoc().lines[0], quantity: "1", taxableValue: "100", taxAmount: "18", lineTotal: "118",
     components: [{ code: "CGST", rate: "9", amount: "9" }, { code: "SGST", rate: "9", amount: "9" }] };
   const note = creditNote({ grandTotal: "118", lines: [half] });
-  assert.deepEqual(gstRows("gstr1_hsn", [exportDoc(), note])[0].slice(3), ["1", "118.00", "18", "100.00", "0.00", "9.00", "9.00", "0.00"]);
-  assert.deepEqual(gstRows("gstr1_hsn", [note])[0].slice(3), ["-1", "-118.00", "18", "-100.00", "0.00", "-9.00", "-9.00", "0.00"]);
-  assert.deepEqual(gstRows("gstr1_hsn", [exportDoc(), creditNote()])[0].slice(3), ["0", "0.00", "18", "0.00", "0.00", "0.00", "0.00", "0.00"]);
+  assert.deepEqual(gstRows("gstr1_hsn_b2c", [exportDoc(), note])[0].slice(3), ["1", "118.00", "18", "100.00", "0.00", "9.00", "9.00", "0.00"]);
+  assert.deepEqual(gstRows("gstr1_hsn_b2c", [note])[0].slice(3), ["-1", "-118.00", "18", "-100.00", "0.00", "-9.00", "-9.00", "0.00"]);
+  assert.deepEqual(gstRows("gstr1_hsn_b2c", [exportDoc(), creditNote()])[0].slice(3), ["0", "0.00", "18", "0.00", "0.00", "0.00", "0.00", "0.00"]);
 });
 
 test("GSTR-1 converts foreign documents with their locked rate: exact, rounded once per cell", () => {
@@ -275,17 +275,17 @@ test("GSTR-1 converts foreign documents with their locked rate: exact, rounded o
   const sized = (number, grandTotal) => exportDoc({ ...usd, number, grandTotal });
   assert.deepEqual(gstRows("gstr1_b2cl", [sized("L", "1500"), sized("S", "1000")]).map((r) => [r[0], r[2]]), [["L", "124685.19"]]);
   // A note uses the rate locked on it, so a full credit nets to exactly zero.
-  assert.equal(gstRows("gstr1_hsn", [exportDoc(usd), creditNote(usd)])[0][4], "0.00");
+  assert.equal(gstRows("gstr1_hsn_b2c", [exportDoc(usd), creditNote(usd)])[0][4], "0.00");
 });
 
 test("GSTR-1 refuses to guess a missing INR rate; the sales register keeps document currency", () => {
   const usd = { number: "INV-USD", currency: "USD" };
   for (const bad of [{ exchangeRate: null }, { exchangeRate: "0" }, { exchangeRate: "1.1", baseCurrency: "AED" }]) {
-    assert.throws(() => buildAccountingExport("gstr1_hsn", "generic", [exportDoc({ ...usd, ...bad })]), (e) => e instanceof GstCurrencyError && e.documentNumber === "INV-USD");
+    assert.throws(() => buildAccountingExport("gstr1_hsn_b2c", "generic", [exportDoc({ ...usd, ...bad })]), (e) => e instanceof GstCurrencyError && e.documentNumber === "INV-USD");
   }
   assert.ok(buildAccountingExport("register", "generic", [exportDoc({ ...usd, exchangeRate: "83" })]).includes(",USD,83,"));
   // Documents outside GSTR-1 cannot block it.
-  assert.deepEqual(gstRows("gstr1_hsn", [exportDoc({ ...usd, taxRegime: "UK_VAT" }), exportDoc({ ...usd, status: "void" })]), []);
+  assert.deepEqual(gstRows("gstr1_hsn_b2c", [exportDoc({ ...usd, taxRegime: "UK_VAT" }), exportDoc({ ...usd, status: "void" })]), []);
 });
 
 test("GSTR-1 keeps exports out of B2CS and B2CL; their credit notes go to CDNUR", () => {

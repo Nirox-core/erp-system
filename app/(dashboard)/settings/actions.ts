@@ -21,7 +21,7 @@ import {
 } from "@/lib/tenant/business-profile";
 import { lockTaxCodes } from "@/lib/tax/codes";
 import { normalizeTaxCode, regimeUsesTaxCodes } from "@/lib/tax/engine";
-import { readTaxRates, removedTaxCodes, taxRateFieldErrors, taxRatesUpdateSchema, type TaxRatesUpdateInput } from "@/lib/tax/rates";
+import { mergeRateCategories, readTaxRates, removedTaxCodes, taxRateFieldErrors, taxRatesUpdateSchema, type TaxRatesUpdateInput } from "@/lib/tax/rates";
 import { validateTaxRegistration } from "@/lib/tenant/tax-registration";
 import { sniffImage } from "@/lib/storage/image-sniff";
 import { removeBrandingObject, uploadBrandingObject } from "@/lib/supabase/storage";
@@ -407,8 +407,8 @@ export async function updateTaxRatesAction(input: TaxRatesUpdateInput): Promise<
         }
       }
 
-      const beforeConfig = { default_rate: before.defaultRate, rates: Object.fromEntries(before.codes.map((r) => [r.code, r.rate])) };
-      const afterConfig = { default_rate: v.defaultRate, rates: Object.fromEntries(codes.map((r) => [r.code, r.rate])) };
+      const beforeConfig = { default_rate: before.defaultRate, rates: Object.fromEntries(before.codes.map((r) => [r.code, r.rate])), rate_categories: mergeRateCategories(before.codes, before.codes) };
+      const afterConfig = { default_rate: v.defaultRate, rates: Object.fromEntries(codes.map((r) => [r.code, r.rate])), rate_categories: mergeRateCategories(before.codes, codes) };
       const patch = usesCodes ? afterConfig : { default_rate: v.defaultRate };
       // RLS tax_profiles_admin_update also requires tenant_admin; the tenant comes from the verified context.
       const updated = await tx.execute<{ updated_at: string }>(sql`

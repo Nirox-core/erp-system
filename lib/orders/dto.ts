@@ -286,6 +286,10 @@ export type InvoiceDetail = InvoiceListItem & {
   taxBreakdown: { code: string; rate: string; taxable_value: string; amount: string }[];
   irn: string | null;
   ewayBillNo: string | null;
+  eway: EwayBillDetailsDto;
+  /** Marketplace documents: whether the channel's tax lines were usable (GSTR-1 needs `verified`). */
+  taxLinesStatus: "none" | "verified" | "rejected" | null;
+  taxLinesError: string | null;
   creditTerms: string | null;
   notes: string | null;
   voidReason: string | null;
@@ -346,7 +350,40 @@ export type PosSessionDto = {
   closedAt: string | null;
 };
 
-export type DocumentSeriesDto = { seriesKey: string; prefix: string; padding: number; nextNumber: string };
+export type DocumentSeriesDto = {
+  seriesKey: string;
+  prefix: string;
+  padding: number;
+  nextNumber: string;
+  /** Last Indian financial year confirmed for this series ("FY 2026-27"). */
+  fiscalYear: string | null;
+  /** Confirmed ahead of 1 April: replaces `prefix` from `pendingFrom`. */
+  pendingPrefix: string | null;
+  pendingFrom: string | null;
+};
+
+/** E-way bill transport details of one invoice or challan. Never carries an amount: warehouse staff read it. */
+export type EwayBillDetailsDto = {
+  transportMode: "road" | "rail" | "air" | "ship" | null;
+  distanceKm: number | null;
+  vehicleNumber: string | null;
+  vehicleType: "regular" | "over_dimensional" | null;
+  transporterId: string | null;
+  transporterName: string | null;
+  transporterDocNo: string | null;
+  transporterDocDate: string | null;
+  ewayBillNo: string | null;
+  ewayBillGeneratedAt: string | null;
+};
+
+export type OrderEwayBillDto = {
+  invoiceId: string;
+  invoiceNumber: string;
+  invoiceType: "tax_invoice" | "delivery_challan";
+  /** More than 50,000 INR inside India; null = foreign currency without a locked INR rate. */
+  required: boolean | null;
+  details: EwayBillDetailsDto;
+};
 
 export type ExchangeRateDto = {
   id: string;

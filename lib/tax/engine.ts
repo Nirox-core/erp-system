@@ -294,7 +294,7 @@ function componentsFor(
 /**
  * Computes document lines + totals. Exclusive prices: tax per component = round(taxable x rate).
  * Inclusive prices: taxable = round(gross / (1 + rate)), tax = gross - taxable, split across
- * components proportionally with the remainder on the last one.
+ * components proportionally with the remainder on the last one (Indian CGST and SGST are always equal).
  */
 export function computeDocumentTax(
   profile: TaxProfile,
@@ -346,7 +346,14 @@ export function computeDocumentTax(
       let amounts: bigint[];
       if (profile.pricesIncludeTax && totalRate > ZERO) {
         taxable = extractTaxable(gross, totalRate, decimals);
-        const tax = gross - taxable;
+        let tax = gross - taxable;
+        // CGST and SGST are equal by law. An odd minor unit moves between tax and taxable value, towards the exact rate.
+        const unit = BigInt(10) ** BigInt(4 - decimals);
+        if (profile.regime === "IN_GST" && compRates.length === 2 && compRates[0] === compRates[1] && (tax / unit) % BigInt(2) !== ZERO) {
+          const step = tax * parseUnits("100") > taxable * totalRate ? -unit : unit;
+          tax += step;
+          taxable -= step;
+        }
         amounts = compRates.map((r) => shareOf(tax, r, totalRate, decimals));
         // Proportional split rounded per component; the last absorbs the remainder exactly.
         const head = sumUnits(amounts.slice(0, -1));

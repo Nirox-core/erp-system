@@ -58,6 +58,11 @@ export const invoiceNumberSeries = pgTable("invoice_number_series", {
   updatedAt: ts("updated_at").notNull(),
   seriesKey: text("series_key").notNull(),
   padding: integer("padding").notNull(),
+  fiscalYearLabel: text("fiscal_year_label"),
+  fyConfirmedAt: ts("fy_confirmed_at"),
+  fyConfirmedBy: uuid("fy_confirmed_by"),
+  pendingPrefix: text("pending_prefix"),
+  pendingPrefixFrom: ts("pending_prefix_from"),
 });
 
 export const posRegisters = pgTable("pos_registers", {
@@ -248,6 +253,19 @@ export const invoices = pgTable("invoices", {
   voidedAt: ts("voided_at"),
   voidReason: text("void_reason"),
   balanceDue: numeric("balance_due", { precision: 14, scale: 4 }),
+  seriesPrefix: text("series_prefix"),
+  seriesNumber: bigint("series_number", { mode: "bigint" }),
+  taxLinesStatus: text("tax_lines_status"),
+  taxLinesError: text("tax_lines_error"),
+  transportMode: text("transport_mode"),
+  distanceKm: integer("distance_km"),
+  vehicleNumber: text("vehicle_number"),
+  vehicleType: text("vehicle_type"),
+  transporterId: text("transporter_id"),
+  transporterName: text("transporter_name"),
+  transporterDocNo: text("transporter_doc_no"),
+  transporterDocDate: date("transporter_doc_date"),
+  ewayBillGeneratedAt: ts("eway_bill_generated_at"),
 });
 
 export const invoiceItems = pgTable("invoice_items", {
@@ -272,6 +290,7 @@ export const invoiceItems = pgTable("invoice_items", {
   taxComponents: jsonb("tax_components").notNull(),
   creditedQty: numeric("credited_qty", { precision: 14, scale: 4 }).notNull(),
   taxCode: text("tax_code"),
+  taxCategory: text("tax_category"),
 });
 
 export const creditNotes = pgTable("credit_notes", {
@@ -300,19 +319,36 @@ export const creditNotes = pgTable("credit_notes", {
   createdBy: uuid("created_by"),
   issuedAt: ts("issued_at").notNull(),
   updatedAt: ts("updated_at").notNull(),
+  seriesPrefix: text("series_prefix"),
+  seriesNumber: bigint("series_number", { mode: "bigint" }),
+  taxLinesStatus: text("tax_lines_status"),
+  taxLinesError: text("tax_lines_error"),
+  taxRegime: text("tax_regime"),
+  supplyType: text("supply_type"),
+  placeOfSupply: text("place_of_supply"),
+  buyerName: text("buyer_name"),
+  buyerTaxId: text("buyer_tax_id"),
 });
 
 export const creditNoteItems = pgTable("credit_note_items", {
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id").notNull(),
   creditNoteId: uuid("credit_note_id").notNull(),
-  invoiceItemId: uuid("invoice_item_id").notNull(),
+  /** Null on marketplace notes whose invoice line is unknown; those describe their own line below. */
+  invoiceItemId: uuid("invoice_item_id"),
   quantity: numeric("quantity", { precision: 14, scale: 4 }).notNull(),
   taxableValue: numeric("taxable_value", { precision: 14, scale: 4 }).notNull(),
   taxAmount: numeric("tax_amount", { precision: 14, scale: 4 }).notNull(),
   lineTotal: numeric("line_total", { precision: 14, scale: 4 }).notNull(),
   taxComponents: jsonb("tax_components").notNull(),
   createdAt: ts("created_at").notNull(),
+  lineNo: integer("line_no"),
+  description: text("description"),
+  sku: text("sku"),
+  hsnSac: text("hsn_sac"),
+  uom: text("uom"),
+  taxRate: numeric("tax_rate", { precision: 7, scale: 4 }),
+  taxCategory: text("tax_category"),
 });
 
 export const payments = pgTable("payments", {

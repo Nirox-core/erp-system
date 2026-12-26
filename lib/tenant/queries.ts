@@ -7,6 +7,7 @@ import { withTenant } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { selectFeed, selectLatestSeq, selectUnreadCount } from "@/lib/notifications/queries";
 import { UNKNOWN_TAX_CODE } from "@/lib/tax/codes";
+import { fyPrefixReminder, type FyPrefixReminder, type FySeriesState } from "@/lib/tax/indian-fy";
 import { planSwitchBlockedReason, type CurrentPlan, type PlanSwitchBlockedReason } from "@/lib/tenant/plan-rules";
 import { regimeUsesEori, regimeUsesHomeRegion, taxIdKindFor, type TaxIdKind } from "@/lib/tenant/tax-registration";
 import { isMembershipRole, type MembershipRole } from "@/types";
@@ -60,6 +61,8 @@ export type ShellData = {
   latestSeq: number;
   /** Live products whose tax code has no rate; 0 when not asked for and for roles that cannot fix them. */
   unknownTaxProducts: number;
+  /** India, tenant_admin / operations_manager only; null for everyone else. */
+  fyPrefixReminder: FyPrefixReminder | null;
 };
 
 type TenantRow = {
@@ -104,6 +107,18 @@ const TENANT_COLUMNS = sql`
   id, name, slug, legal_name, country_code, base_currency, timezone, weight_unit,
   dimension_unit, accent_color, logo_path, invoice_footer, quote_footer, sandbox_mode`;
 
+/** Number series for the 1 April reminder, read with the tenant row (no round trip of its own). */
+const FY_SERIES_COLUMN = sql`
+  case when country_code = 'IN' and app.current_role() in ('tenant_admin', 'operations_manager') then (
+    select coalesce(json_agg(json_build_object('seriesKey', s.series_key, 'prefix', s.prefix, 'pendingPrefix', s.pending_prefix,
+      'padding', s.padding, 'nextNumber', s.next_number::text, 'fiscalYear', s.fiscal_year_label, 'createdAt', s.created_at) order by s.series_key), '[]'::json)
+    from public.invoice_number_series s where s.tenant_id = tenants.id
+  ) end as fy_series`;
+type FySeriesRow = { fy_series: FySeriesState[] | null };
+
+const fyReminder = (row: TenantRow & FySeriesRow): FyPrefixReminder | null =>
+  row.fy_series ? fyPrefixReminder(row.country_code, row.timezone, row.fy_series) : null;
+
 /**
  * RLS scopes `tenants` to the verified context, so no id filter is accepted or needed. Pages that also
  * read the shell leave `countUnknownTax` off, so only the layout pays for the banner count.
@@ -116,8 +131,8 @@ export async function getShellData(options: { countUnknownTax?: boolean } = {}):
           select count(*)::int from public.products p where p.deleted_at is null and ${UNKNOWN_TAX_CODE}
         ) else 0 end`
       : sql`0`;
-    const tenants = await tx.execute<TenantRow & { unknown_tax_products: number }>(sql`
-      select ${TENANT_COLUMNS}, ${unknownTaxProducts} as unknown_tax_products from public.tenants
+    const tenants = await tx.execute<TenantRow & FySeriesRow & { unknown_tax_products: number }>(sql`
+      select ${TENANT_COLUMNS}, ${unknownTaxProducts} as unknown_tax_products, ${FY_SERIES_COLUMN} from public.tenants
     `);
     const tenant = tenants[0];
     if (!tenant) throw new Error("Tenant row not visible in verified context");
@@ -168,6 +183,7 @@ export async function getShellData(options: { countUnknownTax?: boolean } = {}):
       unreadCount,
       latestSeq,
       unknownTaxProducts: tenant.unknown_tax_products,
+      fyPrefixReminder: fyReminder(tenant),
     };
   });
 }
@@ -216,11 +232,13 @@ export type WorkspaceSettings = {
   tenant: TenantProfile;
   taxProfile: TaxProfileSummary | null;
   locations: Location[];
+  /** India, tenant_admin / operations_manager only; null for everyone else. */
+  fyPrefixReminder: FyPrefixReminder | null;
 };
 
 export async function getWorkspaceSettings(): Promise<WorkspaceSettings> {
   return withTenant(async (tx) => {
-    const tenants = await tx.execute<TenantRow>(sql`select ${TENANT_COLUMNS} from public.tenants`);
+    const tenants = await tx.execute<TenantRow & FySeriesRow>(sql`select ${TENANT_COLUMNS}, ${FY_SERIES_COLUMN} from public.tenants`);
     const tenant = tenants[0];
     if (!tenant) throw new Error("Tenant row not visible in verified context");
     const tax = await tx.execute<{
@@ -245,6 +263,7 @@ export async function getWorkspaceSettings(): Promise<WorkspaceSettings> {
     const t = tax[0];
     return {
       tenant: mapTenant(tenant),
+      fyPrefixReminder: fyReminder(tenant),
       taxProfile: t
         ? {
             name: t.name,

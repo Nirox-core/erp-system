@@ -1,6 +1,6 @@
 /**
- * Accounting exports (pure, node-testable): GSTR-1 (B2B / B2CL / B2CS / CDNR / CDNUR / HSN) and a
- * sales register in generic, Tally, Zoho Books, Xero and QuickBooks column layouts.
+ * Accounting exports (pure, node-testable): GSTR-1 (B2B / B2CL / B2CS / CDNR / CDNUR / table 8 nil-rated,
+ * exempt and non-GST / table 12 HSN for B2B and B2C / table 13 documents issued) and a sales register in generic, Tally, Zoho Books, Xero and QuickBooks column layouts.
  *
  * Formula-injection safe: every text cell goes through csvCell; numeric cells must match a strict
  * NUMERIC pattern. Money sums use BigInt (scale 4), never JS floats. GSTR-1 sections only include
@@ -11,6 +11,8 @@
 import { csvCell } from "../audit/csv.ts";
 import { divRound, formatUnits, parseUnits, sumUnits } from "../money/decimal.ts";
 import type { ExportKind } from "./kinds.ts";
+
+export type TaxCategory = "taxable" | "nil_rated" | "exempt" | "non_gst";
 
 export type ExportLine = {
   description: string;
@@ -24,6 +26,8 @@ export type ExportLine = {
   taxRate: string;
   taxAmount: string;
   lineTotal: string;
+  /** IN_GST documents (app.gst_tax_category); null elsewhere. */
+  taxCategory: TaxCategory | null;
   components: { code: string; rate: string; amount: string }[];
 };
 
@@ -54,6 +58,16 @@ export type ExportDocument = {
   /** Credit notes: grand total of the invoice they credit (same currency), which decides B2CL. */
   againstTotal: string | null;
   lines: ExportLine[];
+};
+
+/** GSTR-1 table 13: one ERP number series in the period (never marketplace numbers). */
+export type IssuedSeries = {
+  nature: "invoice" | "credit_note" | "delivery_challan";
+  prefix: string;
+  fromNumber: string;
+  toNumber: string;
+  total: number;
+  cancelled: number;
 };
 
 export type AccountingFormat = "generic" | "tally" | "zoho_books" | "xero" | "quickbooks";
@@ -122,7 +136,9 @@ export function gstPlaceOfSupply(code: string | null): string {
 
 const GSTIN = /^[0-9]{2}[A-Z0-9]{10}[0-9A-Z]Z[0-9A-Z]$/;
 
-const UQC: Record<string, string> = {
+export const isGstin = (value: string | null | undefined): boolean => !!value && GSTIN.test(value.trim().toUpperCase());
+
+export const UQC: Record<string, string> = {
   ea: "NOS-NUMBERS",
   nos: "NOS-NUMBERS",
   pcs: "PCS-PIECES",
@@ -181,16 +197,27 @@ type Section = "b2b" | "export" | "b2cl" | "b2cs";
 
 /** GSTR-1 section of an invoice, or of the invoice a credit note credits. */
 function sectionOf(d: GstDocument): Section {
-  if (d.buyerTaxId && GSTIN.test(d.buyerTaxId.trim().toUpperCase())) return "b2b";
+  if (isGstin(d.buyerTaxId)) return "b2b";
   if (d.supplyType === "export") return "export";
   const invoiceTotal = parseUnits(d.againstTotal ?? d.grandTotal) * d.rate;
   return d.supplyType === "inter_state" && invoiceTotal > B2CL_THRESHOLD * RATE_ONE ? "b2cl" : "b2cs";
 }
 
-/** Taxable value in INR (14 decimals) per tax rate. */
+/**
+ * Table 8 kind of a line, or null for a taxable one. Zero-rated exports and reverse charge are taxable supplies at 0% here,
+ * so they stay in their own sections.
+ */
+function untaxedKind(d: ExportDocument, l: ExportLine): Exclude<TaxCategory, "taxable"> | null {
+  if (d.supplyType === "export" || parseUnits(l.taxRate) !== BigInt(0)) return null;
+  if (l.taxCategory) return l.taxCategory === "taxable" ? null : l.taxCategory;
+  return d.reverseCharge ? null : "nil_rated";
+}
+
+/** Taxable value in INR (14 decimals) per tax rate. Nil-rated, exempt and non-GST lines are reported in table 8 only. */
 function byRate(d: GstDocument): Map<string, bigint> {
   const map = new Map<string, bigint>();
   for (const l of d.lines) {
+    if (untaxedKind(d, l)) continue;
     const rate = formatUnits(parseUnits(l.taxRate));
     map.set(rate, (map.get(rate) ?? BigInt(0)) + parseUnits(l.taxableValue) * d.rate);
   }
@@ -296,8 +323,50 @@ export function gstr1Cdnur(docs: readonly ExportDocument[]): string {
   return toCsv(header, rows);
 }
 
-/** HSN summary of all GST supplies in the period, net of credit notes. */
-export function gstr1Hsn(docs: readonly ExportDocument[]): string {
+/** Table 8: nil-rated, exempt and non-GST supplies by buyer and state, net of credit notes. Always the four official rows. */
+export function gstr1Nil(docs: readonly ExportDocument[]): string {
+  const header = ["Description", "Nil Rated Supplies", "Exempted(other than nil rated/non GST supply)", "Non-GST Supplies"];
+  const buckets = [
+    ["Inter-State supplies to registered persons", "inter:b2b"],
+    ["Intra-State supplies to registered persons", "intra:b2b"],
+    ["Inter-State supplies to unregistered persons", "inter:b2c"],
+    ["Intra-State supplies to unregistered persons", "intra:b2c"],
+  ] as const;
+  const sums = new Map<string, bigint>();
+  for (const d of [...gstDocuments(docs, "invoice"), ...gstDocuments(docs, "credit_note")]) {
+    const bucket = `${d.supplyType === "inter_state" ? "inter" : "intra"}:${sectionOf(d) === "b2b" ? "b2b" : "b2c"}`;
+    for (const l of d.lines) {
+      const kind = untaxedKind(d, l);
+      if (!kind) continue;
+      const value = parseUnits(l.taxableValue) * d.rate;
+      sums.set(`${bucket}:${kind}`, (sums.get(`${bucket}:${kind}`) ?? BigInt(0)) + (d.docType === "credit_note" ? -value : value));
+    }
+  }
+  const cell = (key: string) => inr2(sums.get(key) ?? BigInt(0));
+  return toCsv(header, buckets.map(([label, key]) => [t(label), cell(`${key}:nil_rated`), cell(`${key}:exempt`), cell(`${key}:non_gst`)]));
+}
+
+const DOCUMENT_NATURE: Record<IssuedSeries["nature"], string> = {
+  invoice: "Invoices for outward supply",
+  credit_note: "Credit Note",
+  delivery_challan: "Delivery Challan in cases other than by way of supply (excluding at S no. 9 to 11)",
+};
+
+/** Table 13: documents issued per ERP number series. */
+export function gstr1Docs(series: readonly IssuedSeries[]): string {
+  const header = ["Nature of Document", "Series Prefix", "Sr. No. From", "Sr. No. To", "Total Number", "Cancelled", "Net Issued"];
+  const order: IssuedSeries["nature"][] = ["invoice", "credit_note", "delivery_challan"];
+  const rows = [...series]
+    .sort((a, b) => order.indexOf(a.nature) - order.indexOf(b.nature) || (a.prefix < b.prefix ? -1 : a.prefix > b.prefix ? 1 : 0))
+    .map((s) => [
+      t(DOCUMENT_NATURE[s.nature]), t(s.prefix), t(s.fromNumber), t(s.toNumber), n(String(s.total)), n(String(s.cancelled)),
+      n(String(s.total - s.cancelled)),
+    ]);
+  return toCsv(header, rows);
+}
+
+/** Table 12 HSN summary, net of credit notes: "b2b" = GST-registered buyers (12A), "b2c" = everyone else (12B). */
+export function gstr1Hsn(docs: readonly ExportDocument[], buyers: "b2b" | "b2c"): string {
   const header = [
     "HSN", "Description", "UQC", "Total Quantity", "Total Value", "Rate", "Taxable Value", "Integrated Tax Amount",
     "Central Tax Amount", "State/UT Tax Amount", "Cess Amount",
@@ -305,6 +374,7 @@ export function gstr1Hsn(docs: readonly ExportDocument[]): string {
   type Row = { hsn: string; desc: string; uqc: string; rate: string; qty: bigint; value: bigint; taxable: bigint; igst: bigint; cgst: bigint; sgst: bigint };
   const agg = new Map<string, Row>();
   for (const d of [...gstDocuments(docs, "invoice"), ...gstDocuments(docs, "credit_note")]) {
+    if ((sectionOf(d) === "b2b") !== (buyers === "b2b")) continue;
     const sign = d.docType === "credit_note" ? BigInt(-1) : BigInt(1);
     const inr = (value: string) => sign * parseUnits(value) * d.rate;
     for (const l of d.lines) {
@@ -326,7 +396,9 @@ export function gstr1Hsn(docs: readonly ExportDocument[]): string {
     }
   }
   const rows = [...agg.values()]
-    .sort((a, b) => (a.hsn === b.hsn ? Number(parseUnits(a.rate) - parseUnits(b.rate)) : a.hsn < b.hsn ? -1 : 1))
+    .sort((a, b) =>
+      a.hsn !== b.hsn ? (a.hsn < b.hsn ? -1 : 1) : Number(parseUnits(a.rate) - parseUnits(b.rate)) || (a.uqc < b.uqc ? -1 : 1)
+    )
     .map((r) => [
       t(r.hsn), t(r.desc.slice(0, 30)), t(r.uqc), n(r.qty), inr2(r.value), n(r.rate), inr2(r.taxable), inr2(r.igst),
       inr2(r.cgst), inr2(r.sgst), n("0.00"),
@@ -439,7 +511,8 @@ export function salesRegister(docs: readonly ExportDocument[], format: Accountin
   }
 }
 
-export function buildAccountingExport(kind: ExportKind, format: AccountingFormat, docs: readonly ExportDocument[]): string {
+/** `gstr1_docs` is built from number series, not documents: see gstr1Docs. */
+export function buildAccountingExport(kind: Exclude<ExportKind, "gstr1_docs">, format: AccountingFormat, docs: readonly ExportDocument[]): string {
   switch (kind) {
     case "gstr1_b2b":
       return gstr1B2b(docs);
@@ -451,8 +524,12 @@ export function buildAccountingExport(kind: ExportKind, format: AccountingFormat
       return gstr1Cdnr(docs);
     case "gstr1_cdnur":
       return gstr1Cdnur(docs);
-    case "gstr1_hsn":
-      return gstr1Hsn(docs);
+    case "gstr1_nil":
+      return gstr1Nil(docs);
+    case "gstr1_hsn_b2b":
+      return gstr1Hsn(docs, "b2b");
+    case "gstr1_hsn_b2c":
+      return gstr1Hsn(docs, "b2c");
     default:
       return salesRegister(docs, format);
   }

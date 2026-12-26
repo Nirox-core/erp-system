@@ -13,7 +13,11 @@ export const TAX_CODE_PATTERN = /^[A-Za-z0-9._ -]{1,40}$/;
 /** At most 2 decimals, so an Indian rate always splits evenly into CGST + SGST at 4 decimals. */
 const RATE_PATTERN = /^\d{1,3}(\.\d{1,2})?$/;
 
-export type TaxCodeRate = { code: string; rate: string };
+/** What a 0% code stands for in GSTR-1 table 8 (tax_profiles.config.rate_categories, read by app.gst_tax_category). */
+export const ZERO_RATE_CATEGORIES = ["nil_rated", "exempt", "non_gst"] as const;
+export type ZeroRateCategory = (typeof ZERO_RATE_CATEGORIES)[number];
+
+export type TaxCodeRate = { code: string; rate: string; category?: ZeroRateCategory };
 
 /** Common current GST slabs, offered as a starting point only (never saved without the admin). */
 export const INDIA_STARTER: { defaultRate: string; codes: readonly TaxCodeRate[] } = {
@@ -43,6 +47,8 @@ export const taxRatesUpdateSchema = z.object({
       z.object({
         code: z.string().trim().min(1, "code_required").regex(TAX_CODE_PATTERN, "code_invalid"),
         rate: rateSchema,
+        /** Only for 0% codes. Left out = keep what is saved (nil-rated when nothing is). */
+        category: z.enum(ZERO_RATE_CATEGORIES).optional(),
       })
     )
     .max(MAX_TAX_CODES, "too_many_codes")
@@ -52,6 +58,7 @@ export const taxRatesUpdateSchema = z.object({
         const key = normalizeTaxCode(row.code);
         if (key && seen.has(key)) ctx.addIssue({ code: "custom", path: [index, "code"], message: "code_duplicate" });
         seen.add(key);
+        if (row.category && row.rate !== "0") ctx.addIssue({ code: "custom", path: [index, "category"], message: "category_needs_zero_rate" });
       });
     }),
 });
@@ -71,10 +78,36 @@ const rateText = (value: unknown): string | null =>
 export function readTaxRates(config: Record<string, unknown> | null): { defaultRate: string | null; codes: TaxCodeRate[] } {
   const rates = config?.rates;
   const entries = rates && typeof rates === "object" && !Array.isArray(rates) ? Object.entries(rates) : [];
+  const categories = zeroRateCategories(config);
   return {
     defaultRate: rateText(config?.default_rate),
-    codes: entries.map(([code, rate]) => ({ code, rate: rateText(rate) ?? "" })),
+    codes: entries.map(([code, rate]) => {
+      const category = categories.get(normalizeTaxCode(code));
+      return { code, rate: rateText(rate) ?? "", ...(category ? { category } : {}) };
+    }),
   };
+}
+
+function zeroRateCategories(config: Record<string, unknown> | null): Map<string, ZeroRateCategory> {
+  const stored = config?.rate_categories;
+  const entries = stored && typeof stored === "object" && !Array.isArray(stored) ? Object.entries(stored) : [];
+  return new Map(
+    entries.flatMap(([code, value]) => {
+      const category = ZERO_RATE_CATEGORIES.find((c) => c === value);
+      return category ? [[normalizeTaxCode(code), category] as const] : [];
+    })
+  );
+}
+
+/** `rate_categories` to store: what the form says, else what was saved for the same code while its rate stays 0. */
+export function mergeRateCategories(before: readonly TaxCodeRate[], after: readonly TaxCodeRate[]): Record<string, ZeroRateCategory> {
+  const saved = new Map(before.map((r) => [normalizeTaxCode(r.code), r.category]));
+  return Object.fromEntries(
+    after.flatMap((r) => {
+      const category = r.rate === "0" ? r.category ?? saved.get(normalizeTaxCode(r.code)) : undefined;
+      return category ? [[r.code, category] as const] : [];
+    })
+  );
 }
 
 /** What product screens need to show a code with its rate. */

@@ -80,6 +80,7 @@ export type AppErrorCode =
   | "auth_unavailable"
   | "mfa_required"
   | "mfa_enforced"
+  | "india_only"
   | "mfa_state_changed"
   | "invalid_code"
   | "invalid_password"
@@ -158,6 +159,7 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM095: "email_not_confirmed",
   OM096: "mfa_required",
   OM097: "mfa_enforced",
+  OM098: "india_only",
   "23505": "duplicate",
   "40001": "conflict",
   "40P01": "conflict",

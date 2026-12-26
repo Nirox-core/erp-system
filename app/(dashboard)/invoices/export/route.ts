@@ -1,9 +1,9 @@
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
 import { withSessionTenant } from "@/lib/db/pool";
-import { ExportTooLargeError, loadExportDocuments, loadTenantCountry } from "@/lib/documents/queries";
+import { ExportTooLargeError, loadExportDocuments, loadIssuedSeries, loadTenantCountry } from "@/lib/documents/queries";
 import { guardRoute, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
-import { buildAccountingExport, GstCurrencyError } from "@/lib/exports/accounting";
+import { buildAccountingExport, GstCurrencyError, gstr1Docs } from "@/lib/exports/accounting";
 import { exportKindsFor } from "@/lib/exports/kinds";
 import { accountingExportSchema } from "@/lib/orders/schemas";
 
@@ -13,7 +13,8 @@ export const dynamic = "force-dynamic";
  * Accounting CSV: GSTR-1 sections or the sales register (generic / Tally / Zoho / Xero /
  * QuickBooks). invoices.export = tenant_admin / operations_manager only. Range <= 366 days and
  * <= 5000 documents; GSTR-1 only for workspaces in India (the country comes from the tenant row, never
- * the request); the read and its export.csv action log share one transaction.
+ * the request); the read and its export.csv action log share one transaction. `x-documents-without-tax-lines` counts the
+ * marketplace documents of the period that are missing from the file because the channel sent no usable tax lines.
  */
 export async function GET(request: Request): Promise<Response> {
   const guard = await guardRoute("invoices.export", "invoices.export.csv");
@@ -24,27 +25,39 @@ export async function GET(request: Request): Promise<Response> {
   const { session } = guard;
 
   try {
-    const csv = await withSessionTenant(session, async (tx) => {
+    const result = await withSessionTenant(session, async (tx) => {
       if (!exportKindsFor(await loadTenantCountry(tx)).includes(v.kind)) return null;
-      const docs = await loadExportDocuments(tx, v.from, v.to);
-      const body = buildAccountingExport(v.kind, v.format, docs);
+      let body: string;
+      let documents: number;
+      let withoutTaxLines = 0;
+      if (v.kind === "gstr1_docs") {
+        const series = await loadIssuedSeries(tx, v.from, v.to);
+        body = gstr1Docs(series);
+        documents = series.reduce((sum, s) => sum + s.total, 0);
+      } else {
+        const docs = await loadExportDocuments(tx, v.from, v.to);
+        body = buildAccountingExport(v.kind, v.format, docs);
+        documents = docs.length;
+        withoutTaxLines = docs.filter((d) => d.source === "marketplace" && d.lines.length === 0).length;
+      }
       await logAction(tx, {
         action: AUDIT_ACTIONS.exportCsv,
         entityType: "invoice",
         summary: `Exported ${v.kind}${v.kind === "register" ? ` (${v.format})` : ""} ${v.from}..${v.to}`,
         status: "success",
-        metadata: { kind: v.kind, format: v.format, from: v.from, to: v.to, documents: docs.length },
+        metadata: { kind: v.kind, format: v.format, from: v.from, to: v.to, documents, without_tax_lines: withoutTaxLines },
       });
-      return body;
+      return { body, withoutTaxLines };
     });
-    if (csv === null) return textResponse(403, "GSTR-1 exports are only available to workspaces in India");
+    if (result === null) return textResponse(403, "GSTR-1 exports are only available to workspaces in India");
     const filename = `${v.kind}${v.kind === "register" ? `-${v.format}` : ""}-${v.from}-${v.to}.csv`;
-    return new Response(csv, {
+    return new Response(result.body, {
       headers: {
         ...NO_STORE,
         "content-type": "text/csv; charset=utf-8",
         "content-disposition": `attachment; filename="${filename}"`,
         "x-audit-action": AUDIT_ACTIONS.exportCsv,
+        "x-documents-without-tax-lines": String(result.withoutTaxLines),
       },
     });
   } catch (err) {

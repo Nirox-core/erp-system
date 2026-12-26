@@ -9,6 +9,7 @@ import { can, type Permission } from "@/lib/auth/rbac";
 import { NoTenantSessionError, withTenant, type DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { loadOversoldStores } from "@/lib/marketplace/store-queries";
+import { TRANSPORT_MODES, VEHICLE_TYPES } from "@/lib/tax/eway-bill";
 import { isMembershipRole, type MembershipRole } from "@/types";
 
 import {
@@ -18,6 +19,8 @@ import {
   type CreditNoteDto,
   type CreditNoteListItem,
   type DocumentSeriesDto,
+  type EwayBillDetailsDto,
+  type OrderEwayBillDto,
   type ExchangeRateDto,
   type InvoiceDetail,
   type InvoiceItemDto,
@@ -600,6 +603,9 @@ type InvoiceDetailRow = InvoiceRow & {
   tax_breakdown: unknown;
   irn: string | null;
   eway_bill_no: string | null;
+  eway: unknown;
+  tax_lines_status: "none" | "verified" | "rejected" | null;
+  tax_lines_error: string | null;
   credit_terms: string | null;
   notes: string | null;
   void_reason: string | null;
@@ -626,6 +632,46 @@ function party(value: unknown): PartyDto {
   };
 }
 
+/** app.eway_details_json -> DTO. */
+function ewayDetails(value: unknown): EwayBillDetailsDto {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const s = (k: string) => (typeof v[k] === "string" ? (v[k] as string) : null);
+  return {
+    transportMode: TRANSPORT_MODES.find((m) => m === v.transport_mode) ?? null,
+    distanceKm: typeof v.distance_km === "number" ? v.distance_km : null,
+    vehicleNumber: s("vehicle_number"),
+    vehicleType: VEHICLE_TYPES.find((m) => m === v.vehicle_type) ?? null,
+    transporterId: s("transporter_id"),
+    transporterName: s("transporter_name"),
+    transporterDocNo: s("transporter_doc_no"),
+    transporterDocDate: s("transporter_doc_date"),
+    ewayBillNo: s("eway_bill_no"),
+    ewayBillGeneratedAt: s("eway_bill_generated_at"),
+  };
+}
+
+/** Live invoices / challans of one order with their transport details, for whoever dispatches it (India only). */
+export async function listOrderEwayBills(orderId: string): Promise<OrderEwayBillDto[]> {
+  return withOrdersRead("invoices.eway", async (tx) => {
+    const country = await tx.execute<{ country_code: string }>(sql`select country_code from public.tenants where id = app.current_tenant_id()`);
+    if (country[0]?.country_code !== "IN") return [];
+    const rows = await tx.execute<{
+      invoice_id: string;
+      invoice_number: string;
+      invoice_type: OrderEwayBillDto["invoiceType"];
+      required: boolean | null;
+      details: unknown;
+    }>(sql`select * from app.rpc_order_eway_bills(${orderId}::uuid)`);
+    return rows.map((r) => ({
+      invoiceId: r.invoice_id,
+      invoiceNumber: r.invoice_number,
+      invoiceType: r.invoice_type,
+      required: r.required,
+      details: ewayDetails(r.details),
+    }));
+  });
+}
+
 function breakdown(value: unknown): InvoiceDetail["taxBreakdown"] {
   if (!Array.isArray(value)) return [];
   return value
@@ -648,7 +694,11 @@ export async function loadInvoiceDetail(tx: DbTx, invoiceId: string): Promise<In
       i.tax_total::text as tax_total, i.discount_total::text as discount_total,
       i.rounding_adjustment::text as rounding_adjustment, i.base_currency::text as base_currency,
       i.exchange_rate::text as exchange_rate, i.base_grand_total::text as base_grand_total, i.tax_breakdown,
-      i.irn, i.eway_bill_no, i.credit_terms, i.notes, i.void_reason, i.voided_at
+      i.irn, i.eway_bill_no, i.tax_lines_status, i.tax_lines_error,
+      jsonb_build_object('transport_mode', i.transport_mode, 'distance_km', i.distance_km, 'vehicle_number', i.vehicle_number,
+        'vehicle_type', i.vehicle_type, 'transporter_id', i.transporter_id, 'transporter_name', i.transporter_name,
+        'transporter_doc_no', i.transporter_doc_no, 'transporter_doc_date', i.transporter_doc_date,
+        'eway_bill_no', i.eway_bill_no, 'eway_bill_generated_at', i.eway_bill_generated_at) as eway, i.credit_terms, i.notes, i.void_reason, i.voided_at
     from public.invoices i
     where i.id = ${invoiceId}::uuid and i.deleted_at is null
   `);
@@ -719,6 +769,9 @@ export async function loadInvoiceDetail(tx: DbTx, invoiceId: string): Promise<In
     taxBreakdown: breakdown(r.tax_breakdown),
     irn: r.irn,
     ewayBillNo: r.eway_bill_no,
+    eway: ewayDetails(r.eway),
+    taxLinesStatus: r.tax_lines_status,
+    taxLinesError: r.tax_lines_error,
     creditTerms: r.credit_terms,
     notes: r.notes,
     voidReason: r.void_reason,
@@ -1039,11 +1092,27 @@ export async function openSessionCurrency(tx: DbTx, registerId: string): Promise
 
 export async function listDocumentSeries(): Promise<DocumentSeriesDto[]> {
   return withOrdersRead("invoices.manage", async (tx) => {
-    const rows = await tx.execute<{ series_key: string; prefix: string; padding: number; next_number: string }>(sql`
-      select series_key, prefix, padding, next_number::text as next_number
+    const rows = await tx.execute<{
+      series_key: string;
+      prefix: string;
+      padding: number;
+      next_number: string;
+      fiscal_year_label: string | null;
+      pending_prefix: string | null;
+      pending_prefix_from: DbTimestamp | null;
+    }>(sql`
+      select series_key, prefix, padding, next_number::text as next_number, fiscal_year_label, pending_prefix, pending_prefix_from
       from public.invoice_number_series where series_key is not null order by series_key
     `);
-    return rows.map((r) => ({ seriesKey: r.series_key, prefix: r.prefix, padding: r.padding, nextNumber: r.next_number }));
+    return rows.map((r) => ({
+      seriesKey: r.series_key,
+      prefix: r.prefix,
+      padding: r.padding,
+      nextNumber: r.next_number,
+      fiscalYear: r.fiscal_year_label,
+      pendingPrefix: r.pending_prefix,
+      pendingFrom: toIso(r.pending_prefix_from),
+    }));
   });
 }
 

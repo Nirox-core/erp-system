@@ -9,14 +9,18 @@ import type { z } from "zod";
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction } from "@/lib/auth/guards";
+import { PERMISSIONS } from "@/lib/auth/rbac";
 import { CATALOG_WRITERS, invalidInput, requireRoleLocked } from "@/lib/catalog/action-helpers";
 import { withTenant } from "@/lib/db";
 import type { ActionResultWith } from "@/lib/db/errors";
+import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { ordersFailure } from "@/lib/orders/action-helpers";
 import {
   creditNoteSchema,
   documentSeriesSchema,
+  ewayBillDetailsSchema,
   exchangeRateSchema,
+  fiscalYearPrefixesSchema,
   invoiceIssueSchema,
   invoiceVoidSchema,
   paymentRecordSchema,
@@ -260,6 +264,93 @@ export async function setDocumentSeriesAction(
     return { ok: true, data: { seriesKey: v.seriesKey } };
   } catch (err) {
     return ordersFailure(err, "invoices-series");
+  }
+}
+
+/**
+ * 1 April: confirms (or changes) the prefixes of the invoice and credit-note series for one Indian financial year, which
+ * clears the reminder. A change made before 1 April waits for the first document of the new year.
+ */
+export async function confirmFiscalYearPrefixesAction(
+  input: z.input<typeof fiscalYearPrefixesSchema>
+): Promise<ActionResultWith<{ fiscalYear: string; series: { seriesKey: string; prefix: string; effectiveFrom: string | null }[] }>> {
+  const guard = await guardTenantAction("invoices.fy_confirm", "invoices.series.fy_confirm");
+  if (!guard.ok) return guard.failure;
+  const parsed = fiscalYearPrefixesSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  try {
+    const series = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, CATALOG_WRITERS);
+      const payload = v.series.map((s) => ({ series_key: s.seriesKey, prefix: s.prefix }));
+      const rows = await tx.execute<{ series_key: string; old_prefix: string; new_prefix: string; effective_from: DbTimestamp | null }>(sql`
+        select * from app.rpc_fy_prefixes_confirm(${v.fiscalYear}, ${JSON.stringify(payload)}::jsonb)
+      `);
+      await logAction(tx, {
+        action: AUDIT_ACTIONS.documentSeriesFyConfirmed,
+        entityType: "document_series",
+        entityId: v.fiscalYear,
+        summary: `Prefixes confirmed for ${v.fiscalYear}`,
+        before: Object.fromEntries(rows.map((r) => [r.series_key, r.old_prefix])),
+        after: Object.fromEntries(rows.map((r) => [r.series_key, r.new_prefix])),
+        metadata: { fiscal_year: v.fiscalYear, effective_from: toIso(rows[0]?.effective_from ?? null) },
+      });
+      return rows.map((r) => ({ seriesKey: r.series_key, prefix: r.new_prefix, effectiveFrom: toIso(r.effective_from) }));
+    });
+    revalidateInvoices();
+    revalidatePath("/settings");
+    return { ok: true, data: { fiscalYear: v.fiscalYear, series } };
+  } catch (err) {
+    return ordersFailure(err, "invoices-fy-confirm");
+  }
+}
+
+/**
+ * Saves every e-way bill transport field of one invoice or challan. Open to warehouse_staff, who cannot read invoices: the
+ * RPC returns transport fields only, never an amount.
+ */
+export async function updateEwayBillDetailsAction(
+  input: z.input<typeof ewayBillDetailsSchema>
+): Promise<ActionResultWith<{ invoiceId: string }>> {
+  const guard = await guardTenantAction("invoices.eway", "invoices.eway.update");
+  if (!guard.ok) return guard.failure;
+  const parsed = ewayBillDetailsSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  try {
+    await withTenant(async (tx) => {
+      await requireRoleLocked(tx, PERMISSIONS["invoices.eway"]);
+      const details = {
+        transport_mode: v.transportMode,
+        distance_km: v.distanceKm,
+        vehicle_number: v.vehicleNumber,
+        vehicle_type: v.vehicleType,
+        transporter_id: v.transporterId,
+        transporter_name: v.transporterName,
+        transporter_doc_no: v.transporterDocNo,
+        transporter_doc_date: v.transporterDocDate,
+        eway_bill_no: v.ewayBillNo,
+        eway_bill_generated_at: v.ewayBillGeneratedAt,
+      };
+      const rows = await tx.execute<{ invoice_number: string; before: Record<string, unknown>; after: Record<string, unknown> }>(sql`
+        select * from app.rpc_eway_bill_details_set(${v.invoiceId}::uuid, ${JSON.stringify(details)}::jsonb)
+      `);
+      const row = rows[0];
+      if (!row) throw new Error("rpc_eway_bill_details_set returned no row");
+      await logAction(tx, {
+        action: AUDIT_ACTIONS.ewayBillUpdated,
+        entityType: "invoice",
+        entityId: v.invoiceId,
+        summary: `E-way bill details of ${row.invoice_number} saved`,
+        before: row.before,
+        after: row.after,
+      });
+    });
+    revalidatePath("/invoices");
+    revalidatePath("/orders");
+    return { ok: true, data: { invoiceId: v.invoiceId } };
+  } catch (err) {
+    return ordersFailure(err, "invoices-eway");
   }
 }
 

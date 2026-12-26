@@ -158,6 +158,61 @@ export type ChannelOrder = {
 /** @deprecated Phase 4 name; Phase 5A returns full orders. */
 export type ChannelOrderSummary = ChannelOrder;
 
+/**
+ * GST the channel charged, as printed on its document. Verified again by app.marketplace_tax_lines: lines that do not add
+ * up are not stored and the document stays out of GSTR-1.
+ */
+export type ChannelDocumentTax = {
+  regime: "IN_GST";
+  supplyType: "intra_state" | "inter_state" | "export";
+  /** GST state code of the place of supply; null for exports. */
+  placeOfSupply: string | null;
+  sellerGstin: string | null;
+  /** Seller's state code when the document shows no seller GSTIN. */
+  sellerState: string | null;
+  buyerGstin: string | null;
+  /** Business buyers only. */
+  buyerName: string | null;
+};
+
+export type ChannelDocumentLine = {
+  externalLineId: string | null;
+  externalSku: string | null;
+  description: string;
+  hsnSac: string | null;
+  uom: string | null;
+  quantity: string;
+  unitPrice: string;
+  discount: string;
+  taxableValue: string;
+  /** Total GST percentage ("18"), whatever the split. */
+  taxRate: string;
+  taxCategory: "taxable" | "nil_rated" | "exempt" | "non_gst";
+  cgstAmount: string;
+  sgstAmount: string;
+  igstAmount: string;
+  lineTotal: string;
+};
+
+/** The mock order a sandbox document belongs to. Never set for a live connection. */
+export type SandboxOrder = {
+  externalOrderId: string;
+  currency: string;
+  shipRegion: string | null;
+  sellerState: string | null;
+  lines: {
+    externalLineId: string | null;
+    externalSku: string | null;
+    name: string;
+    hsnSac: string | null;
+    uom: string;
+    quantity: string;
+    unitPrice: string;
+    taxRate: string;
+    lineTotal: string;
+  }[];
+};
+
 export type ChannelDocument = {
   externalId: string;
   externalOrderId: string;
@@ -173,6 +228,9 @@ export type ChannelDocument = {
   /** Credit notes: the marketplace invoice they reverse. */
   invoiceExternalId?: string | null;
   reason?: string | null;
+  /** Line-level tax, when the channel provides it. Both or neither. */
+  tax?: ChannelDocumentTax;
+  lines?: ChannelDocumentLine[];
   /** PDF bytes (stored by the worker in the private marketplace-invoices bucket). */
   pdf: Uint8Array | null;
 };
@@ -205,8 +263,8 @@ export interface MarketplaceAdapter {
   >;
   updateFulfillment(input: FulfillmentUpdate): Promise<AdapterResult<{ accepted: boolean }>>;
   fetchShippingLabel(input: { externalOrderId: string; format: "thermal_4x6" | "a4" }): Promise<AdapterResult<ChannelLabel>>;
-  fetchInvoices(input: { externalOrderIds: string[] }): Promise<AdapterResult<ChannelDocument[]>>;
-  fetchCreditNotes(input: { externalOrderIds: string[] }): Promise<AdapterResult<ChannelDocument[]>>;
+  fetchInvoices(input: { externalOrderIds: string[]; sandboxOrder?: SandboxOrder | null }): Promise<AdapterResult<ChannelDocument[]>>;
+  fetchCreditNotes(input: { externalOrderIds: string[]; sandboxOrder?: SandboxOrder | null }): Promise<AdapterResult<ChannelDocument[]>>;
   handleWebhook(input: WebhookEnvelope): Promise<AdapterResult<WebhookEvent[]>>;
 }
 

@@ -4,8 +4,9 @@ import { sql, type SQL } from "drizzle-orm";
 
 import type { DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
-import type { ExportDocument, ExportLine } from "@/lib/exports/accounting";
+import { isGstin, type ExportDocument, type ExportLine, type IssuedSeries, type TaxCategory } from "@/lib/exports/accounting";
 import { formatAddress, fromDbAddress } from "@/lib/orders/dto";
+import { gstStateCode, type EwayAddress, type EwayDocument } from "@/lib/tax/eway-bill";
 
 import type { CreditNoteLine, SellerHeader } from "./render";
 
@@ -137,6 +138,7 @@ type LineRow = {
   tax_amount: string;
   line_total: string;
   tax_components: unknown;
+  tax_category: TaxCategory | null;
 };
 
 function components(value: unknown): ExportLine["components"] {
@@ -149,7 +151,16 @@ function components(value: unknown): ExportLine["components"] {
 export const EXPORT_MAX_DOCUMENTS = 5000;
 
 /**
- * Invoices (issued in range, not soft-deleted) plus credit notes issued in range, with lines.
+ * True when a marketplace document's order also has a live ERP tax invoice, whatever its date. The ERP invoice is then the
+ * sale, and the marketplace invoice and its credit notes are left out, so no order is counted twice.
+ */
+const hasErpInvoice = (orderId: SQL) => sql`exists (
+  select 1 from public.invoices e where e.order_id = ${orderId} and e.source = 'erp' and e.invoice_type = 'tax_invoice'
+    and e.status not in ('draft', 'void') and e.deleted_at is null)`;
+
+/**
+ * Invoices (issued in range, not soft-deleted) plus credit notes issued in range, with lines. Marketplace documents have
+ * lines only when the channel's tax data was verified on ingestion; the others come back with none and reach no export.
  * Throws ExportTooLargeError above EXPORT_MAX_DOCUMENTS (the route answers 413, nothing logged as success).
  */
 export async function loadExportDocuments(tx: DbTx, from: string, to: string): Promise<ExportDocument[]> {
@@ -167,14 +178,19 @@ export async function loadExportDocuments(tx: DbTx, from: string, to: string): P
         i.base_grand_total::text as base_grand_total, null::text as against_number, null::text as against_total
       from public.invoices i
       where i.deleted_at is null and i.status <> 'draft' and ${range(sql`coalesce(i.issued_at, i.created_at)`)}
+        and not (i.source = 'marketplace' and ${hasErpInvoice(sql`i.order_id`)})
       union all
       select c.id, 'credit_note', c.credit_number, 'credit_note', ${local(sql`coalesce(c.issued_at, c.created_at)`)}::date::text, null,
-        c.status, c.source, i.channel, i.buyer->>'name', i.buyer->>'tax_id', i.place_of_supply, i.supply_type,
-        i.reverse_charge, i.tax_regime, c.currency::text, c.base_currency::text, c.exchange_rate::text, c.subtotal::text, c.tax_total::text,
+        c.status, c.source, coalesce(i.channel, cc.channel), coalesce(c.buyer_name, i.buyer->>'name'), coalesce(c.buyer_tax_id, i.buyer->>'tax_id'),
+        coalesce(c.place_of_supply, i.place_of_supply), coalesce(c.supply_type, i.supply_type),
+        coalesce(i.reverse_charge, false), coalesce(c.tax_regime, i.tax_regime), c.currency::text, c.base_currency::text, c.exchange_rate::text, c.subtotal::text, c.tax_total::text,
         c.amount::text, c.base_amount::text, i.invoice_number, i.grand_total::text
       from public.credit_notes c
-      join public.invoices i on i.id = c.invoice_id and i.deleted_at is null
+      left join public.invoices i on i.id = c.invoice_id
+      left join public.channel_connections cc on cc.id = c.channel_connection_id
       where ${range(sql`coalesce(c.issued_at, c.created_at)`)}
+        and (i.id is null or (i.deleted_at is null and i.status <> 'void')) and (i.id is not null or c.source = 'marketplace')
+        and not (c.source = 'marketplace' and ${hasErpInvoice(sql`coalesce(c.order_id, i.order_id)`)})
     ) d
     order by d.doc_date, d.number
     limit ${EXPORT_MAX_DOCUMENTS + 1}
@@ -191,7 +207,7 @@ export async function loadExportDocuments(tx: DbTx, from: string, to: string): P
       ...(await tx.execute<LineRow>(sql`
         select invoice_id as doc_id, description, sku, hsn_sac, uom, quantity::text as quantity,
           unit_price::text as unit_price, discount::text as discount, taxable_value::text as taxable_value,
-          tax_rate::text as tax_rate, tax_amount::text as tax_amount, line_total::text as line_total, tax_components
+          tax_rate::text as tax_rate, tax_amount::text as tax_amount, line_total::text as line_total, tax_components, tax_category
         from public.invoice_items where invoice_id in (${list(invoiceIds)}) order by invoice_id, line_no
       `))
     );
@@ -200,13 +216,14 @@ export async function loadExportDocuments(tx: DbTx, from: string, to: string): P
     // Credit-note components are prorated on the credited line (stored on credit_note_items).
     lines.push(
       ...(await tx.execute<LineRow>(sql`
-        select ci.credit_note_id as doc_id, ii.description, ii.sku, ii.hsn_sac, ii.uom, ci.quantity::text as quantity,
-          ii.unit_price::text as unit_price, '0' as discount, ci.taxable_value::text as taxable_value,
-          ii.tax_rate::text as tax_rate, ci.tax_amount::text as tax_amount, ci.line_total::text as line_total,
-          ci.tax_components
+        select ci.credit_note_id as doc_id, coalesce(ci.description, ii.description) as description, coalesce(ci.sku, ii.sku) as sku,
+          coalesce(ci.hsn_sac, ii.hsn_sac) as hsn_sac, coalesce(ci.uom, ii.uom) as uom, ci.quantity::text as quantity,
+          coalesce(ii.unit_price, round(ci.line_total / ci.quantity, 4))::text as unit_price, '0' as discount, ci.taxable_value::text as taxable_value,
+          coalesce(ci.tax_rate, ii.tax_rate)::text as tax_rate, ci.tax_amount::text as tax_amount, ci.line_total::text as line_total,
+          ci.tax_components, coalesce(ci.tax_category, ii.tax_category) as tax_category
         from public.credit_note_items ci
-        join public.invoice_items ii on ii.id = ci.invoice_item_id
-        where ci.credit_note_id in (${list(creditIds)}) order by ci.credit_note_id, ii.line_no
+        left join public.invoice_items ii on ii.id = ci.invoice_item_id
+        where ci.credit_note_id in (${list(creditIds)}) order by ci.credit_note_id, coalesce(ci.line_no, ii.line_no)
       `))
     );
   }
@@ -225,6 +242,7 @@ export async function loadExportDocuments(tx: DbTx, from: string, to: string): P
       taxRate: l.tax_rate,
       taxAmount: l.tax_amount,
       lineTotal: l.line_total,
+      taxCategory: l.tax_category,
       components: components(l.tax_components),
     });
     byDoc.set(l.doc_id, arr);
@@ -255,6 +273,148 @@ export async function loadExportDocuments(tx: DbTx, from: string, to: string): P
     againstTotal: d.against_total,
     lines: byDoc.get(d.id) ?? [],
   }));
+}
+
+/**
+ * GSTR-1 table 13: ERP documents issued in range per number series. Voided and deleted ones count as cancelled, because
+ * their numbers were used. Marketplace documents carry the channel's numbers and never appear here.
+ */
+export async function loadIssuedSeries(tx: DbTx, from: string, to: string): Promise<IssuedSeries[]> {
+  const tz = await loadTenantTimeZone(tx);
+  const inRange = (col: SQL) => sql`(${col} at time zone ${tz}) >= ${from}::date and (${col} at time zone ${tz}) < ${to}::date + 1`;
+  const rows = await tx.execute<{
+    nature: IssuedSeries["nature"];
+    prefix: string;
+    from_number: string;
+    to_number: string;
+    total: number;
+    cancelled: number;
+  }>(sql`
+    select nature, prefix, (array_agg(number order by n))[1] as from_number, (array_agg(number order by n desc))[1] as to_number,
+      count(*)::int as total, count(*) filter (where cancelled)::int as cancelled
+    from (
+      select case i.invoice_type when 'delivery_challan' then 'delivery_challan' else 'invoice' end as nature,
+        coalesce(i.series_prefix, i.invoice_number) as prefix, coalesce(i.series_number, 0) as n, i.invoice_number as number,
+        i.status = 'void' or i.deleted_at is not null as cancelled
+      from public.invoices i
+      where i.source = 'erp' and i.invoice_type in ('tax_invoice', 'delivery_challan') and i.status <> 'draft'
+        and ${inRange(sql`coalesce(i.issued_at, i.created_at)`)}
+      union all
+      select 'credit_note', coalesce(c.series_prefix, c.credit_number), coalesce(c.series_number, 0), c.credit_number, c.status = 'void'
+      from public.credit_notes c where c.source = 'erp' and ${inRange(sql`coalesce(c.issued_at, c.created_at)`)}
+    ) d
+    group by nature, prefix
+  `);
+  return rows.map((r) => ({
+    nature: r.nature,
+    prefix: r.prefix,
+    fromNumber: r.from_number,
+    toNumber: r.to_number,
+    total: r.total,
+    cancelled: r.cancelled,
+  }));
+}
+
+/** Everything the e-way bill of one invoice or challan needs (RLS-scoped); null when it is not visible. */
+export async function loadEwayDocument(tx: DbTx, invoiceId: string): Promise<EwayDocument | null> {
+  const tz = await loadTenantTimeZone(tx);
+  const rows = await tx.execute<{
+    number: string;
+    doc_date: string;
+    invoice_type: string;
+    status: string;
+    source: string;
+    tax_regime: string | null;
+    supply_type: string | null;
+    place_of_supply: string | null;
+    currency: string;
+    base_currency: string | null;
+    exchange_rate: string | null;
+    grand_total: string;
+    buyer: Record<string, unknown>;
+    seller: Record<string, unknown>;
+    transport_mode: EwayDocument["transport"]["mode"];
+    distance_km: number | null;
+    vehicle_number: string | null;
+    vehicle_type: EwayDocument["transport"]["vehicleType"];
+    transporter_id: string | null;
+    transporter_name: string | null;
+    transporter_doc_no: string | null;
+    transporter_doc_date: string | null;
+  }>(sql`
+    select invoice_number as number, (coalesce(issued_at, created_at) at time zone ${tz})::date::text as doc_date, invoice_type, status, source,
+      tax_regime, supply_type, place_of_supply, currency::text as currency, base_currency::text as base_currency,
+      exchange_rate::text as exchange_rate, grand_total::text as grand_total, buyer, seller, transport_mode, distance_km, vehicle_number,
+      vehicle_type, transporter_id, transporter_name, transporter_doc_no, transporter_doc_date::text as transporter_doc_date
+    from public.invoices
+    where id = ${invoiceId}::uuid and deleted_at is null and invoice_type in ('tax_invoice', 'delivery_challan')
+  `);
+  const r = rows[0];
+  if (!r) return null;
+  const lines = await tx.execute<{
+    description: string;
+    hsn_sac: string | null;
+    uom: string | null;
+    quantity: string;
+    taxable_value: string;
+    tax_components: unknown;
+  }>(sql`
+    select description, hsn_sac, uom, quantity::text as quantity, taxable_value::text as taxable_value, tax_components
+    from public.invoice_items where invoice_id = ${invoiceId}::uuid order by line_no
+  `);
+
+  const text = (v: Record<string, unknown>, k: string) => (typeof v[k] === "string" && (v[k] as string).trim() ? (v[k] as string).trim() : null);
+  /** First address with a street or PIN code; a region nobody wrote falls back, one that is no Indian state stays empty. */
+  const place = (candidates: unknown[], fallbackState: string | null): EwayAddress => {
+    const a = candidates.map(fromDbAddress).find((x) => x.line1 || x.postalCode) ?? fromDbAddress(null);
+    return {
+      line1: a.line1,
+      line2: a.line2,
+      city: a.city,
+      stateCode: a.region ? gstStateCode(a.region) : gstStateCode(fallbackState),
+      postalCode: a.postalCode?.replace(/\s+/g, "") ?? null,
+    };
+  };
+  const sellerGstin = text(r.seller, "tax_id");
+  const buyerGstin = text(r.buyer, "tax_id");
+  const sellerState = isGstin(sellerGstin) ? sellerGstin!.slice(0, 2) : gstStateCode(text(r.seller, "home_region"));
+  return {
+    number: r.number,
+    date: r.doc_date,
+    type: r.invoice_type === "delivery_challan" ? "delivery_challan" : "tax_invoice",
+    status: r.status,
+    source: r.source,
+    taxRegime: r.tax_regime,
+    supplyType: r.supply_type,
+    currency: r.currency.trim(),
+    baseCurrency: r.base_currency?.trim() ?? null,
+    exchangeRate: r.exchange_rate,
+    grandTotal: r.grand_total,
+    seller: { name: text(r.seller, "legal_name") ?? text(r.seller, "name"), gstin: sellerGstin },
+    sellerStateCode: sellerState,
+    dispatch: place([r.seller.ship_from_address, r.seller.address], sellerState),
+    buyer: { name: text(r.buyer, "name"), gstin: buyerGstin },
+    buyerStateCode: isGstin(buyerGstin) ? buyerGstin!.slice(0, 2) : gstStateCode(r.place_of_supply),
+    shipTo: place([r.buyer.shipping_address, r.buyer.billing_address], r.place_of_supply),
+    transport: {
+      mode: r.transport_mode,
+      distanceKm: r.distance_km,
+      vehicleNumber: r.vehicle_number,
+      vehicleType: r.vehicle_type,
+      transporterId: r.transporter_id,
+      transporterName: r.transporter_name,
+      docNo: r.transporter_doc_no,
+      docDate: r.transporter_doc_date,
+    },
+    lines: lines.map((l) => ({
+      description: l.description,
+      hsnSac: l.hsn_sac,
+      uom: l.uom,
+      quantity: l.quantity,
+      taxableValue: l.taxable_value,
+      components: components(l.tax_components),
+    })),
+  };
 }
 
 export type ZipCandidate = {
