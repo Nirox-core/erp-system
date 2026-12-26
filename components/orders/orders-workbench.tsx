@@ -26,7 +26,7 @@ import { useActionErrorToast } from "@/components/ui/toaster";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
-import type { B2bAccountDto, OrderDetail, OrderListItem, StoreSalesDto } from "@/lib/orders/dto";
+import type { B2bAccountDto, OrderDetail, OrderEwayBillDto, OrderListItem, StoreSalesDto } from "@/lib/orders/dto";
 import { ORDER_CHANNELS, ORDER_STATUSES, PAYMENT_TYPES, type OrderListFilters } from "@/lib/orders/schemas";
 import type { ManualStoreDTO } from "@/lib/marketplace/store-dto";
 import type { ConnectionDTO } from "@/lib/marketplace/dto";
@@ -52,6 +52,7 @@ export function OrdersWorkbench({
   canLogisticsDispatch,
   canManageShippingMode,
   detail,
+  ewayBills,
   openNew,
   presetAccountId,
   warehouses,
@@ -79,6 +80,7 @@ export function OrdersWorkbench({
   canLogisticsDispatch: boolean;
   canManageShippingMode: boolean;
   detail: OrderDetail | null;
+  ewayBills: OrderEwayBillDto[];
   openNew: boolean;
   presetAccountId: string | null;
   warehouses: WarehouseDTO[];
@@ -416,6 +418,7 @@ export function OrdersWorkbench({
           canLogisticsView={canLogisticsView}
           canLogisticsDispatch={canLogisticsDispatch}
           canManageShippingMode={canManageShippingMode}
+          ewayBills={ewayBills}
           timeZone={timeZone}
           historySlot={historySlot}
           onClose={() => pushFilters({ orderId: undefined })}

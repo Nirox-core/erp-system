@@ -737,9 +737,10 @@ END;
 $$;
 
 -- The live invoices / challans of one order for whoever dispatches it: transport fields and whether an e-way bill is
--- needed (more than 50,000 INR), never the amount.
+-- needed (more than 50,000 INR), never the amount. `need` is ewayBillNeed() in lib/tax/eway-bill.ts: required,
+-- not_required, unknown (foreign currency without a locked INR rate) or export (above the limit, not prepared here).
 CREATE FUNCTION app.rpc_order_eway_bills(p_order_id uuid)
-RETURNS TABLE (invoice_id uuid, invoice_number text, invoice_type text, required boolean, details jsonb)
+RETURNS TABLE (invoice_id uuid, invoice_number text, invoice_type text, need text, details jsonb)
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
@@ -754,11 +755,14 @@ BEGIN
   PERFORM app.require_india_tenant(v_tenant);
   RETURN QUERY
   SELECT i.id, i.invoice_number, i.invoice_type,
-         -- NULL = a foreign currency without a locked INR rate.
-         coalesce(i.supply_type, '') <> 'export'
-           AND CASE WHEN i.currency = 'INR' THEN i.grand_total WHEN i.base_currency = 'INR' THEN pg_catalog.round(i.grand_total * i.exchange_rate, 2) END > 50000,
+         CASE WHEN i.tax_regime IS DISTINCT FROM 'IN_GST' OR v.inr <= 50000 THEN 'not_required'
+              WHEN i.supply_type = 'export' THEN 'export'
+              WHEN v.inr IS NULL THEN 'unknown'
+              ELSE 'required' END,
          app.eway_details_json(i)
   FROM public.invoices i
+  CROSS JOIN LATERAL (SELECT CASE WHEN i.currency = 'INR' THEN i.grand_total
+    WHEN i.base_currency = 'INR' THEN pg_catalog.round(i.grand_total * i.exchange_rate, 2) END AS inr) v
   WHERE i.tenant_id = v_tenant AND i.order_id = p_order_id AND i.deleted_at IS NULL AND i.source = 'erp'
     AND i.invoice_type IN ('tax_invoice', 'delivery_challan') AND i.status NOT IN ('draft', 'void')
   ORDER BY i.created_at;
@@ -845,7 +849,8 @@ AS $$
 $$;
 
 -- 019 function. Changed: prefixes waiting for 1 April count as used, a prefix set by hand replaces one that is already due,
--- and setting a prefix confirms the series for the current financial year.
+-- and setting a prefix confirms the series for the current financial year. old_prefix is the one in use now, so a due one
+-- counts: the caller refuses a form that was opened before it.
 CREATE OR REPLACE FUNCTION app.rpc_document_series_set(p_series_key text, p_prefix text, p_padding integer)
 RETURNS TABLE(old_prefix text, old_padding integer)
 LANGUAGE plpgsql
@@ -859,6 +864,7 @@ DECLARE
   v_fy text;
 BEGIN
   PERFORM app.require_role_locked(ARRAY['tenant_admin']);
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('document_series:' || v_tenant, 0));
   IF app.document_series_default_prefix(p_series_key) IS NULL THEN
     RAISE EXCEPTION 'unknown document series' USING ERRCODE = '22023', DETAIL = 'series_key';
   END IF;
@@ -871,7 +877,8 @@ BEGIN
   INSERT INTO public.invoice_number_series (tenant_id, series_key, prefix, next_number)
   VALUES (v_tenant, p_series_key, app.document_series_default_prefix(p_series_key), 1)
   ON CONFLICT (tenant_id, series_key) DO NOTHING;
-  SELECT s.prefix, s.padding INTO v_old FROM public.invoice_number_series s
+  SELECT CASE WHEN s.pending_prefix_from <= pg_catalog.now() THEN s.pending_prefix ELSE s.prefix END AS prefix, s.padding
+  INTO v_old FROM public.invoice_number_series s
   WHERE s.tenant_id = v_tenant AND s.series_key = p_series_key FOR UPDATE;
   IF app.document_series_prefix_taken(v_tenant, p_series_key, p_prefix) THEN
     RAISE EXCEPTION 'another series already uses this prefix' USING ERRCODE = '23505';
@@ -893,6 +900,8 @@ $$;
 
 -- Confirms prefixes for one financial year: p_series = [{"series_key", "prefix"}], used series only. For the running year a
 -- changed prefix applies at once; for the coming year (from 15 March) it waits for 1 April, so March documents keep theirs.
+-- A series already confirmed for that year or a later one is refused: a tab opened earlier must not undo it, and only a
+-- tenant_admin changes a prefix outside the yearly confirmation (rpc_document_series_set).
 CREATE FUNCTION app.rpc_fy_prefixes_confirm(p_fiscal_year text, p_series jsonb)
 RETURNS TABLE (series_key text, old_prefix text, new_prefix text, effective_from timestamptz)
 LANGUAGE plpgsql
@@ -924,8 +933,12 @@ BEGIN
   IF jsonb_typeof(p_series) IS DISTINCT FROM 'array' OR jsonb_array_length(p_series) NOT BETWEEN 1 AND 11 THEN
     RAISE EXCEPTION 'series required' USING ERRCODE = '22023', DETAIL = 'series';
   END IF;
-  -- All rows in one order, so two confirmations cannot deadlock.
-  PERFORM 1 FROM public.invoice_number_series s WHERE s.tenant_id = v_tenant ORDER BY s.series_key FOR UPDATE;
+  -- One prefix change per workspace at a time. Only the listed rows are locked: a checkout or a quote conversion holds
+  -- 'sales_order' while it takes one of these, so locking every row could deadlock with it.
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('document_series:' || v_tenant, 0));
+  PERFORM 1 FROM public.invoice_number_series s
+  WHERE s.tenant_id = v_tenant AND s.series_key IN (SELECT e->>'series_key' FROM jsonb_array_elements(p_series) e)
+  ORDER BY s.series_key FOR UPDATE;
 
   FOR v_item IN SELECT * FROM jsonb_array_elements(p_series) LOOP
     v_prefix := v_item->>'prefix';
@@ -934,6 +947,9 @@ BEGIN
       RAISE EXCEPTION 'unknown document series' USING ERRCODE = '22023', DETAIL = 'series_key';
     END IF;
     v_seen := v_seen || v_s.series_key;
+    IF coalesce(v_s.fiscal_year_label, app.indian_fy_label(app.indian_fy_start(v_s.created_at, v_tz))) >= p_fiscal_year THEN
+      RAISE EXCEPTION 'already confirmed for this year' USING ERRCODE = '22023', DETAIL = 'series_key';
+    END IF;
     IF v_prefix IS NULL OR v_prefix !~ '^[A-Za-z0-9/_-]{1,16}$' THEN
       RAISE EXCEPTION 'invalid prefix' USING ERRCODE = '22023', DETAIL = 'prefix';
     END IF;

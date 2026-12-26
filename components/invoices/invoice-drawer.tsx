@@ -8,6 +8,8 @@ import { issueCreditNoteAction, recordPaymentAction, voidInvoiceAction } from "@
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { LineTax } from "@/components/commerce/line-tax";
 import { useActionMessage } from "@/components/settings/use-action-message";
+import { EwayBillCard } from "@/components/invoices/eway-bill-card";
+import { TaxLinesStatus } from "@/components/invoices/tax-lines-status";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -21,6 +23,7 @@ import { formatDate, formatMoney } from "@/lib/format";
 import { channelKey } from "@/lib/i18n-keys";
 import type { CashRefundRegisterDto, InvoiceDetail, InvoiceListItem } from "@/lib/orders/dto";
 import { PAYMENT_METHODS } from "@/lib/orders/schemas";
+import { ewayBillNeed } from "@/lib/tax/eway-bill";
 
 const isZero = (value: string) => /^-?0+(\.0+)?$/.test(value);
 
@@ -34,12 +37,19 @@ export function InvoiceDrawer({
   invoice,
   refundRegisters,
   canManage,
+  canEway,
+  india,
+  timeZone,
   historySlot,
   onClose,
 }: {
   invoice: InvoiceDetail;
   refundRegisters: CashRefundRegisterDto[];
   canManage: boolean;
+  /** Role may edit transport details and download the NIC file; the card itself is for India only. */
+  canEway: boolean;
+  india: boolean;
+  timeZone: string;
   historySlot: React.ReactNode;
   onClose: () => void;
 }) {
@@ -166,6 +176,9 @@ export function InvoiceDrawer({
     });
   }
 
+  const showEway =
+    india && canEway && invoice.source === "erp" && ["tax_invoice", "delivery_challan"].includes(invoice.invoiceType) && !["draft", "void"].includes(invoice.status);
+
   const share = t("shareBody", {
     number: invoice.invoiceNumber,
     total: formatMoney(invoice.grandTotal, invoice.currency, locale),
@@ -174,7 +187,7 @@ export function InvoiceDrawer({
   return (
     <Sheet open onOpenChange={(next) => { if (!next) onClose(); }}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
-        <SheetHeader className="pr-8">
+        <SheetHeader className="pr-14">
           <SheetTitle className="font-mono tabular-nums">{invoice.invoiceNumber}</SheetTitle>
           <SheetDescription>
             {invoice.channel ? tChannels(channelKey(invoice.channel)) : t(`source.${invoice.source === "marketplace" ? "marketplace" : "erp"}`)}
@@ -184,9 +197,10 @@ export function InvoiceDrawer({
           <StatusBadge tone={invoice.status === "void" ? "danger" : invoice.status === "paid" ? "success" : "info"}>{t(invoiceStatusKey(invoice))}</StatusBadge>
           <StatusBadge tone="neutral">{t(`type.${invoice.invoiceType}` as "type.tax_invoice")}</StatusBadge>
         </div>
+        <TaxLinesStatus invoice={invoice} india={india} />
         {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
         {notice ? <Alert variant="success" className="mt-3">{notice}</Alert> : null}
-        <ul className="mt-4 divide-y rounded-md border text-sm">
+        {invoice.items.length > 0 ? <ul className="mt-4 divide-y rounded-md border text-sm">
           {invoice.items.map((item) => (
             <li key={item.id} className="space-y-1 px-3 py-2">
               <div className="flex justify-between gap-2">
@@ -209,7 +223,7 @@ export function InvoiceDrawer({
               ) : null}
             </li>
           ))}
-        </ul>
+        </ul> : null}
         <div className="mt-3 space-y-1 text-sm">
           <p className="flex justify-between tabular-nums"><span>{t("subtotal")}</span><span>{formatMoney(invoice.subtotal, invoice.currency, locale)}</span></p>
           <p className="flex justify-between tabular-nums"><span>{t("tax")}</span><span>{formatMoney(invoice.taxTotal, invoice.currency, locale)}</span></p>
@@ -255,6 +269,15 @@ export function InvoiceDrawer({
             <a href={`mailto:?subject=${encodeURIComponent(invoice.invoiceNumber)}&body=${encodeURIComponent(share)}`}>{t("shareEmail")}</a>
           </Button>
         </div>
+        {showEway ? (
+          <EwayBillCard
+            invoiceId={invoice.id}
+            need={ewayBillNeed(invoice)}
+            details={invoice.eway}
+            timeZone={timeZone}
+            canDownload
+          />
+        ) : null}
         {invoice.payments.length > 0 ? (
           <ul className="mt-4 divide-y rounded-md border text-sm">
             {invoice.payments.map((payment) => (
@@ -287,7 +310,7 @@ export function InvoiceDrawer({
             </fieldset>
           </form>
         ) : null}
-        {canManage && invoice.status !== "void" ? (
+        {canManage && invoice.status !== "void" && invoice.items.length > 0 ? (
           <form onSubmit={credit} className="mt-4 space-y-2">
             <fieldset disabled={pending} className="space-y-2">
               <Label htmlFor="cn-reason">{t("creditReason")}</Label>

@@ -12,13 +12,17 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import { toastSuccess } from "@/components/ui/toaster";
 import { formatNumber } from "@/lib/format";
 import { normalizeTaxCode } from "@/lib/tax/engine";
-import { INDIA_STARTER, MAX_TAX_CODES, taxRateFieldErrors, taxRatesUpdateSchema } from "@/lib/tax/rates";
+import { INDIA_STARTER, MAX_TAX_CODES, taxRateFieldErrors, taxRatesUpdateSchema, ZERO_RATE_CATEGORIES, type ZeroRateCategory } from "@/lib/tax/rates";
 import type { TaxRatesDTO } from "@/lib/tax/queries";
 
-type Row = { key: number; code: string; rate: string };
+type Row = { key: number; code: string; rate: string; category: ZeroRateCategory | "" };
+
+/** Same reading of the rate as the saved value: "0", "0.0" and "0.00" are all 0%. */
+const isZeroRate = (rate: string) => /^0{1,3}(\.0{1,2})?$/.test(rate.trim());
 
 const ERROR_CODES = [
   "rate_required",
@@ -38,11 +42,14 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
   const locale = useLocale();
   const nextKey = useRef(initial.codes.length);
   const [defaultRate, setDefaultRate] = useState(initial.defaultRate ?? "");
-  const [rows, setRows] = useState<Row[]>(() => initial.codes.map((c, key) => ({ key, code: c.code, rate: c.rate })));
+  const [rows, setRows] = useState<Row[]>(() => initial.codes.map((c, key) => ({ key, code: c.code, rate: c.rate, category: c.category ?? "" })));
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[] | undefined>>({});
   const [pending, startTransition] = useTransition();
   const readOnly = !canEdit;
+  // GSTR-1 table 8 is Indian.
+  const showCategories = initial.regime === "IN_GST";
+  const savedCategories = new Map(initial.codes.map((c) => [normalizeTaxCode(c.code), c.category]));
 
   // Counts follow the code, not the row, so a capitals-only rename keeps its count.
   const usage = new Map(
@@ -63,6 +70,9 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
     setFieldErrors({});
   }
 
+  /** A code that was removed and typed again keeps its saved category on the server, so it is shown (and sent) as that. */
+  const categoryOf = (row: Row) => row.category || savedCategories.get(normalizeTaxCode(row.code)) || "";
+
   function change(key: number, patch: Partial<Row>) {
     clearErrors();
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
@@ -74,7 +84,7 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
     setRows((prev) => {
       const have = new Set(prev.map((r) => normalizeTaxCode(r.code)));
       const missing = INDIA_STARTER.codes.filter((c) => !have.has(normalizeTaxCode(c.code)));
-      return [...prev, ...missing.map((c) => ({ key: nextKey.current++, ...c }))];
+      return [...prev, ...missing.map((c) => ({ key: nextKey.current++, code: c.code, rate: c.rate, category: "" as const }))];
     });
   }
 
@@ -85,7 +95,12 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
     const payload = {
       expectedUpdatedAt: initial.updatedAt,
       defaultRate,
-      codes: initial.usesCodes ? rows.map(({ code, rate }) => ({ code, rate })) : [],
+      codes: initial.usesCodes
+        ? rows.map((row) => {
+            const category = showCategories && isZeroRate(row.rate) ? categoryOf(row) : "";
+            return { code: row.code, rate: row.rate, ...(category ? { category } : {}) };
+          })
+        : [],
     };
     const parsed = taxRatesUpdateSchema.safeParse(payload);
     if (!parsed.success) {
@@ -193,7 +208,7 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
                         />
                         <FieldError id={`tax-rate-${row.key}-error`} messages={texts(`codes.${i}.rate`)} />
                       </div>
-                      <div className="col-span-2 flex min-h-11 items-center justify-between gap-2 sm:col-span-1 sm:mt-[1.375rem]">
+                      <div className="col-span-2 flex min-h-11 items-center justify-between gap-2 sm:col-span-1 sm:mt-[1.875rem]">
                         <span className="text-xs text-muted-foreground tabular-nums">
                           {t("productCount", { count: products })}
                         </span>
@@ -214,6 +229,27 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
                           </Button>
                         ) : null}
                       </div>
+                      {showCategories && isZeroRate(row.rate) ? (
+                        <div className="col-span-full max-w-sm space-y-1.5">
+                          <Label htmlFor={`tax-category-${row.key}`} className="text-xs text-muted-foreground">
+                            {t("category")}
+                          </Label>
+                          <NativeSelect
+                            id={`tax-category-${row.key}`}
+                            aria-label={t("rowCategory", { row: i + 1 })}
+                            value={categoryOf(row)}
+                            onChange={(e) => change(row.key, { category: ZERO_RATE_CATEGORIES.find((c) => c === e.target.value) ?? "" })}
+                            className="min-h-11"
+                            {...invalid(`codes.${i}.category`, `tax-category-${row.key}`)}
+                          >
+                            {/* A saved choice can be changed but not removed. */}
+                            {savedCategories.get(code) ? null : <option value="">{t("categories.unset")}</option>}
+                            {ZERO_RATE_CATEGORIES.map((c) => <option key={c} value={c}>{t(`categories.${c}`)}</option>)}
+                          </NativeSelect>
+                          <FieldError id={`tax-category-${row.key}-error`} messages={texts(`codes.${i}.category`)} />
+                          <p className="text-xs text-muted-foreground">{t("categoryHint")}</p>
+                        </div>
+                      ) : null}
                     </li>
                   );
                 })}
@@ -230,7 +266,7 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
                     disabled={rows.length >= MAX_TAX_CODES}
                     onClick={() => {
                       clearErrors();
-                      setRows((prev) => [...prev, { key: nextKey.current++, code: "", rate: "" }]);
+                      setRows((prev) => [...prev, { key: nextKey.current++, code: "", rate: "", category: "" }]);
                     }}
                   >
                     <Plus className="size-4" aria-hidden="true" />

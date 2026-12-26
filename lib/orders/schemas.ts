@@ -342,6 +342,8 @@ export const documentSeriesSchema = z.object({
   seriesKey: z.enum(DOCUMENT_SERIES),
   prefix: z.string().trim().regex(/^[A-Za-z0-9/_-]{1,16}$/, "invalid_prefix"),
   padding: z.coerce.number().int().min(1).max(12),
+  /** The prefix the form was opened with. When another one is in use by now, the change is refused as `stale`. */
+  expectedPrefix: z.string().max(16).optional(),
 });
 
 /** Prefixes for one Indian financial year, one entry per confirmed series (an unchanged prefix confirms it as it is). */
@@ -366,6 +368,7 @@ const compactId = (pattern: RegExp, message: string) =>
     z.string().regex(pattern, message).nullable()
   );
 const calendarDate = z.iso.date("invalid_date");
+const seen = z.string().max(100).nullable();
 
 /** Every transport field of one invoice or challan; a field left empty is cleared. */
 export const ewayBillDetailsSchema = z
@@ -382,6 +385,21 @@ export const ewayBillDetailsSchema = z
     ewayBillNo: compactId(/^\d{12}$/, "invalid_eway_bill"),
     /** When NIC issued the number; empty = now, for a number that is new. */
     ewayBillGeneratedAt: nullable(iso),
+    /** The details the form was opened with. When somebody saved others since, the save is refused as `stale`. */
+    expected: z
+      .object({
+        transportMode: seen,
+        distanceKm: z.number().nullable(),
+        vehicleNumber: seen,
+        vehicleType: seen,
+        transporterId: seen,
+        transporterName: seen,
+        transporterDocNo: seen,
+        transporterDocDate: seen,
+        ewayBillNo: seen,
+        ewayBillGeneratedAt: seen,
+      })
+      .optional(),
   })
   .superRefine((v, ctx) => {
     if (v.ewayBillGeneratedAt && !v.ewayBillNo) ctx.addIssue({ code: "custom", path: ["ewayBillNo"], message: "eway_bill_required" });

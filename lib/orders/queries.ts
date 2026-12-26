@@ -633,7 +633,7 @@ function party(value: unknown): PartyDto {
 }
 
 /** app.eway_details_json -> DTO. */
-function ewayDetails(value: unknown): EwayBillDetailsDto {
+export function ewayDetails(value: unknown): EwayBillDetailsDto {
   const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const s = (k: string) => (typeof v[k] === "string" ? (v[k] as string) : null);
   return {
@@ -659,14 +659,14 @@ export async function listOrderEwayBills(orderId: string): Promise<OrderEwayBill
       invoice_id: string;
       invoice_number: string;
       invoice_type: OrderEwayBillDto["invoiceType"];
-      required: boolean | null;
+      need: OrderEwayBillDto["need"];
       details: unknown;
     }>(sql`select * from app.rpc_order_eway_bills(${orderId}::uuid)`);
     return rows.map((r) => ({
       invoiceId: r.invoice_id,
       invoiceNumber: r.invoice_number,
       invoiceType: r.invoice_type,
-      required: r.required,
+      need: r.need,
       details: ewayDetails(r.details),
     }));
   });
@@ -1101,7 +1101,10 @@ export async function listDocumentSeries(): Promise<DocumentSeriesDto[]> {
       pending_prefix: string | null;
       pending_prefix_from: DbTimestamp | null;
     }>(sql`
-      select series_key, prefix, padding, next_number::text as next_number, fiscal_year_label, pending_prefix, pending_prefix_from
+      select series_key, case when pending_prefix_from <= now() then pending_prefix else prefix end as prefix,
+        padding, next_number::text as next_number, fiscal_year_label,
+        case when pending_prefix_from > now() then pending_prefix end as pending_prefix,
+        case when pending_prefix_from > now() then pending_prefix_from end as pending_prefix_from
       from public.invoice_number_series where series_key is not null order by series_key
     `);
     return rows.map((r) => ({

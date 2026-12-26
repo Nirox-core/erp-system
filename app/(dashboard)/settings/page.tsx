@@ -1,5 +1,6 @@
 import { getTranslations } from "next-intl/server";
 
+import { DocumentSeriesCard } from "@/components/settings/document-series-card";
 import { BusinessProfileForm } from "@/components/settings/business-profile-form";
 import { MyProfileForm } from "@/components/settings/my-profile-form";
 import { AddLocationForm, BrandingForm } from "@/components/settings/workspace-forms";
@@ -84,6 +85,10 @@ export default async function WorkspaceSettingsPage() {
               />
             </CardContent>
           </Card>
+
+          {workspace?.fyPrefixReminder && can(session.role, "invoices.fy_confirm") ? (
+            <DocumentSeriesCard reminder={workspace.fyPrefixReminder} timeZone={tenant.timezone ?? "UTC"} canEdit={can(session.role, "invoices.series")} />
+          ) : null}
 
           <Card className="shadow-none">
             <CardHeader>

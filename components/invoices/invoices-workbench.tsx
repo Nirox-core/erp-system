@@ -26,6 +26,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import type { ActionFailure } from "@/lib/db/errors";
+import { saveResponse } from "@/lib/download";
 import { formatDate, formatMoney } from "@/lib/format";
 import { channelKey } from "@/lib/i18n-keys";
 import type { ConnectionDTO } from "@/lib/marketplace/dto";
@@ -54,6 +55,8 @@ export function InvoicesWorkbench({
   connections,
   sandbox,
   countryCode,
+  canEway,
+  timeZone,
   historySlot,
 }: {
   rows: InvoiceListItem[];
@@ -72,9 +75,12 @@ export function InvoicesWorkbench({
   connections: ConnectionDTO[];
   sandbox: boolean;
   countryCode: string | null;
+  canEway: boolean;
+  timeZone: string;
   historySlot: React.ReactNode;
 }) {
   const t = useTranslations("invoices");
+  const tSeries = useTranslations("fyPrefix");
   const tChannels = useTranslations("channels");
   const locale = useLocale();
   const router = useRouter();
@@ -326,19 +332,25 @@ export function InvoicesWorkbench({
           <h2 className="text-sm font-medium">{t("seriesTitle")}</h2>
           <p className="text-sm text-muted-foreground">{t("seriesHint")}</p>
           <ul className="space-y-2">
-            {(series.length > 0 ? series : DOCUMENT_SERIES.map((seriesKey) => ({ seriesKey, prefix: "", padding: 4, nextNumber: "1" }))).map((row) => (
-              <li key={row.seriesKey}>
+            {(series.length > 0 ? series : DOCUMENT_SERIES.map((seriesKey) => ({ seriesKey, prefix: "", padding: 4, nextNumber: "1", pendingPrefix: null, pendingFrom: null }))).map((row) => {
+              const editable = DOCUMENT_SERIES.find((k) => k === row.seriesKey);
+              const labelKey = `series.${row.seriesKey}` as "series.tax_invoice";
+              const name = tSeries.has(labelKey) ? tSeries(labelKey) : row.seriesKey;
+              return (
+              // Keyed by what is saved: after a 1 April confirmation the inputs must not keep the old prefix.
+              <li key={`${row.seriesKey}|${row.prefix}|${row.padding}`} className="space-y-1">
                 <form
                   className="grid items-end gap-2 sm:grid-cols-4"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    if (!canSeries) return;
+                    if (!canSeries || !editable) return;
                     const fd = new FormData(event.currentTarget);
                     startTransition(async () => {
                       const result = await setDocumentSeriesAction({
-                        seriesKey: row.seriesKey as (typeof DOCUMENT_SERIES)[number],
+                        seriesKey: editable,
                         prefix: String(fd.get("prefix") ?? ""),
                         padding: Number(fd.get("padding") ?? 4),
+                        expectedPrefix: row.prefix || undefined,
                       });
                       if (!result.ok) fail(result);
                       else {
@@ -348,15 +360,19 @@ export function InvoicesWorkbench({
                     });
                   }}
                 >
-                  <fieldset disabled={pending || !canSeries} className="contents">
-                    <p className="font-mono text-sm tabular-nums">{row.seriesKey}</p>
-                    <Input name="prefix" aria-label={t("prefix")} defaultValue={row.prefix} className="min-h-11 font-mono" />
-                    <Input name="padding" aria-label={t("padding")} defaultValue={String(row.padding)} inputMode="numeric" className="min-h-11 tabular-nums" />
-                    {canSeries ? <Button type="submit" className="min-h-11">{t("saveSeries")}</Button> : <span className="tabular-nums text-sm">{row.nextNumber}</span>}
+                  <fieldset disabled={pending || !canSeries || !editable} className="contents">
+                    <p className="self-center text-sm">{name}</p>
+                    <Input name="prefix" aria-label={`${name}: ${t("prefix")}`} defaultValue={row.prefix} className="min-h-11 font-mono" />
+                    <Input name="padding" aria-label={`${name}: ${t("padding")}`} defaultValue={String(row.padding)} inputMode="numeric" className="min-h-11 tabular-nums" />
+                    {canSeries && editable ? <Button type="submit" className="min-h-11" aria-label={`${t("saveSeries")}: ${name}`}>{t("saveSeries")}</Button> : <span className="self-center text-sm tabular-nums">{tSeries("nextNumber", { number: row.nextNumber })}</span>}
                   </fieldset>
                 </form>
+                {row.pendingPrefix ? (
+                  <p className="text-xs tabular-nums text-muted-foreground">{t("seriesPending", { prefix: row.pendingPrefix, date: formatDate(row.pendingFrom, locale, timeZone) })}</p>
+                ) : null}
               </li>
-            ))}
+              );
+            })}
           </ul>
         </section>
       ) : null}
@@ -404,7 +420,7 @@ export function InvoicesWorkbench({
       ) : null}
 
       {invoice ? (
-        <InvoiceDrawer key={invoice.id} invoice={invoice} refundRegisters={refundRegisters} canManage={canManage} historySlot={historySlot} onClose={() => push({ invoiceId: undefined })} />
+        <InvoiceDrawer key={invoice.id} invoice={invoice} refundRegisters={refundRegisters} canManage={canManage} canEway={canEway} india={countryCode === "IN"} timeZone={timeZone} historySlot={historySlot} onClose={() => push({ invoiceId: undefined })} />
       ) : null}
     </div>
   );
@@ -413,6 +429,8 @@ export function InvoicesWorkbench({
 function ExportPanel({ kinds }: { kinds: readonly ExportKind[] }) {
   const t = useTranslations("invoices");
   const [error, setError] = useState<string | null>(null);
+  /** Marketplace documents the last file had to leave out. */
+  const [omitted, setOmitted] = useState(0);
   const [busy, setBusy] = useState(false);
 
   async function download(event: React.FormEvent<HTMLFormElement>) {
@@ -421,6 +439,7 @@ function ExportPanel({ kinds }: { kinds: readonly ExportKind[] }) {
     const query = new URLSearchParams();
     for (const [name, value] of new FormData(form)) query.set(name, String(value));
     setError(null);
+    setOmitted(0);
     setBusy(true);
     try {
       const response = await fetch(`${form.getAttribute("action")}?${query.toString()}`);
@@ -433,11 +452,8 @@ function ExportPanel({ kinds }: { kinds: readonly ExportKind[] }) {
         );
         return;
       }
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(await response.blob());
-      link.download = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "export";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+      await saveResponse(response, "export");
+      setOmitted(Number(response.headers.get("x-documents-without-tax-lines")) || 0);
     } catch (err) {
       console.warn("[invoices.export] download failed", err);
       setError(t("exportFailed"));
@@ -449,6 +465,9 @@ function ExportPanel({ kinds }: { kinds: readonly ExportKind[] }) {
   return (
     <div className="grid gap-4 rounded-md border p-3 lg:grid-cols-2">
       {error ? <Alert variant="destructive" className="lg:col-span-2">{error}</Alert> : null}
+      {omitted > 0 ? (
+        <Alert className="border-amber-600/40 tabular-nums text-amber-800 dark:text-amber-300 lg:col-span-2">{t("exportOmitted", { count: omitted })}</Alert>
+      ) : null}
       <form className="space-y-2" action="/invoices/export" method="get" onSubmit={download}>
         <p className="text-sm font-medium">{t("csvExport")}</p>
         <NativeSelect name="kind" aria-label={t("kindLabel")} className="min-h-11" defaultValue="register">

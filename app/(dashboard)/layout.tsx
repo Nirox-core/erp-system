@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { NextIntlClientProvider } from "next-intl";
 import { getTranslations } from "next-intl/server";
 
+import { FyPrefixBanner } from "@/components/invoices/fy-prefix-reminder";
 import { AppShell, SIDEBAR_COOKIE } from "@/components/shell/app-shell";
 import { NAV_ITEMS } from "@/components/shell/nav-config";
 import { Alert } from "@/components/ui/alert";
@@ -83,6 +84,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
           </Link>
         </Alert>
       ) : null}
+      {shell.fyPrefixReminder?.needed && can(session.role, "invoices.fy_confirm") ? <FyPrefixBanner reminder={shell.fyPrefixReminder} /> : null}
       {children}
     </AppShell>
     </NextIntlClientProvider>

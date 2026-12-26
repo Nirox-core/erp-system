@@ -106,6 +106,8 @@ export default async function InvoicesPage({
         connections={connections}
         sandbox={shell.tenant.sandboxMode}
         countryCode={shell.tenant.countryCode}
+        canEway={can(session.role, "invoices.eway") && can(session.role, "invoices.export")}
+        timeZone={shell.tenant.timezone ?? "UTC"}
         historySlot={
           invoice ? (
             <Suspense fallback={<Skeleton className="h-16 w-full" />}>

@@ -19,11 +19,12 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Textarea } from "@/components/ui/textarea";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { LineTax, LineTaxOverride, NO_TAX_CHOICE, taxChoiceIncomplete, type TaxChoice } from "@/components/commerce/line-tax";
+import { EwayBillCard } from "@/components/invoices/eway-bill-card";
 import { ShippingModeBadge } from "@/components/logistics/logistics-badges";
 import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
 import { canChangeShippingMode, orderShippingMode, type ShippingMode } from "@/lib/logistics/routing";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
-import type { OrderDetail } from "@/lib/orders/dto";
+import type { OrderDetail, OrderEwayBillDto } from "@/lib/orders/dto";
 import { DOCUMENT_TYPES, ORDER_TRANSITIONS, type OrderStatus } from "@/lib/orders/schemas";
 import type { TaxCodeTable } from "@/lib/tax/rates";
 
@@ -52,6 +53,7 @@ export function OrderDetailDrawer({
   canLogisticsView,
   canLogisticsDispatch,
   canManageShippingMode,
+  ewayBills,
   timeZone,
   historySlot,
   onClose,
@@ -67,6 +69,8 @@ export function OrderDetailDrawer({
   canLogisticsView: boolean;
   canLogisticsDispatch: boolean;
   canManageShippingMode: boolean;
+  /** Transport details only, never an amount; empty outside India and for roles that do not dispatch. */
+  ewayBills: OrderEwayBillDto[];
   timeZone: string;
   historySlot: React.ReactNode;
   onClose: () => void;
@@ -208,7 +212,7 @@ export function OrderDetailDrawer({
   return (
     <Sheet open onOpenChange={(next) => { if (!next) onClose(); }}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
-        <SheetHeader className="pr-8">
+        <SheetHeader className="pr-14">
           <SheetTitle className="font-mono tabular-nums">{order.orderNumber ?? order.externalOrderId ?? t("untitled")}</SheetTitle>
           <SheetDescription>{tChannels(channelKey(order.channel))}</SheetDescription>
         </SheetHeader>
@@ -428,8 +432,11 @@ export function OrderDetailDrawer({
         ) : null}
 
         <section className="mt-4 space-y-2">
-          <h3 className="text-sm font-medium">{t("linkedInvoices")}</h3>
-          {order.invoices.length === 0 ? <p className="text-sm text-muted-foreground">{t("noInvoices")}</p> : (
+          <h3 className="text-sm font-medium">{t(canViewMoney ? "linkedInvoices" : "documents")}</h3>
+          {order.invoices.length === 0 ? (
+            // Without the right to see amounts (warehouse) invoices are not readable, so an empty list says nothing.
+            canViewMoney ? <p className="text-sm text-muted-foreground">{t("noInvoices")}</p> : null
+          ) : (
             <ul className="divide-y rounded-md border text-sm">
               {order.invoices.map((invoice) => (
                 <li key={invoice.id} className="flex items-center justify-between gap-2 px-3 py-2">
@@ -475,6 +482,18 @@ export function OrderDetailDrawer({
             </div>
           ) : null}
         </section>
+
+        {ewayBills.map((bill) => (
+          <EwayBillCard
+            key={bill.invoiceId}
+            invoiceId={bill.invoiceId}
+            documentNumber={bill.invoiceNumber}
+            need={bill.need}
+            details={bill.details}
+            timeZone={timeZone}
+            canDownload={false}
+          />
+        ))}
 
         <p className="mt-4 text-sm text-muted-foreground">{formatAddress(order.shippingAddress) || t("noAddress")}</p>
         {order.notes ? <p className="mt-2 text-sm">{order.notes}</p> : null}

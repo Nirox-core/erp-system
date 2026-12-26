@@ -258,8 +258,8 @@ BEGIN
   v_first := (r.after->>'eway_bill_generated_at')::timestamptz;
   SELECT * INTO r FROM app.rpc_eway_bill_details_set(current_setting('g.big')::uuid, '{"eway_bill_no": "123456789012"}');
   IF (r.after->>'eway_bill_generated_at')::timestamptz IS DISTINCT FROM v_first OR r.after->>'transport_mode' IS NOT NULL THEN RAISE EXCEPTION 'FAIL: second save %', r.after; END IF;
-  SELECT string_agg(o.invoice_number || o.required, ',') AS x, string_agg(o.details::text, '') AS d INTO r FROM app.rpc_order_eway_bills('5e000000-0000-4000-8000-000000000002') o;
-  PERFORM public.g_is(r.x, 'E-1true', 'needed above 50,000');
+  SELECT string_agg(o.invoice_number || ' ' || o.need, ',') AS x, string_agg(o.details::text, '') AS d INTO r FROM app.rpc_order_eway_bills('5e000000-0000-4000-8000-000000000002') o;
+  PERFORM public.g_is(r.x, 'E-1 required', 'needed above 50,000');
   IF r.d ~ '60000' THEN RAISE EXCEPTION 'FAIL: the list shows an amount'; END IF;
   PERFORM public.g_fails(format('SELECT * FROM app.rpc_eway_bill_details_set(%L, %L)', current_setting('g.void'), '{}'), 'OM043', 'a void invoice');
   PERFORM public.g_fails(format('SELECT * FROM app.rpc_eway_bill_details_set(%L, %L)', current_setting('g.mkt'), '{}'), 'OM043', 'a marketplace invoice');
@@ -293,6 +293,7 @@ SELECT is(ARRAY[app.indian_fy_label(app.indian_fy_start('2026-03-31 18:29:59+00'
   app.indian_fy_label(app.indian_fy_start('2026-03-31 18:30:00+00', 'UTC')), app.indian_fy_label(2099)], ARRAY['FY 2025-26', 'FY 2026-27', 'FY 2025-26', 'FY 2099-00'],
   'the year turns at midnight on 1 April in the workspace''s time zone');
 
+UPDATE public.invoice_number_series SET fiscal_year_label = NULL, created_at = now() - interval '1 year' WHERE tenant_id = '1e000000-0000-4000-8000-00000000000a';
 SELECT public.g_as(2);
 SET LOCAL ROLE app_runtime;
 DO $$
@@ -313,6 +314,7 @@ BEGIN
   PERFORM public.g_is(concat_ws('|', r.series_key, r.old_prefix, r.new_prefix, r.effective_from), 'b2b|W26|W/26/', 'this year applies at once');
   PERFORM public.g_is((SELECT concat_ws('|', prefix, fiscal_year_label, fy_confirmed_by) FROM public.invoice_number_series WHERE series_key = 'b2b'),
     'W/26/|' || v_fy || '|2e000000-0000-4000-8000-000000000002', 'confirmed by whom');
+  PERFORM public.g_fails(format('SELECT * FROM app.rpc_fy_prefixes_confirm(%L, %L)', v_fy, '[{"series_key": "b2b", "prefix": "OLD-"}]'), '22023', 'a second confirmation', 'series_key');
 END $$;
 RESET ROLE;
 -- A prefix that waits for 1 April: documents before it keep theirs, the first one after it takes the new prefix.
@@ -325,6 +327,17 @@ SET LOCAL ROLE app_runtime;
 SELECT public.g_fails($q$SELECT * FROM app.rpc_document_series_set('proforma', 'W/27/', 6)$q$, '23505', 'a waiting prefix is taken');
 RESET ROLE;
 UPDATE public.invoice_number_series SET pending_prefix_from = now() WHERE series_key = 'b2b' AND tenant_id = '1e000000-0000-4000-8000-00000000000a';
+SET LOCAL ROLE app_runtime;
+DO $$
+BEGIN
+  -- Rolled back by the exception: only the reported old prefix matters here.
+  BEGIN
+    PERFORM public.g_is((SELECT old_prefix FROM app.rpc_document_series_set('b2b', 'W/26/', 6)), 'W/27/', 'a due prefix is the one in use');
+    RAISE EXCEPTION 'undo' USING ERRCODE = 'ZZ001';
+  EXCEPTION WHEN SQLSTATE 'ZZ001' THEN NULL;
+  END;
+END $$;
+RESET ROLE;
 SET LOCAL ROLE ledger_writer;
 SELECT set_config('g.n2', app.doc_next_number('1e000000-0000-4000-8000-00000000000a', 'b2b'), true);
 RESET ROLE;

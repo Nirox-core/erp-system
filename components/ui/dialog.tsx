@@ -7,6 +7,7 @@ import { isFromToast } from "@/components/ui/keep-open-on-toast";
 import { cn } from "@/lib/utils";
 
 const Dialog = DialogPrimitive.Root;
+const DialogTrigger = DialogPrimitive.Trigger;
 const DialogTitle = DialogPrimitive.Title;
 const DialogDescription = DialogPrimitive.Description;
 
@@ -34,4 +35,4 @@ const DialogContent = React.forwardRef<
 ));
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
-export { Dialog, DialogContent, DialogTitle, DialogDescription };
+export { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogDescription };

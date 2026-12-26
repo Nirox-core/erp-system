@@ -804,7 +804,17 @@
         "too_many_codes": "You can save up to 30 codes.",
         "regime_no_tax": "This tax profile doesn't charge tax.",
         "regime_no_codes": "This tax profile doesn't use product tax codes.",
-        "invalid": "Check this value."
+        "invalid": "Check this value.",
+        "category_needs_zero_rate": "Only a 0% code has a category."
+      },
+      "category": "GSTR-1 category",
+      "rowCategory": "GSTR-1 category, row {row}",
+      "categoryHint": "Decides the column in GSTR-1 table 8. Applies to new invoices.",
+      "categories": {
+        "unset": "Not chosen (counts as nil-rated)",
+        "nil_rated": "Nil-rated",
+        "exempt": "Exempt",
+        "non_gst": "Non-GST"
       }
     }
   },
@@ -1943,6 +1953,7 @@
     "baseTotal": "Base ({currency})",
     "taxBreakdown": "Tax breakdown",
     "linkedInvoices": "Invoices & credit notes",
+    "documents": "Documents",
     "noInvoices": "No invoice yet.",
     "printInvoice": "Print",
     "picklist": "Pick list",
@@ -2320,10 +2331,10 @@
       "gstr1_b2cs": "GSTR-1 B2CS",
       "gstr1_cdnr": "GSTR-1 CDNR (credit notes, registered buyers)",
       "gstr1_cdnur": "GSTR-1 CDNUR (credit notes, unregistered buyers)",
-      "gstr1_nil": "GSTR-1 Table 8 (nil-rated, exempt, non-GST)",
-      "gstr1_hsn_b2b": "GSTR-1 HSN, registered buyers (B2B)",
-      "gstr1_hsn_b2c": "GSTR-1 HSN, unregistered buyers (B2C)",
-      "gstr1_docs": "GSTR-1 Table 13 (documents issued)",
+      "gstr1_nil": "GSTR-1 Nil-rated, exempt and non-GST (Table 8)",
+      "gstr1_hsn_b2b": "GSTR-1 HSN B2B (Table 12A)",
+      "gstr1_hsn_b2c": "GSTR-1 HSN B2C (Table 12B)",
+      "gstr1_docs": "GSTR-1 Documents issued (Table 13)",
       "register": "Sales register"
     },
     "format": {
@@ -2338,7 +2349,7 @@
     "exportBadRange": "Check the date range (up to 366 days, start before end).",
     "exportFailed": "The export could not be created. Try again.",
     "exportNoInrRate": "{number} is in a foreign currency and has no locked INR exchange rate, so GSTR-1 cannot be exported for this period.",
-    "gstrScope": "GSTR-1 files leave out export invoices (find them in the sales register) and marketplace invoices whose channel sent no tax lines.",
+    "gstrScope": "GSTR-1 files leave out export invoices (find them in the sales register) and marketplace invoices whose channel sent no usable tax lines.",
     "amountPaid": "Paid",
     "amountCredited": "Credited",
     "amountRefunded": "Refunded in cash",
@@ -2347,7 +2358,9 @@
     "cashRefund": "Cash refund",
     "noCashRefund": "No cash refund",
     "refundFrom": "From register {register}",
-    "cashRefundHint": "Pays back what the buyer paid above the new total and takes it out of the register's expected cash."
+    "cashRefundHint": "Pays back what the buyer paid above the new total and takes it out of the register's expected cash.",
+    "exportOmitted": "{count, plural, one {# marketplace document is} other {# marketplace documents are}} missing from this file, because the channel sent no usable tax lines. Filter by source Marketplace and open an invoice to see the reason. Credit notes are counted too.",
+    "seriesPending": "Changes to {prefix} on {date}."
   },
   "landing": {
     "title": "Omnichannel ERP",
@@ -3932,5 +3945,191 @@
     },
     "rateLimited": "Too many tries. Wait 15 minutes, then try again.",
     "signInAgain": "Sign in again"
+  },
+  "taxLines": {
+    "title": "Tax lines from the channel",
+    "status": {
+      "none": "Not received",
+      "verified": "Verified",
+      "rejected": "Rejected"
+    },
+    "included": "The tax on every line adds up, so this invoice can be used in tax exports.",
+    "explain": {
+      "none": "The channel sent no tax lines for this invoice.",
+      "rejected": "The channel's tax lines were not saved."
+    },
+    "leftOutIndia": "This invoice is left out of the GSTR-1 files and the sales register. Enter it by hand in your return.",
+    "leftOut": "This invoice is left out of the sales register.",
+    "reason": {
+      "tax_regime": "The tax lines are not Indian GST.",
+      "supply_type": "The supply type does not match the seller's and buyer's states.",
+      "place_of_supply": "The place of supply is missing or is not an Indian state code.",
+      "buyer_gstin": "The buyer's GSTIN is not valid.",
+      "seller_gstin": "The seller's GSTIN is not valid.",
+      "lines": "The document has no lines, or more than 200.",
+      "quantity": "A line has no valid quantity.",
+      "unit_price": "A line has no valid unit price.",
+      "discount": "A line has no valid discount.",
+      "taxable_value": "A line has no valid taxable value.",
+      "tax_rate": "A line has no valid tax rate.",
+      "cgst_amount": "A line has no valid CGST amount.",
+      "sgst_amount": "A line has no valid SGST amount.",
+      "igst_amount": "A line has no valid IGST amount.",
+      "line_total": "A line total is not its taxable value plus tax.",
+      "hsn_sac": "A line has an HSN or SAC code that is not valid.",
+      "uom": "A line has a unit that is not valid.",
+      "tax_category": "A line's tax category does not match its rate.",
+      "tax_split": "CGST, SGST and IGST do not match the supply type.",
+      "tax_amount": "A line's tax does not match its rate.",
+      "document_total": "The lines do not add up to the invoice total.",
+      "stored_total": "The lines do not match the totals already saved for this invoice.",
+      "other": "The channel's tax lines could not be checked ({code})."
+    }
+  },
+  "eway": {
+    "title": "E-way bill",
+    "status": {
+      "required": "Required",
+      "not_required": "Not required",
+      "unknown": "Check needed",
+      "export": "Check needed",
+      "generated": "Number saved"
+    },
+    "hint": {
+      "required": "This consignment is above the e-way bill limit. Goods must not move without one.",
+      "export": "This app can't prepare e-way bills for exports. Check on the e-way bill portal whether you need one before the goods move.",
+      "not_required": "This consignment does not need an e-way bill. You can still save transport details.",
+      "unknown": "The document is in a foreign currency without an INR exchange rate, so the e-way bill limit can't be checked."
+    },
+    "showDetails": "Show transport details",
+    "hideDetails": "Hide transport details",
+    "choose": "Choose…",
+    "field": {
+      "transportMode": "Transport mode",
+      "distanceKm": "Distance (km)",
+      "vehicleNumber": "Vehicle number",
+      "vehicleType": "Vehicle type",
+      "transporterId": "Transporter ID",
+      "transporterName": "Transporter name",
+      "transporterDocNo": "Transport document no.",
+      "transporterDocDate": "Transport document date",
+      "ewayBillNo": "E-way bill number",
+      "ewayBillGeneratedAt": "E-way bill generated at"
+    },
+    "mode": {
+      "road": "Road",
+      "rail": "Rail",
+      "air": "Air",
+      "ship": "Ship"
+    },
+    "vehicleType": {
+      "regular": "Regular",
+      "over_dimensional": "Over-dimensional cargo"
+    },
+    "generatedHint": "Leave the time empty to use the moment you save a new e-way bill number.",
+    "save": "Save transport details",
+    "saved": "Transport details saved.",
+    "saveFirst": "Save your changes first. The file only contains saved details.",
+    "fixFields": "Check the highlighted fields.",
+    "fieldError": {
+      "transportMode": "Choose a transport mode.",
+      "distanceKm": "Enter whole kilometres from 1 to 4,000.",
+      "vehicleNumber": "Enter 7 to 15 letters and numbers, like MH12AB1234.",
+      "vehicleType": "Choose a vehicle type.",
+      "transporterId": "Enter the 15-character GSTIN or TRANSIN.",
+      "transporterName": "Use up to 100 characters.",
+      "transporterDocNo": "Use up to 15 letters, numbers, slashes or dashes.",
+      "transporterDocDate": "Enter a valid date.",
+      "ewayBillNo": "Enter the 12-digit e-way bill number.",
+      "ewayBillNoMissing": "Enter the e-way bill number for this date.",
+      "ewayBillGeneratedAt": "Enter a valid date and time."
+    },
+    "download": "Download NIC e-way bill JSON",
+    "downloaded": "E-way bill JSON downloaded.",
+    "downloadFailed": "The e-way bill file could not be created. Try again.",
+    "incomplete": "Some details are missing or wrong, so the file was not created.",
+    "issue": {
+      "required": "Required for the e-way bill.",
+      "invalid": "Not valid.",
+      "too_long": "Too long. The limit is 16 characters.",
+      "before_document": "Can't be before the invoice date."
+    },
+    "refusal": {
+      "below_threshold": "No e-way bill needed: the consignment is not above {limit}.",
+      "export": "This file isn't available for export invoices.",
+      "rate_missing": "This invoice is in a foreign currency and has no locked INR exchange rate.",
+      "document_state": "Only an issued invoice or delivery challan from this workspace can have an e-way bill.",
+      "not_india": "This document has no Indian GST, so no e-way bill applies.",
+      "india_only": "E-way bills are only available to workspaces in India.",
+      "not_found": "That invoice is no longer in this workspace."
+    },
+    "document": {
+      "title": "Correct on the document",
+      "hint": "These come from the issued document. Correct your own details in Settings, and buyer or product details on their records. Then void this document and issue a new one.",
+      "docNo": "Document number",
+      "seller_gstin": "Your GSTIN",
+      "seller_name": "Your business name",
+      "seller_state": "Your state",
+      "buyer_name": "Buyer name",
+      "buyer_gstin": "Buyer GSTIN",
+      "buyer_state": "Buyer state",
+      "dispatch_address": "Dispatch address",
+      "dispatch_place": "Dispatch city",
+      "dispatch_state": "Dispatch state",
+      "dispatch_pin": "Dispatch PIN code",
+      "shipTo_address": "Delivery address",
+      "shipTo_place": "Delivery city",
+      "shipTo_state": "Delivery state",
+      "shipTo_pin": "Delivery PIN code",
+      "lines": "Goods on the document",
+      "line_hsnSac": "HSN code, line {row}",
+      "other": "Another detail"
+    }
+  },
+  "fyPrefix": {
+    "banner": "Confirm your invoice number prefixes for {year}.",
+    "bannerCta": "Review & confirm prefixes",
+    "settingsTitle": "Document number series",
+    "settingsSubtitle": "Prefixes and running numbers of your documents. Indian invoice numbers must be unique within a financial year.",
+    "settingsNeeded": "Some prefixes are not confirmed for {year} yet.",
+    "settingsDone": "All prefixes in use are confirmed for {year}.",
+    "settingsCta": "Confirm FY Prefixes",
+    "settingsEdit": "Change a prefix in Invoices",
+    "settingsAdminOnly": "Only Tenant Admins can change a prefix outside the yearly confirmation.",
+    "settingsEmpty": "No numbers used yet.",
+    "nextNumber": "Next number {number}",
+    "confirmedFor": "Confirmed for {year}",
+    "notConfirmed": "Not confirmed yet",
+    "pending": "{prefix} from {date}",
+    "title": "Confirm Financial Year Prefixes",
+    "subtitle": "Check the prefix of each document type. Keep the old one if you don't want to change it.",
+    "current": "Running year",
+    "target": "Year to confirm",
+    "from": "Effective from",
+    "explainEarly": "You can confirm from 15 March. Documents until 31 March keep the old prefix, and the new one starts on {date}. Numbers keep counting.",
+    "explainNow": "{year} started on {date}, so a changed prefix applies from the next document. Numbers keep counting. From 15 March you can confirm the next year ahead, and it takes effect on 1 April.",
+    "now": "Now <code>{prefix}</code>, last confirmed for {year}",
+    "confirm": "Confirm prefixes",
+    "saved": "Prefixes confirmed for {year}.",
+    "savedEarly": "Prefixes confirmed for {year}. Changes start on {date}.",
+    "fixFields": "Check the highlighted prefixes.",
+    "prefixInvalid": "Use 1 to 16 letters, numbers, slashes, dashes or underscores.",
+    "prefixTwice": "Another row already uses this prefix.",
+    "prefixTaken": "Another document type already uses one of these prefixes. Choose a different one.",
+    "prefixTooLong": "With its number, a changed prefix is longer than the 16 characters GST allows. Shorten it.",
+    "changed": "The prefixes to confirm have changed. Reload the page and try again.",
+    "series": {
+      "sales_order": "Sales orders",
+      "tax_invoice": "Tax invoices",
+      "b2b": "B2B invoices",
+      "pos": "POS bills",
+      "proforma": "Proformas",
+      "delivery_challan": "Delivery challans",
+      "credit_note": "Credit notes",
+      "receipt": "Receipts",
+      "quotation": "Quotations",
+      "manifest": "Manifests",
+      "purchase_order": "Purchase orders"
+    }
   }
 }

@@ -178,6 +178,16 @@ export function ewayBillBlock(
   return parseUnits(value) > parseUnits(EWAY_BILL_THRESHOLD_INR) ? null : "below_threshold";
 }
 
+export type EwayNeed = "required" | "not_required" | "unknown" | "export";
+
+/** What a person has to do about this document. Same rule as app.rpc_order_eway_bills, which the warehouse sees. */
+export function ewayBillNeed(d: Parameters<typeof ewayBillBlock>[0]): EwayNeed {
+  const block = ewayBillBlock(d.supplyType === "export" ? { ...d, supplyType: null } : d);
+  if (block !== null && block !== "rate_missing") return "not_required";
+  if (d.supplyType === "export") return "export";
+  return block === null ? "required" : "unknown";
+}
+
 /** Letter codes used in addresses (ISO 3166-2:IN, old and new spellings) -> GST state code. */
 const STATE_LETTERS: Record<string, string> = {
   JK: "01", HP: "02", PB: "03", CH: "04", UK: "05", UT: "05", HR: "06", DL: "07", RJ: "08", UP: "09", BR: "10", SK: "11", AR: "12", NL: "13",

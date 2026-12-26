@@ -6,7 +6,7 @@ import { SandboxMarketplaceAdapter } from "../../adapters/marketplace/sandbox.ts
 import { buildAccountingExport, GstCurrencyError, gstr1Docs } from "../../lib/exports/accounting.ts";
 import { formatUnits, parseUnits, sumUnits } from "../../lib/money/decimal.ts";
 import { computeDocumentTax } from "../../lib/tax/engine.ts";
-import { buildEwayBill, consignmentValueInr, ewayBillBlock, gstStateCode } from "../../lib/tax/eway-bill.ts";
+import { buildEwayBill, consignmentValueInr, ewayBillBlock, ewayBillNeed, gstStateCode } from "../../lib/tax/eway-bill.ts";
 import { fyPrefixReminder, indianFyLabel, indianFyStart, suggestFyPrefix } from "../../lib/tax/indian-fy.ts";
 import { mergeRateCategories, readTaxRates, taxRatesUpdateSchema } from "../../lib/tax/rates.ts";
 
@@ -215,6 +215,18 @@ test("e-way bill: needed above 50,000 INR, not at it; foreign currency at its lo
   assert.equal(at("90000", { taxRegime: "UK_VAT" }), "not_india");
   assert.equal(at("90000", { status: "void" }), "document_state");
   assert.equal(at("90000", { source: "marketplace" }), "document_state");
+});
+
+test("e-way bill: a large export is never called 'not required'", () => {
+  const need = (grandTotal, over = {}) => ewayBillNeed(eway({ grandTotal, ...over }));
+  assert.equal(need("50000.01"), "required");
+  assert.equal(need("50000"), "not_required");
+  assert.equal(need("90000", { supplyType: "export" }), "export");
+  assert.equal(need("50000", { supplyType: "export" }), "not_required");
+  const usd = { currency: "USD", baseCurrency: "INR", exchangeRate: null };
+  assert.equal(need("600", usd), "unknown");
+  assert.equal(need("600", { ...usd, supplyType: "export" }), "export");
+  assert.equal(need("90000", { taxRegime: "CUSTOM" }), "not_required");
 });
 
 test("e-way bill JSON: consumer sale within the state", () => {

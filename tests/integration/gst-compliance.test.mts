@@ -47,7 +47,7 @@ const b2b = await import("@/app/(dashboard)/b2b/actions");
 const integrations = await import("@/app/(dashboard)/integrations/actions");
 const ewayRoute = await import("@/app/(dashboard)/invoices/[invoiceId]/eway-bill/route");
 const csvRoute = await import("@/app/(dashboard)/invoices/export/route");
-const { getInvoice, getOrder, listOrderEwayBills } = await import("@/lib/orders/queries");
+const { getInvoice, getOrder, listDocumentSeries, listOrderEwayBills } = await import("@/lib/orders/queries");
 const { listWarehouses } = await import("@/lib/catalog/queries");
 const { getShellData, getWorkspaceSettings } = await import("@/lib/tenant/queries");
 const { listChannelConnections } = await import("@/lib/marketplace/queries");
@@ -165,7 +165,8 @@ describe("stage 2 GST (real sessions, real DB)", () => {
     if (profile) await owner`update public.tax_profiles set config = ${owner.json(profile.config as never)} where id = ${profile.id}`;
     if (warehouse) await owner`update public.warehouses set address = ${owner.json(warehouse.address as never)} where id = ${warehouse.id}`;
     for (const s of series) {
-      await owner`update public.invoice_number_series set prefix = ${s.prefix as string}, fiscal_year_label = null, fy_confirmed_at = null, fy_confirmed_by = null,
+      await owner`update public.invoice_number_series set prefix = ${s.prefix as string}, created_at = ${s.created_at as Date},
+        fiscal_year_label = ${s.fiscal_year_label as string | null}, fy_confirmed_at = null, fy_confirmed_by = null,
         pending_prefix = null, pending_prefix_from = null where tenant_id = ${TENANT_ONE} and series_key = ${s.series_key as string}`;
     }
     await closeAnonymousPools();
@@ -346,7 +347,7 @@ describe("stage 2 GST (real sessions, real DB)", () => {
 
     as("warehouse");
     const [listed] = await listOrderEwayBills(orderId);
-    assert.deepEqual([listed!.invoiceId, listed!.required], [invoice.id, true]);
+    assert.deepEqual([listed!.invoiceId, listed!.need], [invoice.id, "required"]);
     assert.ok(!/59000|50000|590/.test(JSON.stringify(listed).replace(invoice.id, "")), "no amount for the warehouse");
     const updates = await audits("eway_bill.updated");
     const bad = await invoices.updateEwayBillDetailsAction(transport(invoice.id, { distanceKm: 9999, vehicleNumber: "??" }));
@@ -379,7 +380,7 @@ describe("stage 2 GST (real sessions, real DB)", () => {
 
   it("1 April: the reminder appears, wrong prefixes are refused, a confirmation clears it and new numbers use the new prefix", async () => {
     as("ops");
-    series = [...(await owner<Json[]>`select series_key, prefix from public.invoice_number_series where tenant_id = ${TENANT_ONE}`)];
+    series = [...(await owner<Json[]>`select series_key, prefix, fiscal_year_label, created_at from public.invoice_number_series where tenant_id = ${TENANT_ONE}`)];
     await owner`update public.invoice_number_series set created_at = now() - interval '1 year', fiscal_year_label = null where tenant_id = ${TENANT_ONE}`;
     const reminder = (await getShellData()).fyPrefixReminder;
     assert.ok(reminder?.needed);
@@ -405,12 +406,33 @@ describe("stage 2 GST (real sessions, real DB)", () => {
     assert.equal(await audits("document_series.fy_confirmed"), count + 1);
     const after = (await getShellData()).fyPrefixReminder;
     assert.deepEqual([after?.needed, after?.unconfirmedSeries], [false, []]);
+    // A dialog that was open meanwhile must not put the old prefixes back.
+    const late = await invoices.confirmFiscalYearPrefixesAction(input([{ seriesKey: "tax_invoice", prefix: "OLD-" }]));
+    assert.ok(!late.ok && late.fieldErrors?.series_key, JSON.stringify(late));
+    assert.equal(await audits("document_series.fy_confirmed"), count + 1);
     if (reminder.effectiveFrom === null || reminder.currentFy === reminder.targetFy) {
       const next = await bill(await sell());
       assert.ok(next.invoiceNumber.startsWith(reminder.suggestedPrefixes.tax_invoice!), next.invoiceNumber);
       assert.ok(next.invoiceNumber.length <= 16);
       const table13 = await rows("gstr1_docs");
       assert.ok(table13.some((r) => r[1] === reminder.suggestedPrefixes.tax_invoice && r[3] === next.invoiceNumber), "the new prefix has its own row");
+    }
+  });
+
+  it("a prefix that became due on 1 April is shown as the one in use, and a series form opened before it is refused", async () => {
+    const stored = async () => (await owner<Json[]>`select prefix, pending_prefix, padding from public.invoice_number_series where tenant_id = ${TENANT_ONE} and series_key = 'tax_invoice'`)[0]!;
+    const before = await stored();
+    as("admin");
+    try {
+      await owner`update public.invoice_number_series set prefix = 'OLD-', pending_prefix = 'DUE/', pending_prefix_from = now() - interval '1 minute' where tenant_id = ${TENANT_ONE} and series_key = 'tax_invoice'`;
+      const shown = (await listDocumentSeries()).find((s) => s.seriesKey === "tax_invoice");
+      assert.deepEqual([shown?.prefix, shown?.pendingPrefix, shown?.pendingFrom], ["DUE/", null, null]);
+      refused(await invoices.setDocumentSeriesAction({ seriesKey: "tax_invoice", prefix: "OLD-", padding: 5, expectedPrefix: "OLD-" }), "stale");
+      assert.deepEqual([(await stored()).prefix, (await stored()).pending_prefix], ["OLD-", "DUE/"], "nothing was saved");
+      ok(await invoices.setDocumentSeriesAction({ seriesKey: "tax_invoice", prefix: "DUE/", padding: 5, expectedPrefix: "DUE/" }));
+      assert.deepEqual(await stored(), { prefix: "DUE/", pending_prefix: null, padding: 5 });
+    } finally {
+      await owner`update public.invoice_number_series set prefix = ${before.prefix as string}, padding = ${before.padding as number}, pending_prefix = null, pending_prefix_from = null where tenant_id = ${TENANT_ONE} and series_key = 'tax_invoice'`;
     }
   });
 

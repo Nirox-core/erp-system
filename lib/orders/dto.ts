@@ -1,3 +1,5 @@
+import type { EwayNeed } from "@/lib/tax/eway-bill";
+
 /**
  * Client-safe DTOs for Phase 5A. Money is a NUMERIC string (never a JS float). Money fields are
  * `null` when the viewer lacks `orders.view_money` (warehouse_staff pick / pack views).
@@ -380,8 +382,7 @@ export type OrderEwayBillDto = {
   invoiceId: string;
   invoiceNumber: string;
   invoiceType: "tax_invoice" | "delivery_challan";
-  /** More than 50,000 INR inside India; null = foreign currency without a locked INR rate. */
-  required: boolean | null;
+  need: EwayNeed;
   details: EwayBillDetailsDto;
 };
 

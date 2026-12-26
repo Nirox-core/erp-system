@@ -10,11 +10,13 @@ import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction } from "@/lib/auth/guards";
 import { PERMISSIONS } from "@/lib/auth/rbac";
-import { CATALOG_WRITERS, invalidInput, requireRoleLocked } from "@/lib/catalog/action-helpers";
+import { CATALOG_WRITERS, invalidInput, requireRoleLocked, StaleRecordError } from "@/lib/catalog/action-helpers";
 import { withTenant } from "@/lib/db";
 import type { ActionResultWith } from "@/lib/db/errors";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { ordersFailure } from "@/lib/orders/action-helpers";
+import type { EwayBillDetailsDto } from "@/lib/orders/dto";
+import { ewayDetails } from "@/lib/orders/queries";
 import {
   creditNoteSchema,
   documentSeriesSchema,
@@ -251,6 +253,7 @@ export async function setDocumentSeriesAction(
         select * from app.rpc_document_series_set(${v.seriesKey}, ${v.prefix}, ${v.padding}::int)
       `);
       const before = rows[0];
+      if (v.expectedPrefix !== undefined && before?.old_prefix !== v.expectedPrefix) throw new StaleRecordError();
       await logAction(tx, {
         action: AUDIT_ACTIONS.documentSeriesUpdated,
         entityType: "document_series",
@@ -307,18 +310,19 @@ export async function confirmFiscalYearPrefixesAction(
 
 /**
  * Saves every e-way bill transport field of one invoice or challan. Open to warehouse_staff, who cannot read invoices: the
- * RPC returns transport fields only, never an amount.
+ * RPC returns transport fields only, never an amount. Managers and the warehouse edit the same fields, so a form opened
+ * before somebody else's save is refused (the error rolls the update back).
  */
 export async function updateEwayBillDetailsAction(
   input: z.input<typeof ewayBillDetailsSchema>
-): Promise<ActionResultWith<{ invoiceId: string }>> {
+): Promise<ActionResultWith<{ invoiceId: string; details: EwayBillDetailsDto }>> {
   const guard = await guardTenantAction("invoices.eway", "invoices.eway.update");
   if (!guard.ok) return guard.failure;
   const parsed = ewayBillDetailsSchema.safeParse(input);
   if (!parsed.success) return invalidInput(parsed.error);
   const v = parsed.data;
   try {
-    await withTenant(async (tx) => {
+    const saved = await withTenant(async (tx) => {
       await requireRoleLocked(tx, PERMISSIONS["invoices.eway"]);
       const details = {
         transport_mode: v.transportMode,
@@ -337,6 +341,11 @@ export async function updateEwayBillDetailsAction(
       `);
       const row = rows[0];
       if (!row) throw new Error("rpc_eway_bill_details_set returned no row");
+      if (v.expected) {
+        const before = ewayDetails(row.before);
+        const expected = v.expected;
+        if ((Object.keys(before) as (keyof EwayBillDetailsDto)[]).some((k) => before[k] !== expected[k])) throw new StaleRecordError();
+      }
       await logAction(tx, {
         action: AUDIT_ACTIONS.ewayBillUpdated,
         entityType: "invoice",
@@ -345,10 +354,11 @@ export async function updateEwayBillDetailsAction(
         before: row.before,
         after: row.after,
       });
+      return ewayDetails(row.after);
     });
     revalidatePath("/invoices");
     revalidatePath("/orders");
-    return { ok: true, data: { invoiceId: v.invoiceId } };
+    return { ok: true, data: { invoiceId: v.invoiceId, details: saved } };
   } catch (err) {
     return ordersFailure(err, "invoices-eway");
   }

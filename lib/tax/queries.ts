@@ -9,7 +9,7 @@ import { SettingsForbiddenError } from "@/lib/tenant/queries";
 import { isMembershipRole } from "@/types";
 
 import { normalizeTaxCode, regimeUsesTaxCodes } from "./engine";
-import { readTaxRates } from "./rates";
+import { readTaxRates, type TaxCodeRate } from "./rates";
 
 export type TaxRatesDTO = {
   name: string;
@@ -17,7 +17,7 @@ export type TaxRatesDTO = {
   pricesIncludeTax: boolean;
   usesCodes: boolean;
   defaultRate: string | null;
-  codes: { code: string; rate: string; products: number }[];
+  codes: (TaxCodeRate & { products: number })[];
   /** Codes on live products that have no rate here. */
   unknownCodes: { code: string; products: number }[];
   /** Pass back as expectedUpdatedAt. */

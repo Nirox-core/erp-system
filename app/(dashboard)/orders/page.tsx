@@ -13,7 +13,7 @@ import { CatalogForbiddenError, listTaxProfileOptions, listWarehouses } from "@/
 import { MarketplaceForbiddenError, listChannelConnections } from "@/lib/marketplace/queries";
 import { listManualStores } from "@/lib/marketplace/store-queries";
 import { listB2bAccounts } from "@/lib/orders/queries";
-import { OrdersForbiddenError, getOrder, listOrders, listStoreSales } from "@/lib/orders/queries";
+import { OrdersForbiddenError, getOrder, listOrderEwayBills, listOrders, listStoreSales } from "@/lib/orders/queries";
 import { orderListFiltersSchema } from "@/lib/orders/schemas";
 import { getShellData } from "@/lib/tenant/queries";
 
@@ -68,7 +68,7 @@ export default async function OrdersPage({
   const detail = orderId ? await getOrder(orderId) : null;
   if (orderId && !detail) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
-  const [warehouses, accounts, taxProfiles, connections, stores, storeSales, shell] = await Promise.all([
+  const [warehouses, accounts, taxProfiles, connections, stores, storeSales, shell, ewayBills] = await Promise.all([
     listWarehouses().catch((err: unknown) => {
       if (err instanceof CatalogForbiddenError) return [];
       throw err;
@@ -93,6 +93,7 @@ export default async function OrdersPage({
     listManualStores(),
     can(session.role, "orders.view_money") ? listStoreSales() : Promise.resolve([]),
     getShellData(),
+    detail && can(session.role, "invoices.eway") ? listOrderEwayBills(detail.id) : Promise.resolve([]),
   ]);
 
   const historySlot = detail ? (
@@ -117,6 +118,7 @@ export default async function OrdersPage({
         canLogisticsDispatch={canLogisticsDispatch}
         canManageShippingMode={canManageShippingMode}
         detail={detail}
+        ewayBills={ewayBills}
         openNew={openNew}
         presetAccountId={optional(raw.accountId) ?? null}
         warehouses={warehouses}
