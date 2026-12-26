@@ -358,7 +358,7 @@ SELECT
   now() - (p.g * interval '9 hours') - ((p.h % 300) * interval '1 minute'),
   now() - (p.g * interval '9 hours')
 FROM priced p
-ON CONFLICT (tenant_id, channel, external_order_id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO public.usage_counters (tenant_id, metric_key, period_start, period_end, used_value, limit_value)
 SELECT t.id, 'monthly_orders', date_trunc('month', now()), date_trunc('month', now()) + interval '1 month',

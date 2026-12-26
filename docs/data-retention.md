@@ -10,13 +10,14 @@ it before you sell in other countries.
 | --- | --- | --- |
 | **8 years** | Invoices, credit notes, payments, orders, `stock_ledger`, tax records, and the `audit_logs` rows about them | Never deleted by the system. No clean-up exists yet, because no record is 8 years old. |
 | **365 days** | Sign-in and security events that are not about a business record: failed sign-ins, reached limits, second-step events, session ends | **Not deleted yet.** They are rows of `audit_logs`, which nobody can delete from. See "Known gap". |
-| **90 days** | `sync_logs`, `notification_delivery_logs`, `catalog_import_batches` | Nightly clean-up |
+| **90 days** | `sync_logs`, `notification_delivery_logs`, `catalog_import_batches`, `order_import_batches` | Nightly clean-up |
 | **24 hours**, then until the next night | `app.context_claims`, `app.ops_alert_dedupe` | Nightly clean-up |
 | **1 hour**, then until the next night | `app.auth_rate_limits` (hashes of addresses, no addresses) | Nightly clean-up |
 
 The nightly job runs `jobs.run_retention_cleanup()` at 20:20 UTC (01:50 in India) through `pg_cron`. It removes at most
 20,000 rows per table and night, so a large backlog takes several nights. After 90 days a catalog import can no longer be
-recognised as a repeat of an earlier one.
+recognised as a repeat of an earlier one. The orders of an uploaded file stay; only the upload's own record goes, and the
+duplicate check on order numbers still stops the same file.
 
 ## Why the clean-up cannot reach statutory records
 

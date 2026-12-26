@@ -240,13 +240,13 @@ export async function loadPublishStock(tx: DbTx, productId: string): Promise<Pub
 export type OversoldStore = { store: string; sku: string; websiteQty: number; available: string };
 
 /**
- * Hand-listed stores that show more units than are left of an order's SKUs, of their combo components, or of combos that
+ * Hand-listed stores that show more units than are left of the orders's SKUs, of their combo components, or of combos that
  * share those components. Nobody but the user can lower those numbers.
  */
-export async function loadOversoldStores(tx: DbTx, orderId: string): Promise<OversoldStore[]> {
+export async function loadOversoldStores(tx: DbTx, orders: string | readonly string[]): Promise<OversoldStore[]> {
   const rows = await tx.execute<{ store_name: string; sku: string; shown_qty: number; available: string }>(sql`
     with sold as (
-      select distinct product_id from public.order_items where order_id = ${orderId}::uuid and product_id is not null
+      select distinct product_id from public.order_items where order_id in (select x::uuid from jsonb_array_elements_text(${JSON.stringify([orders].flat())}::jsonb) x) and product_id is not null
     ), leaf as (
       select product_id from sold
       union select b.component_product_id from public.product_bundle_items b join sold on sold.product_id = b.bundle_product_id

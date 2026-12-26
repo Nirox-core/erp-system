@@ -387,3 +387,18 @@ export const documentOperations = pgTable("document_operations", {
   actorUserId: uuid("actor_user_id"),
   createdAt: ts("created_at").notNull(),
 });
+
+/** One row per uploaded order file (migration 037); removed after 90 days. Written only by app.rpc_order_import_commit. */
+export const orderImportBatches = pgTable("order_import_batches", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  idempotencyKey: text("idempotency_key").notNull(),
+  requestHash: text("request_hash").notNull(),
+  preset: text("preset").$type<"generic" | "flipkart" | "amazon">().notNull(),
+  manualStoreId: uuid("manual_store_id"),
+  warehouseId: uuid("warehouse_id").notNull(),
+  status: text("status").$type<"committed">().notNull(),
+  summaryJson: jsonb("summary_json").notNull(),
+  createdBy: uuid("created_by"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+});

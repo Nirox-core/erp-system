@@ -83,7 +83,7 @@ export class CsvParseFailure extends Error {
  * newlines, CRLF or LF records. Fully blank lines are skipped. `maxRecords` bounds work on hostile
  * input (header + data rows).
  */
-export function parseCsv(text: string, maxRecords = CATALOG_IMPORT_MAX_ROWS + 1): string[][] {
+export function parseCsv(text: string, maxRecords = CATALOG_IMPORT_MAX_ROWS + 1, delimiter: "," | "\t" = ","): string[][] {
   if (text.includes("\u0000")) throw new CsvParseFailure("binary");
   const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const records: string[][] = [];
@@ -122,7 +122,7 @@ export function parseCsv(text: string, maxRecords = CATALOG_IMPORT_MAX_ROWS + 1)
     if (ch === '"' && !fieldStarted) {
       inQuotes = true;
       fieldStarted = true;
-    } else if (ch === ",") {
+    } else if (ch === delimiter) {
       record.push(field);
       field = "";
       fieldStarted = false;
@@ -146,8 +146,8 @@ export function parseCsv(text: string, maxRecords = CATALOG_IMPORT_MAX_ROWS + 1)
 // Row validation
 // ---------------------------------------------------------------------------
 /** Spreadsheet formula starts (also after leading whitespace) and control-character starts. */
-const FORMULA_START = /^(?:\s*[=+\-@]|[\t\r\n])/;
-const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+export const FORMULA_START = /^(?:\s*[=+\-@]|[\t\r\n])/;
+export const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 const blankToNull = (v: unknown) => (typeof v === "string" && v.trim() === "" ? null : v);
 

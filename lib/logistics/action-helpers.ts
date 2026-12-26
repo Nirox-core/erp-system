@@ -9,7 +9,7 @@ import { CredentialKeyUnavailableError } from "@/lib/marketplace/credentials";
 /** Codes whose DETAIL is always set by our own RAISE (a field or state name, never row data). */
 const OUR_DETAIL_CODES = new Set<ActionFailure["error"]>([
   "insufficient_stock", "document_state", "return_exceeds", "courier_inactive", "shipment_state", "shipping_route", "ndr_state", "rto_state",
-  "insufficient_unexpired_stock", "batch_required", "batch_invalid",
+  "insufficient_unexpired_stock", "batch_required", "batch_invalid", "invalid_transition", "pack_mismatch", "pick_list_state",
 ]);
 
 /** Unique / check constraint name -> form field. */

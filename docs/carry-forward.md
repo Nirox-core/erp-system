@@ -177,6 +177,15 @@
 - [Due: Launch] [From: Stage 3A Step 2] Unsaved stock count lines ask before a link, reload or tab close, but not before the browser's Back button or a command palette jump.
 - [Due: Launch] [From: Stage 3A Step 2] Add a two-connection test for the lock order of the daily expiry scan and a found-item save against a simultaneous sale (fixed in 036 by locking balances first; checked by reading the code, not reproduced).
 - [Due: Launch] [From: Stage 3A Step 2] On Windows, `next build` fails in the prerender of `/_global-error` (`useContext` of null) when the working folder and the path `next` is started from differ in drive-letter case (d: / D:). `npm run build` is not affected; make `scripts/local-env.mjs` normalize the drive letter.
+- [Due: Stage 3B Step 2] [From: Stage 3B Step 1] Build the order upload, pick list and packing scan screens on the migration 037 backend and run the E2E checks. Bulk order upload covers hand-listed stores and Flipkart / Amazon exports; after E2E passes, remove this line and the reserved-batch line above.
+- [Due: Stage 3B Step 2] [From: Stage 3B Step 1] Warehouse staff can no longer set an order with expiry batches to packed / shipped, or book its parcel, without a matching scan (`pack_scan_required`). Point the existing Orders and Logistics buttons to the packing screen instead of only showing the refusal.
+- [Due: Launch] [From: Stage 3B Step 1] KNOWN BOUNDARY: the Flipkart and Amazon column names were written from their usual export layout, not from a real seller's file. Upload one current export of each and add any header that is refused.
+- [Due: Launch] [From: Stage 3B Step 1] Order upload matches rows by our own SKU only; use the saved marketplace SKU links when the seller SKU differs from ours.
+- [Due: Launch] [From: Stage 3B Step 1] The shipping charge in an Amazon order file is not added to the order (the preview warns); add it as a shipping line with its tax.
+- [Due: Launch] [From: Stage 3B Step 1] Combo parts without stock tracking are not stored with the order, so the pick list and the packing scan do not name them.
+- [Due: Launch] [From: Stage 3B Step 1] KNOWN BOUNDARY: when a connected marketplace itself reports an order as shipped, that is recorded without a packing scan (the parcel has already left).
+- [Due: Launch] [From: Stage 3B Step 1] Live setup: apply migration 037 and deploy the app together (it replaces the unique constraint on marketplace order numbers with a partial index that allows a cancelled upload to be uploaded again).
+- [Due: Launch] [From: Stage 3B Step 1] Add a two-connection test for an order upload running against simultaneous sales of the same products in reverse order (the upload locks all balances first; checked by reading the code, not reproduced).
 
 ## From Phase 8
 - [Due: Launch] [From: Phase 8] Suppliers list: add a per-supplier open AP (balance due) aggregate column.

@@ -61,6 +61,7 @@ const UNIQUE_FIELD: Record<string, string> = {
   price_lists_tenant_id_name_key: "name",
   price_lists_one_default_key: "isDefault",
   orders_tenant_store_ref_key: "storeOrderRef",
+  orders_tenant_channel_external_key: "externalOrderId",
 };
 
 function constraintName(err: unknown): string | null {
@@ -130,4 +131,5 @@ const OUR_DETAIL_CODES = new Set<ActionFailure["error"]>([
   "margin_approval",
   "quote_link",
   "feature_disabled",
+  "pack_mismatch",
 ]);

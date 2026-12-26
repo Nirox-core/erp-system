@@ -54,6 +54,8 @@ export type AppErrorCode =
   | "margin_approval"
   | "quote_link"
   | "feature_disabled"
+  | "pack_mismatch"
+  | "pick_list_state"
   | "courier_inactive"
   | "shipment_state"
   | "shipping_route"
@@ -142,6 +144,8 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM052: "margin_approval",
   OM053: "quote_link",
   OM054: "feature_disabled",
+  OM055: "pack_mismatch",
+  OM056: "pick_list_state",
   OM060: "courier_inactive",
   OM061: "shipment_state",
   OM062: "shipping_route",

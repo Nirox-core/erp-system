@@ -1,4 +1,4 @@
-import { date, bigint, boolean, char, integer, jsonb, numeric, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { date, bigint, boolean, char, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 /**
  * Phase 6 Drizzle mirror of supabase/migrations/20251222000020 (SQL is the source of truth: RLS,
@@ -223,4 +223,43 @@ export const rtoReceiptItems = pgTable("rto_receipt_items", {
   orderItemId: uuid("order_item_id").notNull(),
   availableQty: money("available_qty").notNull(),
   damagedQty: money("damaged_qty").notNull(),
+});
+
+/** Combined pick lists and packing scans: mirror of supabase/migrations/20260106000037. Written only by RPCs. */
+export const pickLists = pgTable("pick_lists", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  pickListNumber: text("pick_list_number").notNull(),
+  warehouseId: uuid("warehouse_id").notNull(),
+  status: text("status").$type<"open" | "completed" | "cancelled">().notNull(),
+  createdBy: uuid("created_by"),
+  completedAt: ts("completed_at"),
+  cancelledAt: ts("cancelled_at"),
+  closedBy: uuid("closed_by"),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+});
+
+export const pickListOrders = pgTable(
+  "pick_list_orders",
+  {
+    tenantId: uuid("tenant_id").notNull(),
+    pickListId: uuid("pick_list_id").notNull(),
+    orderId: uuid("order_id").notNull(),
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.pickListId, t.orderId] })]
+);
+
+export const orderPackVerifications = pgTable("order_pack_verifications", {
+  id: uuid("id").primaryKey(),
+  seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
+  tenantId: uuid("tenant_id").notNull(),
+  orderId: uuid("order_id").notNull(),
+  fingerprint: text("fingerprint").notNull(),
+  snapshot: jsonb("snapshot").notNull(),
+  manualItems: integer("manual_items").notNull(),
+  packedBy: uuid("packed_by"),
+  packedAt: ts("packed_at").notNull(),
+  createdAt: ts("created_at").notNull(),
 });
