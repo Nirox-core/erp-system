@@ -130,6 +130,47 @@ export const supplierPaymentSchema = z
 
 export const supplierPaymentVoidSchema = z.object({ paymentId: uuid, reason: z.string().trim().min(3).max(300) }).strict();
 
+export const SUPPLIER_RETURN_STATUSES = ["draft", "issued", "cancelled"] as const;
+export type SupplierReturnStatus = (typeof SUPPLIER_RETURN_STATUSES)[number];
+export const SUPPLIER_RETURN_REASONS = ["damaged", "expired", "excess", "wrong_item", "other"] as const;
+export type SupplierReturnReason = (typeof SUPPLIER_RETURN_REASONS)[number];
+
+export const supplierReturnCreateSchema = z
+  .object({
+    supplierId: uuid,
+    /** With an order: its currency and rate apply, and a product can go back only as often as it was received on it. */
+    purchaseOrderId: uuid.nullish(),
+    warehouseId: uuid,
+    reason: z.enum(SUPPLIER_RETURN_REASONS),
+    notes: text(1000),
+    /** Without an order. Empty = the supplier's currency and the workspace's saved rate. */
+    currency: currency.nullish(),
+    exchangeRate: exchangeRateSchema.nullish(),
+    lines: z
+      .array(
+        z.object({
+          productId: uuid,
+          /** Required for products with expiry tracking. */
+          batchId: uuid.nullish(),
+          sourceBucket: z.enum(["available", "damaged"]),
+          quantity: quantitySchema,
+          unitCost: moneySchema,
+          taxRate: taxRate.default("0"),
+        }).strict()
+      )
+      .min(1, "required")
+      .max(200, "too_many")
+      .refine((v) => new Set(v.map((l) => `${l.productId}:${l.batchId ?? ""}:${l.sourceBucket}`)).size === v.length, "duplicate_line"),
+    idempotencyKey: documentKeySchema,
+  })
+  .strict();
+
+/** The database adds a suffix per stock bucket to this key. */
+export const supplierReturnIssueSchema = z
+  .object({ supplierReturnId: uuid, expectedUpdatedAt: isoTime, idempotencyKey: idempotencyKeySchema.refine((v) => v.length <= 90, "key_too_long") })
+  .strict();
+export const supplierReturnCancelSchema = z.object({ supplierReturnId: uuid, expectedUpdatedAt: isoTime }).strict();
+
 const page = { page: z.coerce.number().int().min(1).max(10_000).default(1).catch(1), pageSize: z.coerce.number().int().min(1).max(100).default(25).catch(25) };
 const q = z.string().trim().max(120).optional().catch(undefined);
 export const supplierFiltersSchema = z.object({ q, ...page });
@@ -139,9 +180,19 @@ export const purchaseOrderFiltersSchema = z.object({
   supplierId: uuid.optional().catch(undefined),
   ...page,
 });
+export const supplierReturnFiltersSchema = z.object({
+  q,
+  status: z.enum(SUPPLIER_RETURN_STATUSES).optional().catch(undefined),
+  supplierId: uuid.optional().catch(undefined),
+  purchaseOrderId: uuid.optional().catch(undefined),
+  ...page,
+});
 export const receivingFiltersSchema = z.object({ q, ...page });
 export const valuationFiltersSchema = z.object({ q, ...page });
 export type SupplierSaveInput = z.input<typeof supplierSaveSchema>;
 export type PurchaseOrderSaveInput = z.input<typeof purchaseOrderSaveSchema>;
 export type GoodsReceiptInput = z.input<typeof goodsReceiptSchema>;
 export type SupplierPaymentInput = z.input<typeof supplierPaymentSchema>;
+export type SupplierReturnCreateInput = z.input<typeof supplierReturnCreateSchema>;
+export type SupplierReturnIssueInput = z.input<typeof supplierReturnIssueSchema>;
+export type SupplierReturnCancelInput = z.input<typeof supplierReturnCancelSchema>;

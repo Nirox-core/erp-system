@@ -164,6 +164,8 @@ type BusinessRow = {
   weight_unit: string | null;
   dimension_unit: string | null;
   invoice_footer: string | null;
+  upi_id: string | null;
+  upi_payee_name: string | null;
   base_currency: string | null;
 };
 
@@ -207,7 +209,7 @@ export async function updateBusinessProfileAction(
       // while the currency trigger below waits for that document.
       const tenants = await tx.execute<BusinessRow>(sql`
         select updated_at, country_code, name, legal_name, support_email, support_phone, registered_address,
-               timezone, weight_unit, dimension_unit, invoice_footer, base_currency
+               timezone, weight_unit, dimension_unit, invoice_footer, upi_id, upi_payee_name, base_currency
         from public.tenants for no key update
       `);
       const before = tenants[0];
@@ -265,6 +267,8 @@ export async function updateBusinessProfileAction(
         weight_unit: v.weightUnit,
         dimension_unit: v.dimensionUnit,
         invoice_footer: v.invoiceFooter,
+        upi_id: v.upiId === undefined ? before.upi_id : v.upiId,
+        upi_payee_name: v.upiPayeeName === undefined ? before.upi_payee_name : v.upiPayeeName,
         base_currency: v.baseCurrency,
       };
       // RLS tenants_update_own also requires tenant_admin; the id comes from the verified context.
@@ -274,7 +278,8 @@ export async function updateBusinessProfileAction(
           support_email = ${after.support_email}, support_phone = ${after.support_phone},
           registered_address = ${JSON.stringify(after.registered_address)}::jsonb,
           timezone = ${after.timezone}, weight_unit = ${after.weight_unit}, dimension_unit = ${after.dimension_unit},
-          invoice_footer = ${after.invoice_footer}, base_currency = ${after.base_currency}
+          invoice_footer = ${after.invoice_footer}, upi_id = ${after.upi_id}, upi_payee_name = ${after.upi_payee_name},
+          base_currency = ${after.base_currency}
         where id = app.current_tenant_id()
         returning updated_at
       `);
@@ -295,6 +300,8 @@ export async function updateBusinessProfileAction(
           weight_unit: before.weight_unit,
           dimension_unit: before.dimension_unit,
           invoice_footer: before.invoice_footer,
+          upi_id: before.upi_id,
+          upi_payee_name: before.upi_payee_name,
           base_currency: before.base_currency,
         },
         after: { ...after },

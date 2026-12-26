@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 
+import { UPI_ID_PATTERN } from "../invoices/upi-qr.ts";
 import { CURRENCIES, TIMEZONES } from "../onboarding/schema.ts";
 
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
@@ -50,6 +51,9 @@ export const businessProfileUpdateSchema = z.object({
   dimensionUnit: z.enum(["cm", "in"]),
   /** Printed on invoices (snapshotted at issue; issued invoices keep the old text). */
   invoiceFooter: optionalText(1000),
+  /** Shown as a payment code on unpaid INR invoices. "" clears the value; leaving the field out keeps it. */
+  upiId: optionalPattern(UPI_ID_PATTERN, "invalid_upi_id", 321).optional(),
+  upiPayeeName: optionalPattern(/^[^\p{C}]{1,99}$/u, "control_characters", 99).optional(),
   /** Changeable only until the first order / invoice / quotation exists (server + DB enforced). */
   baseCurrency: z.enum(CURRENCIES),
   tax: z.object({

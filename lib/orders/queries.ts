@@ -614,7 +614,8 @@ type InvoiceDetailRow = InvoiceRow & {
   voided_at: DbTimestamp | null;
 };
 
-function party(value: unknown): PartyDto {
+/** Stored buyer / seller snapshot -> DTO. */
+export function party(value: unknown): PartyDto {
   const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const s = (k: string) => (typeof v[k] === "string" && (v[k] as string).trim() ? (v[k] as string) : null);
   return {

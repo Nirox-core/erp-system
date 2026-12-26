@@ -597,6 +597,8 @@ export type BusinessProfileDTO = {
   weightUnit: string | null;
   dimensionUnit: string | null;
   invoiceFooter: string | null;
+  upiId: string | null;
+  upiPayeeName: string | null;
   baseCurrency: string | null;
   /** True once any order / invoice / quotation / credit note exists. */
   baseCurrencyLocked: boolean;
@@ -630,12 +632,14 @@ export async function getBusinessProfile(): Promise<BusinessProfileDTO> {
       weight_unit: string | null;
       dimension_unit: string | null;
       invoice_footer: string | null;
+      upi_id: string | null;
+      upi_payee_name: string | null;
       base_currency: string | null;
       currency_locked: boolean;
     }>(sql`
       select t.updated_at, t.name, t.legal_name, t.support_email, t.support_phone, t.country_code,
              t.registered_address, t.timezone, t.weight_unit, t.dimension_unit, t.invoice_footer,
-             t.base_currency,
+             t.upi_id, t.upi_payee_name, t.base_currency,
              (exists (select 1 from public.orders)
               or exists (select 1 from public.invoices)
               or exists (select 1 from public.quotations)
@@ -675,6 +679,8 @@ export async function getBusinessProfile(): Promise<BusinessProfileDTO> {
       weightUnit: t.weight_unit,
       dimensionUnit: t.dimension_unit,
       invoiceFooter: t.invoice_footer,
+      upiId: t.upi_id,
+      upiPayeeName: t.upi_payee_name,
       baseCurrency: t.base_currency,
       baseCurrencyLocked: t.currency_locked,
       taxProfile: tp

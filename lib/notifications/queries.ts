@@ -170,6 +170,8 @@ export type AlertSettingsDTO = {
   surgeEnabled: boolean;
   surgeThreshold: number;
   surgeWindowSeconds: number;
+  /** Scheduled overdue-payment e-mails to this workspace's customers. Off until turned on. */
+  paymentRemindersEnabled: boolean;
   timezone: string;
   updatedAt: string | null;
 };
@@ -200,9 +202,9 @@ export async function getAlertAdminView(): Promise<AlertAdminView> {
     const rules = await tx.execute<{ id: string; event_type: string; enabled: boolean; in_app: boolean; channels: string[]; audience_roles: string[]; bypass_quiet_hours: boolean; updated_at: DbTimestamp }>(sql`
       select id, event_type, enabled, in_app, channels, audience_roles, bypass_quiet_hours, updated_at
       from public.notification_rules order by event_type`);
-    const settings = await tx.execute<{ quiet_hours_enabled: boolean; quiet_start: string | null; quiet_end: string | null; quiet_allow_critical: boolean; surge_enabled: boolean; surge_threshold: number; surge_window_seconds: number; updated_at: DbTimestamp }>(sql`
+    const settings = await tx.execute<{ quiet_hours_enabled: boolean; quiet_start: string | null; quiet_end: string | null; quiet_allow_critical: boolean; surge_enabled: boolean; surge_threshold: number; surge_window_seconds: number; payment_reminders_enabled: boolean; updated_at: DbTimestamp }>(sql`
       select quiet_hours_enabled, to_char(quiet_start, 'HH24:MI') as quiet_start, to_char(quiet_end, 'HH24:MI') as quiet_end,
-             quiet_allow_critical, surge_enabled, surge_threshold, surge_window_seconds, updated_at
+             quiet_allow_critical, surge_enabled, surge_threshold, surge_window_seconds, payment_reminders_enabled, updated_at
       from public.notification_settings limit 1`);
     const tz = await tx.execute<{ timezone: string | null }>(sql`select timezone from public.tenants limit 1`);
     const configs = await tx.execute<{ id: string; channel: string; provider: string; sandbox: boolean; status: string; display_name: string | null; target: unknown; last_error_code: string | null; last_error_at: DbTimestamp | null; last_used_at: DbTimestamp | null; updated_at: DbTimestamp }>(sql`
@@ -235,6 +237,7 @@ export async function getAlertAdminView(): Promise<AlertAdminView> {
         surgeEnabled: s?.surge_enabled ?? true,
         surgeThreshold: s?.surge_threshold ?? 5,
         surgeWindowSeconds: s?.surge_window_seconds ?? 300,
+        paymentRemindersEnabled: s?.payment_reminders_enabled ?? false,
         timezone: tz[0]?.timezone ?? "UTC",
         updatedAt: s ? toIso(s.updated_at) : null,
       },

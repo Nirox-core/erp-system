@@ -132,4 +132,8 @@ const OUR_DETAIL_CODES = new Set<ActionFailure["error"]>([
   "quote_link",
   "feature_disabled",
   "pack_mismatch",
+  "return_state",
+  "claim_state",
+  "reminder_cooldown",
+  "reminder_unavailable",
 ]);

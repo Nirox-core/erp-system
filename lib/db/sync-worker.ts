@@ -2,6 +2,8 @@ import "server-only";
 
 import postgres from "postgres";
 
+import { rpcDto } from "./json";
+
 /**
  * Connection for the sync queue worker (`SYNC_WORKER_DATABASE_URL` -> `sync_worker`).
  * The role has no table privileges: it can only call app.sync_claim_jobs / sync_job_context /
@@ -269,6 +271,42 @@ export async function scanExpiryDue(limit: number): Promise<RiskScanCounts> {
   await assertRole(c);
   const rows = await c<{ r: RiskScanCounts | null }[]>`select app.expiry_scan_due(${limit}::int) as r`;
   return rows[0]?.r ?? { scanned: 0, raised: 0, failed: 0 };
+}
+
+export type ClaimedPaymentReminder = {
+  reminderId: string;
+  tenantId: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  dueDate: string;
+  daysOverdue: number;
+  balanceDue: string;
+  currency: string;
+  buyerName: string | null;
+  buyerEmail: string | null;
+  buyerPhone: string | null;
+  buyerCountry: string | null;
+  sellerName: string;
+  supportEmail: string | null;
+  upiId: string | null;
+};
+
+/** Cron only: reserves the scheduled payment reminders that are due, across the workspaces that turned them on. */
+export async function claimPaymentReminders(limit: number): Promise<ClaimedPaymentReminder[]> {
+  const c = getClient();
+  await assertRole(c);
+  const rows = await c<{ r: unknown }[]>`select app.payment_reminders_claim(${limit}::int) as r`;
+  return rpcDto<ClaimedPaymentReminder[]>(rows[0]?.r ?? [], "payment_reminders_claim");
+}
+
+/** Records how a reserved reminder went, with its action-log row. */
+export async function finishPaymentReminder(
+  reminderId: string,
+  delivery: { status: "sent" | "stubbed" | "failed"; messageId: string | null; error: string | null }
+): Promise<void> {
+  const c = getClient();
+  await assertRole(c);
+  await c`select app.payment_reminder_job_finish(${reminderId}::uuid, ${delivery.status}, ${delivery.messageId}, ${delivery.error})`;
 }
 
 export type DigestDueCounts = { built: number; failed: number };

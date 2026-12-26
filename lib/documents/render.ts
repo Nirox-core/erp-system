@@ -5,9 +5,10 @@
  * cost price, margin, internal notes or audit data ever reaches a rendered document. Money is
  * printed from NUMERIC strings with ISO currency codes (no hardcoded symbols).
  */
-import { currencyMinorUnits, formatUnits, parseUnits } from "../money/decimal.ts";
-import { formatAddress, formatSupportContact, type CreditNoteDto, type InvoiceDetail, type OrderDetail } from "../orders/dto.ts";
+import { currencyMinorUnits, formatUnits, isCurrencyExact, parseUnits } from "../money/decimal.ts";
+import { formatAddress, formatSupportContact, type CreditNoteDto, type InvoiceDetail, type OrderDetail, type PartyDto } from "../orders/dto.ts";
 import { zatcaQrPayload } from "../tax/engine.ts";
+import { upiQrForInvoice, type UpiPayee, type UpiQr } from "../invoices/upi-qr.ts";
 
 import type { PdfImage } from "./pdf-image.ts";
 import { PdfDocument, textWidth, wrapText, type PdfFont, type PdfPage, type TextAlign } from "./pdf.ts";
@@ -17,6 +18,7 @@ export type DocumentKind =
   | "proforma"
   | "delivery_challan"
   | "credit_note"
+  | "debit_note"
   | "pos_receipt"
   | "picklist"
   | "packing_slip"
@@ -43,6 +45,8 @@ export type DocumentModel = {
   notes: string[];
   footer: string | null;
   qrPayload: string | null;
+  /** Payment code of an unpaid INR invoice. */
+  upiQr?: Pick<UpiQr, "matrix" | "caption"> | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -61,6 +65,12 @@ export function formatMoney(value: string | null | undefined, currency: string |
   const [i, f] = (negative ? text.slice(1) : text).split(".");
   const body = `${negative ? "-" : ""}${group(i)}${f ? `.${f}` : ""}`;
   return withCode && currency ? `${currency} ${body}` : body;
+}
+
+/** A unit price keeps the decimals it was entered with (a cost can be below one paisa). */
+function formatUnitPrice(value: string, currency: string): string {
+  const units = parseUnits(value);
+  return isCurrencyExact(units, currency) ? formatMoney(value, currency, false) : formatUnits(units);
 }
 
 export function formatQty(value: string): string {
@@ -97,20 +107,22 @@ const TITLES: Record<string, string> = {
   proforma: "PROFORMA INVOICE",
   delivery_challan: "DELIVERY CHALLAN",
   credit_note: "CREDIT NOTE",
+  debit_note: "DEBIT NOTE",
   pos_receipt: "TAX INVOICE / RECEIPT",
   picklist: "PICK LIST",
   packing_slip: "PACKING SLIP",
 };
 
-function sellerLines(inv: InvoiceDetail): string[] {
+function partyLines(seller: PartyDto): string[] {
   return nonEmpty([
-    inv.seller.legalName && inv.seller.legalName !== inv.seller.name ? inv.seller.legalName : null,
-    formatAddress(inv.seller.address),
-    inv.seller.taxId ? `Tax ID: ${inv.seller.taxId}` : null,
-    inv.seller.eori ? `EORI: ${inv.seller.eori}` : null,
-    formatSupportContact(inv.seller),
+    seller.legalName && seller.legalName !== seller.name ? seller.legalName : null,
+    formatAddress(seller.address),
+    seller.taxId ? `Tax ID: ${seller.taxId}` : null,
+    seller.eori ? `EORI: ${seller.eori}` : null,
+    formatSupportContact(seller),
   ]);
 }
+const sellerLines = (inv: InvoiceDetail): string[] => partyLines(inv.seller);
 
 function buyerLines(inv: InvoiceDetail): string[] {
   return nonEmpty([
@@ -157,7 +169,8 @@ function invoiceMeta(inv: InvoiceDetail): [string, string][] {
   return meta;
 }
 
-export function invoiceDocument(inv: InvoiceDetail, timeZone = "UTC"): DocumentModel {
+/** `payee` = the workspace's UPI details; the code appears only while an ERP tax invoice in INR has a balance due. */
+export function invoiceDocument(inv: InvoiceDetail, timeZone = "UTC", payee: UpiPayee = { upiId: null, payeeName: null }): DocumentModel {
   const gst = inv.taxRegime === "IN_GST";
   const kind: DocumentKind =
     inv.invoiceType === "proforma"
@@ -236,6 +249,7 @@ export function invoiceDocument(inv: InvoiceDetail, timeZone = "UTC"): DocumentM
     notes,
     footer: inv.seller.footer ?? null,
     qrPayload: zatcaFor(inv),
+    upiQr: upiQrForInvoice(inv, { upiId: payee.upiId, payeeName: payee.payeeName ?? inv.seller.legalName ?? inv.seller.name }),
   };
 }
 
@@ -295,6 +309,104 @@ export function creditNoteDocument(
     taxSummary: [],
     notes: cn.restocked ? ["Returned goods restocked."] : [],
     footer: inv.seller.footer ?? null,
+    qrPayload: null,
+  };
+}
+
+export type DebitNoteDocumentInput = {
+  number: string;
+  issuedAt: string;
+  poNumber: string | null;
+  reason: string;
+  currency: string;
+  baseCurrency: string;
+  exchangeRate: string;
+  subtotal: string;
+  taxTotal: string;
+  grandTotal: string;
+  baseGrandTotal: string;
+  notes: string | null;
+  seller: PartyDto;
+  supplier: { name: string; taxId: string | null; contactName: string | null; email: string | null; phone: string | null; address: string | null };
+  lines: {
+    lineNo: number;
+    sku: string;
+    name: string;
+    hsnSac: string | null;
+    uom: string;
+    batchNumber: string | null;
+    expiryDate: string | null;
+    quantity: string;
+    unitCost: string;
+    lineSubtotal: string;
+    taxRate: string;
+    taxAmount: string;
+    lineTotal: string;
+  }[];
+};
+
+/** Debit note to a supplier, from the snapshot stored when it was issued. */
+export function debitNoteDocument(d: DebitNoteDocumentInput, timeZone = "UTC"): DocumentModel {
+  const m = (v: string) => formatMoney(v, d.currency, false);
+  const byRate = new Map<string, { taxable: bigint; tax: bigint }>();
+  for (const l of d.lines) {
+    const rate = formatRate(l.taxRate);
+    const sum = byRate.get(rate) ?? { taxable: BigInt(0), tax: BigInt(0) };
+    byRate.set(rate, { taxable: sum.taxable + parseUnits(l.lineSubtotal), tax: sum.tax + parseUnits(l.taxAmount) });
+  }
+  const foreign = d.baseCurrency !== d.currency;
+  return {
+    kind: "debit_note",
+    title: TITLES.debit_note,
+    number: d.number,
+    date: localDay(d.issuedAt, timeZone),
+    status: null,
+    seller: { name: d.seller.name ?? "", lines: partyLines(d.seller) },
+    billTo: {
+      heading: "Supplier",
+      name: d.supplier.name,
+      lines: nonEmpty([
+        d.supplier.address, d.supplier.taxId ? `Tax ID: ${d.supplier.taxId}` : null, d.supplier.contactName,
+        [d.supplier.email, d.supplier.phone].filter(Boolean).join(" | "),
+      ]),
+    },
+    shipTo: null,
+    meta: [
+      ...(d.poNumber ? [["Purchase order", d.poNumber] as [string, string]] : []),
+      ["Reason", d.reason.replace(/_/g, " ")],
+      ...(foreign ? [["Exchange rate", `1 ${d.currency} = ${d.exchangeRate.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "")} ${d.baseCurrency}`] as [string, string]] : []),
+    ],
+    columns: [
+      { key: "n", label: "#", width: 0.04 },
+      { key: "item", label: "Item", width: 0.24, wrap: true },
+      { key: "hsn", label: "HSN/SAC", width: 0.09 },
+      { key: "batch", label: "Batch / expiry", width: 0.14, wrap: true },
+      { key: "qty", label: "Qty", width: 0.08, align: "right" },
+      { key: "rate", label: "Rate", width: 0.1, align: "right" },
+      { key: "taxable", label: "Taxable", width: 0.11, align: "right" },
+      { key: "taxRate", label: "Tax %", width: 0.07, align: "right" },
+      { key: "total", label: "Amount", width: 0.13, align: "right" },
+    ],
+    rows: d.lines.map((l) => ({
+      n: String(l.lineNo),
+      item: `${l.name} (${l.sku})`,
+      hsn: l.hsnSac ?? "",
+      batch: l.batchNumber ? `${l.batchNumber}${l.expiryDate ? ` / ${l.expiryDate}` : ""}` : "",
+      qty: `${formatQty(l.quantity)}${l.uom !== "ea" ? ` ${l.uom}` : ""}`,
+      rate: formatUnitPrice(l.unitCost, d.currency),
+      taxable: m(l.lineSubtotal),
+      taxRate: formatRate(l.taxRate),
+      total: m(l.lineTotal),
+    })),
+    totals: [
+      { label: "Taxable value", value: m(d.subtotal) },
+      { label: "Tax", value: m(d.taxTotal) },
+      { label: `Debit total (${d.currency})`, value: m(d.grandTotal), strong: true },
+      ...(foreign ? [{ label: `Total (${d.baseCurrency})`, value: formatMoney(d.baseGrandTotal, d.baseCurrency, false) }] : []),
+    ],
+    taxSummary: [...byRate].map(([rate, sum]) => ({ label: `Tax ${rate}`, taxable: m(formatUnits(sum.taxable)), amount: m(formatUnits(sum.tax)) })),
+    notes: nonEmpty([d.notes]),
+    footer: null,
     qrPayload: null,
   };
 }
@@ -531,6 +643,16 @@ export function renderA4(model: DocumentModel): Uint8Array {
   }
   y = Math.max(ty, ty0 + model.taxSummary.length * 12 + 14) + 10;
 
+  if (model.upiQr) {
+    const { matrix, caption } = model.upiQr;
+    const size = 96;
+    if (y + size + 12 > bottom) newPage();
+    // Four modules of white on every side: the page margin on the left, this gap elsewhere.
+    page.matrix(A4.margin + 4, y, size, matrix);
+    caption.forEach((line, i) => page.text(A4.margin + size + 24, y + 34 + i * 14, wrapText(line, contentW - size - 30, 9)[0], { size: 9, font: i === 0 ? "bold" : "regular" }));
+    y += size + 24;
+  }
+
   const tail = [
     ...model.notes,
     ...(model.qrPayload ? [`ZATCA QR (TLV, base64): ${model.qrPayload}`] : []),
@@ -589,7 +711,9 @@ export function renderThermal(model: DocumentModel): Uint8Array {
   if (model.footer) wrapped(model.footer, { align: "center" });
 
   const lineH = 10;
-  const height = T_MARGIN * 2 + lines.length * lineH + 10;
+  const qrSize = 110;
+  const upi = model.upiQr;
+  const height = T_MARGIN * 2 + lines.length * lineH + 10 + (upi ? qrSize + 24 + upi.caption.length * lineH : 0);
   const doc = new PdfDocument(`${model.title} ${model.number}`);
   const page = doc.addPage(THERMAL_W, height);
   let y = T_MARGIN + 8;
@@ -608,6 +732,14 @@ export function renderThermal(model: DocumentModel): Uint8Array {
       page.text(x, y, text, { size, font: l.font, align: l.align });
     }
     y += lineH;
+  }
+  if (upi) {
+    page.matrix((THERMAL_W - qrSize) / 2, y + 6, qrSize, upi.matrix);
+    y += qrSize + 24;
+    upi.caption.forEach((line, i) => {
+      page.text(THERMAL_W / 2, y, wrapText(line, width, 7.5)[0], { size: 7.5, font: i === 0 ? "bold" : "regular", align: "center" });
+      y += lineH;
+    });
   }
   return doc.toBytes();
 }

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { withSessionTenant } from "@/lib/db/pool";
-import { loadTenantTimeZone } from "@/lib/documents/queries";
+import { loadTenantTimeZone, loadUpiPayee } from "@/lib/documents/queries";
 import { documentFileName, invoiceDocument, renderDocument } from "@/lib/documents/render";
 import { binaryResponse, guardRoute, logPdfDownload, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
 import { loadInvoiceDetail } from "@/lib/orders/queries";
@@ -36,7 +36,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ invoiceId: 
       return { kind: "stored" as const, path: row.pdf_storage_path, number: row.invoice_number };
     }
     const invoice = await loadInvoiceDetail(tx, id.data);
-    return invoice ? { kind: "render" as const, invoice, timeZone: await loadTenantTimeZone(tx) } : null;
+    return invoice ? { kind: "render" as const, invoice, timeZone: await loadTenantTimeZone(tx), payee: await loadUpiPayee(tx) } : null;
   });
   if (!result) return textResponse(404, "Not found");
 
@@ -47,7 +47,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ invoiceId: 
     await logPdfDownload(session, { invoiceId: id.data, number: result.number, kind: "invoice", source: "marketplace", format: "pdf" });
     return new Response(null, { status: 302, headers: { ...NO_STORE, location: url } });
   }
-  const model = invoiceDocument(result.invoice, result.timeZone);
+  const model = invoiceDocument(result.invoice, result.timeZone, result.payee);
   const pdf = renderDocument(model, query.data.format);
   await logPdfDownload(session, { invoiceId: id.data, number: result.invoice.invoiceNumber, kind: "invoice", source: "erp", format: query.data.format });
   return binaryResponse(pdf, "application/pdf", documentFileName(model), "inline");

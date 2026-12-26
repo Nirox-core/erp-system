@@ -128,7 +128,7 @@ type PoRow = {
   created_at: DbTimestamp;
   updated_at: DbTimestamp;
 };
-const PO_BALANCE = sql`(app.po_payable(po.status, po.total, po.received_total) - po.amount_paid)`;
+const PO_BALANCE = sql`(app.po_payable(po.status, po.total, po.received_total) - po.amount_paid - po.amount_debited)`;
 const PO_COLUMNS = sql`
   po.id, po.po_number, po.status, po.supplier_id, s.name as supplier_name, w.code as warehouse_code, po.currency::text as currency,
   po.total::text as total, ${PO_BALANCE}::text as balance_due, po.expected_at::text as expected_at, po.due_date::text as due_date,
@@ -161,12 +161,12 @@ export async function getPurchaseOrder(purchaseOrderId: string): Promise<Purchas
     const rows = await tx.execute<
       PoRow & {
         warehouse_id: string | null; base_currency: string | null; exchange_rate: string | null; subtotal: string; tax_total: string; shipping_total: string;
-        base_total: string | null; received_total: string; amount_paid: string; notes: string | null; cancel_reason: string | null;
+        base_total: string | null; received_total: string; amount_paid: string; amount_debited: string; notes: string | null; cancel_reason: string | null;
       }
     >(sql`
       select ${PO_COLUMNS}, po.warehouse_id, po.base_currency::text as base_currency, po.exchange_rate::text as exchange_rate, po.subtotal::text as subtotal,
         po.tax_total::text as tax_total, po.shipping_total::text as shipping_total, po.base_total::text as base_total,
-        po.received_total::text as received_total, po.amount_paid::text as amount_paid, po.notes, po.cancel_reason
+        po.received_total::text as received_total, po.amount_paid::text as amount_paid, po.amount_debited::text as amount_debited, po.notes, po.cancel_reason
       from ${PO_FROM} where po.id = ${id} and po.deleted_at is null`);
     const po = rows[0];
     if (!po) return null;
@@ -181,7 +181,7 @@ export async function getPurchaseOrder(purchaseOrderId: string): Promise<Purchas
     return {
       ...toPo(po),
       warehouseId: po.warehouse_id, baseCurrency: po.base_currency, exchangeRate: po.exchange_rate, subtotal: po.subtotal, taxTotal: po.tax_total,
-      shippingTotal: po.shipping_total, baseTotal: po.base_total, receivedTotal: po.received_total, amountPaid: po.amount_paid, notes: po.notes,
+      shippingTotal: po.shipping_total, baseTotal: po.base_total, receivedTotal: po.received_total, amountPaid: po.amount_paid, amountDebited: po.amount_debited, notes: po.notes,
       cancelReason: po.cancel_reason,
       lines: lines.map((l) => ({
         id: l.id, lineNo: l.line_no, productId: l.product_id, sku: l.sku, name: l.name, supplierSku: l.supplier_sku, quantityOrdered: l.quantity_ordered,
@@ -283,6 +283,16 @@ export async function getPayablesReport(filters: z.input<typeof supplierFiltersS
     const base = await tx.execute<{ currency: string | null; total: string }>(sql`
       select (select base_currency::text from public.tenants limit 1) as currency,
         coalesce(sum(${PO_BALANCE} * po.exchange_rate), 0)::numeric(20, 4)::text as total from public.purchase_orders po where ${open}`);
+    // Credit is shown on its own and never netted per order: which bill it pays is settled with the supplier.
+    const credits = await tx.execute<{ supplier_id: string; supplier_name: string; currency: string; documents: number; credit: string }>(sql`
+      select sr.supplier_id, s.name as supplier_name, sr.currency::text as currency, count(*)::int as documents, sum(sr.credit_amount)::numeric(20, 4)::text as credit
+      from public.supplier_returns sr join public.suppliers s on s.id = sr.supplier_id
+      where sr.status = 'issued' and sr.credit_amount > 0
+      group by sr.supplier_id, s.name, sr.currency order by lower(s.name), sr.supplier_id, sr.currency`);
+    const net = await tx.execute<{ credit: string; net: string }>(sql`
+      select x.credit::numeric(20, 4)::text as credit, (${base[0]?.total ?? "0"}::numeric - x.credit)::numeric(20, 4)::text as net
+      from (select coalesce(sum(sr.credit_amount * sr.exchange_rate), 0) as credit from public.supplier_returns sr
+            where sr.status = 'issued' and sr.credit_amount > 0) x`);
     const rows = await tx.execute<{
       id: string; po_number: string; supplier_id: string; supplier_name: string; status: PurchaseOrderStatus; currency: string; balance: string;
       base_balance: string | null; due_date: string | null; overdue: number; total_rows: string;
@@ -296,7 +306,10 @@ export async function getPayablesReport(filters: z.input<typeof supplierFiltersS
     return {
       baseCurrency: base[0]?.currency ?? null,
       baseTotal: base[0]?.total ?? "0.0000",
+      baseCreditTotal: net[0]?.credit ?? "0.0000",
+      baseNetTotal: net[0]?.net ?? "0.0000",
       summary: toAging(summary),
+      supplierCredits: credits.map((c) => ({ supplierId: c.supplier_id, supplierName: c.supplier_name, currency: c.currency, documents: c.documents, credit: c.credit })),
       page: toPage(rows, f, (r): PayableRow => ({
         purchaseOrderId: r.id, poNumber: r.po_number, supplierId: r.supplier_id, supplierName: r.supplier_name, status: r.status, currency: r.currency,
         balanceDue: r.balance, baseBalanceDue: r.base_balance, dueDate: r.due_date, daysOverdue: r.overdue,

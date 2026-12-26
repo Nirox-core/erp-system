@@ -3,7 +3,7 @@
  * they have no price, cost, currency or total field at all (app.po_receiving_* never selects them).
  */
 import type { AgingTotals } from "./costing.ts";
-import type { PurchaseOrderStatus } from "./schemas.ts";
+import type { PurchaseOrderStatus, SupplierReturnReason, SupplierReturnStatus } from "./schemas.ts";
 
 export type Page<T> = { rows: T[]; totalRows: number; page: number; pageSize: number };
 
@@ -93,6 +93,8 @@ export type PurchaseOrderDetail = PurchaseOrderListItem & {
   baseTotal: string | null;
   receivedTotal: string;
   amountPaid: string;
+  /** Debit notes applied to this order; balanceDue is already lower by it. */
+  amountDebited: string;
   notes: string | null;
   cancelReason: string | null;
   lines: PurchaseOrderLineDto[];
@@ -169,7 +171,83 @@ export type PayableRow = {
   dueDate: string | null;
   daysOverdue: number;
 };
-export type PayablesReport = { baseCurrency: string | null; baseTotal: string; summary: AgingSummary[]; page: Page<PayableRow> };
+/** Issued debit notes that no open purchase order could take: money the supplier owes. */
+export type SupplierCreditRow = { supplierId: string; supplierName: string; currency: string; documents: number; credit: string };
+export type PayablesReport = {
+  baseCurrency: string | null;
+  /** Open purchase order balances, after the debit notes applied to them. */
+  baseTotal: string;
+  /** Supplier credit at each debit note's locked rate. */
+  baseCreditTotal: string;
+  /** baseTotal less baseCreditTotal; negative when suppliers owe more than is owed to them. */
+  baseNetTotal: string;
+  summary: AgingSummary[];
+  supplierCredits: SupplierCreditRow[];
+  page: Page<PayableRow>;
+};
+
+export type SupplierReturnListItem = {
+  id: string;
+  /** null until issued. */
+  debitNoteNumber: string | null;
+  status: SupplierReturnStatus;
+  supplierId: string;
+  supplierName: string;
+  purchaseOrderId: string | null;
+  poNumber: string | null;
+  warehouseId: string;
+  warehouseCode: string | null;
+  reason: SupplierReturnReason;
+  currency: string;
+  grandTotal: string;
+  /** Part that lowered the purchase order, and the rest the supplier owes. "0.0000" until issued. */
+  appliedAmount: string;
+  creditAmount: string;
+  issuedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+export type SupplierReturnLineDto = {
+  id: string;
+  lineNo: number;
+  productId: string;
+  batchId: string | null;
+  sku: string;
+  name: string;
+  hsnSac: string | null;
+  uom: string;
+  batchNumber: string | null;
+  expiryDate: string | null;
+  sourceBucket: "available" | "damaged";
+  quantity: string;
+  unitCost: string;
+  taxRate: string;
+  lineSubtotal: string;
+  taxAmount: string;
+  lineTotal: string;
+};
+export type SupplierReturnDetail = SupplierReturnListItem & {
+  baseCurrency: string;
+  exchangeRate: string;
+  subtotal: string;
+  taxTotal: string;
+  baseGrandTotal: string;
+  notes: string | null;
+  cancelledAt: string | null;
+  lines: SupplierReturnLineDto[];
+};
+export type SupplierReturnCreateResult = { supplierReturnId: string; status: SupplierReturnStatus; grandTotal: string; currency: string; lines: number; replayed: boolean };
+export type SupplierReturnIssueResult = {
+  supplierReturnId: string;
+  debitNoteNumber: string;
+  status: SupplierReturnStatus;
+  grandTotal: string;
+  currency: string;
+  appliedAmount: string;
+  creditAmount: string;
+  purchaseOrderId: string | null;
+  replayed: boolean;
+};
 export type ReceivableRow = {
   invoiceId: string;
   invoiceNumber: string;

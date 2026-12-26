@@ -26,6 +26,7 @@ import {
   channelRefSchema,
   channelSaveSchema,
   channelStatusSchema,
+  paymentReminderSettingsSchema,
   preferencesSchema,
   pushSubscribeSchema,
   pushUnsubscribeSchema,
@@ -194,6 +195,43 @@ export async function updateAlertSettingsAction(input: z.input<typeof settingsSc
     return { ok: true };
   } catch (err) {
     return alertsFailure(err, "alerts-settings");
+  }
+}
+
+/** Turns the scheduled overdue-payment e-mails on or off. Separate from the alert form: these go to customers, not to members. */
+export async function updatePaymentReminderSettingsAction(input: z.input<typeof paymentReminderSettingsSchema>): Promise<ActionResult> {
+  const guard = await guardTenantAction("alerts.manage", "alerts.payment_reminders.update");
+  if (!guard.ok) return guard.failure;
+  const parsed = paymentReminderSettingsSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  try {
+    await withTenant(async (tx) => {
+      await requireRoleLocked(tx, MANAGERS);
+      const rows = await tx.execute<{ payment_reminders_enabled: boolean; updated_at: string }>(
+        sql`select payment_reminders_enabled, updated_at from public.notification_settings for update`
+      );
+      const before = rows[0];
+      if (before) {
+        if (!v.expectedUpdatedAt) throw Object.assign(new Error("stale"), { code: "OM041" });
+        assertFresh(before.updated_at, v.expectedUpdatedAt);
+      }
+      await tx.execute(sql`
+        insert into public.notification_settings (tenant_id, payment_reminders_enabled) values (app.current_tenant_id(), ${v.enabled})
+        on conflict (tenant_id) do update set payment_reminders_enabled = excluded.payment_reminders_enabled`);
+      await logAction(tx, {
+        action: AUDIT_ACTIONS.alertSettingsUpdated,
+        entityType: "notification_settings",
+        entityId: await currentTenantId(tx),
+        summary: `Scheduled payment reminders turned ${v.enabled ? "on" : "off"}`,
+        before: { payment_reminders_enabled: before?.payment_reminders_enabled ?? false },
+        after: { payment_reminders_enabled: v.enabled },
+      });
+    });
+    refresh();
+    return { ok: true };
+  } catch (err) {
+    return alertsFailure(err, "alerts-payment-reminders");
   }
 }
 

@@ -73,6 +73,7 @@ export const notificationSettings = pgTable("notification_settings", {
   surgeEnabled: boolean("surge_enabled").notNull(),
   surgeThreshold: integer("surge_threshold").notNull(),
   surgeWindowSeconds: integer("surge_window_seconds").notNull(),
+  paymentRemindersEnabled: boolean("payment_reminders_enabled").notNull(),
   updatedBy: uuid("updated_by"),
   createdAt: ts("created_at").notNull(),
   updatedAt: ts("updated_at").notNull(),

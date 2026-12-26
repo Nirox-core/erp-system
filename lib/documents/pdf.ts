@@ -130,6 +130,25 @@ export class PdfPage {
     this.ops.push(`${num(fillGray)} g ${num(x)} ${num(this.height - y - h)} ${num(w)} ${num(h)} re f`);
   }
 
+  /** Square module pattern (QR code) as one filled vector path; top-left at (x, y). The caller leaves the quiet zone. */
+  matrix(x: number, y: number, size: number, modules: readonly (readonly boolean[])[]): void {
+    const unit = size / modules.length;
+    const path: string[] = [];
+    modules.forEach((row, r) => {
+      const top = this.height - y - r * unit;
+      const bottom = this.height - y - (r + 1) * unit;
+      for (let c = 0; c < row.length; c += 1) {
+        if (!row[c]) continue;
+        const from = c;
+        while (c + 1 < row.length && row[c + 1]) c += 1;
+        // Shared edges are rounded to the same value on both sides, so no white hairlines appear between modules.
+        const [left, right] = [x + from * unit, x + (c + 1) * unit];
+        path.push(`${num(left)} ${num(bottom)} m ${num(right)} ${num(bottom)} l ${num(right)} ${num(top)} l ${num(left)} ${num(top)} l h`);
+      }
+    });
+    this.ops.push(`0 g ${path.join("\n")} f`);
+  }
+
   /** Draws `image` inside the w x h box (aspect ratio kept, centred); top-left at (x, y). */
   image(x: number, y: number, w: number, h: number, image: PdfImage): void {
     const scale = Math.min(w / image.width, h / image.height);

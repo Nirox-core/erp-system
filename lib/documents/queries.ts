@@ -5,6 +5,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { isGstin, type ExportDocument, type ExportLine, type IssuedSeries, type TaxCategory } from "@/lib/exports/accounting";
+import type { UpiPayee } from "@/lib/invoices/upi-qr";
 import { formatAddress, fromDbAddress } from "@/lib/orders/dto";
 import { gstStateCode, type EwayAddress, type EwayDocument } from "@/lib/tax/eway-bill";
 
@@ -30,6 +31,14 @@ export async function loadTenantTimeZone(tx: DbTx): Promise<string> {
     select timezone from public.tenants where id = app.current_tenant_id()
   `);
   return rows[0]?.timezone ?? "UTC";
+}
+
+/** Where buyers pay by UPI, for the code on unpaid invoices. */
+export async function loadUpiPayee(tx: DbTx): Promise<UpiPayee> {
+  const rows = await tx.execute<{ upi_id: string | null; upi_payee_name: string | null }>(sql`
+    select upi_id, upi_payee_name from public.tenants where id = app.current_tenant_id()
+  `);
+  return { upiId: rows[0]?.upi_id ?? null, payeeName: rows[0]?.upi_payee_name ?? null };
 }
 
 /** GSTR-1 exists for workspaces registered in India only. */

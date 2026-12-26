@@ -87,6 +87,16 @@ export const PERMISSIONS = {
   "logistics.cancel": ["tenant_admin", "operations_manager"],
   "logistics.ndr": ["tenant_admin", "operations_manager"],
   "logistics.rto": ["tenant_admin", "operations_manager", "warehouse_staff"],
+  // Stage 4 returns desk. Warehouse staff open and grade returns without seeing a refund amount; sales reps open them
+  // for their own orders only (checked again in Postgres). Money decisions are managers only.
+  "returns.view": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
+  "returns.create": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep"],
+  "returns.receive": ["tenant_admin", "operations_manager", "warehouse_staff"],
+  "returns.resolve": ["tenant_admin", "operations_manager"],
+  "returns.view_claims": ["tenant_admin", "operations_manager", "viewer"],
+  "refunds.manage": ["tenant_admin", "operations_manager"],
+  // Reminder e-mails go to the workspace's customers.
+  "invoices.remind": ["tenant_admin", "operations_manager"],
   // Phase 7 alerts. Every member reads their own feed and edits their own preferences; rules,
   // channels (encrypted secrets), quiet hours / surge and delivery logs are managers only.
   "alerts.view": ["tenant_admin", "operations_manager", "warehouse_staff", "sales_rep", "viewer"],
@@ -95,6 +105,7 @@ export const PERMISSIONS = {
   "alerts.delivery_logs": ["tenant_admin", "operations_manager"],
   // Phase 8 procurement / reconciliation. Warehouse staff only receive goods, through cost-blind
   // DTOs; supplier prices, PO totals, payables, valuation and settlements are managers only.
+  // Supplier returns and debit notes use the same two: supplier prices are on every line.
   "procurement.view": ["tenant_admin", "operations_manager"],
   "procurement.manage": ["tenant_admin", "operations_manager"],
   // Quantities to buy. Supplier prices and costs only with catalog.view_cost; drafting needs procurement.manage.

@@ -103,7 +103,6 @@
 - [Due: Launch] [From: Phase 5A Part 1] Marketplace order poll: tune `MARKETPLACE_ORDER_POLL_SECONDS` per channel rate limits; add per-tenant fairness to `sync_schedule_order_polls`.
 - [Due: Launch] [From: Phase 5A] KNOWN BOUNDARY: the PDF renderer prints non-Latin-1 text (Indic, Arabic) as `?` and labels are English-only; embed Unicode fonts and localize document labels.
 - [Due: Launch] [From: Phase 5A] Accounting exports: verify Xero discount columns and QuickBooks credit-note sign against real imports.
-- [Due: Launch] [From: Pre-launch A] A credit note can only record a cash refund from a register, at the moment it is issued. Record later and non-cash refunds (UPI, card, bank), which today only show as "Owed to buyer" on the invoice.
 - [Due: Launch] [From: Pre-launch A] GSTR-1: export invoices are kept out of B2CS but have no EXP (table 6A) sheet yet, so they show only in the HSN B2C summary and the sales register; add it with port code / shipping bill fields.
 - [Due: Launch] [From: Pre-launch A] `deleteListingAction` does not check for a running job, and `deleteSkuMappingAction` misses a queued job claimed between its check and the delete: the marketplace is updated but the result is lost. Lock or cancel the listing's queued jobs in a definer RPC for both.
 - [Due: Launch] [From: Pre-launch A] `courier_job_finish` and `sync_retry_apply` still lock the job before its connection, the reverse of a disconnect: a disconnect or retry at the same moment can hit a deadlock (one side rolls back, a retry works). Use the connection-first order of `sync_job_finish`.
@@ -190,6 +189,17 @@
 - [Due: Launch] [From: Stage 3B Step 2] Scans of a half-packed order live in the browser tab only: links, reload and tab close ask first, but the browser's Back button and a command palette jump don't.
 - [Due: Launch] [From: Stage 3B Step 2] When an expired batch was already booked out by an invoice, a manager has to void the invoice before reallocating; offer both in one step.
 - [Due: Launch] [From: Stage 3B Step 2] The refused-scan sound follows the tab's alert mute; test sound and scan speed with a real barcode scanner in the warehouse.
+
+## Stage 4 (Returns, refunds, debit notes, UPI)
+- [Due: Stage 4 Step 2] [From: Stage 4 Step 1] Build the screens for the returns desk, claims, refunds, supplier returns, the UPI ID fields and overdue reminders, then run `npm run build` and Playwright (deferred by the Step 1 spec).
+- [Due: Launch] [From: Stage 4 Step 1] Live setup: apply migration 038 and deploy the app together (the payables report and the business profile read new columns).
+- [Due: Launch] [From: Stage 4 Step 1] KNOWN BOUNDARY: payment reminder e-mails were tested with live e-mail off (recorded as `stubbed`). Send one real reminder through Resend before a workspace turns scheduled reminders on.
+- [Due: Launch] [From: Stage 4 Step 1] KNOWN BOUNDARY: refunds are recorded, not paid: no payment provider is called, and a UTR is checked for its form only. A UPI QR payment is not matched to its invoice; someone records it by hand.
+- [Due: Launch] [From: Stage 4 Step 1] Scan a printed A4 and a thermal invoice QR with real UPI apps (codes were read back by two decoders on screen images, not by a payment app).
+- [Due: Launch] [From: Stage 4 Step 1] Supplier credit left over from a debit note (order already paid, or no order) is shown in payables but cannot be set against a later purchase order or recorded as received from the supplier.
+- [Due: Launch] [From: Stage 4 Step 1] An exchange sends goods free of charge; charging or refunding a price difference for a dearer or cheaper product needs a separate invoice or refund. Exchange stock also leaves the original invoice as it is: confirm the GST treatment with the accountant.
+- [Due: Launch] [From: Stage 4 Step 1] Rejecting a return after its goods were graded leaves them in stock; sending them back to the buyer has no movement of its own.
+- [Due: Launch] [From: Stage 4 Step 1] Debit notes to suppliers are not in the GST exports (input tax reversal). Confirm with the accountant what is needed.
 
 ## From Phase 8
 - [Due: Launch] [From: Phase 8] Suppliers list: add a per-supplier open AP (balance due) aggregate column.

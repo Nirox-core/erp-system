@@ -42,6 +42,8 @@ export const ruleSaveSchema = z
   })
   .strict();
 
+/** Scheduled overdue-payment e-mails to customers. */
+export const paymentReminderSettingsSchema = z.object({ enabled: z.boolean(), expectedUpdatedAt: z.string().datetime({ offset: true }).nullable() }).strict();
 export const settingsSchema = z
   .object({
     quietHoursEnabled: z.boolean(),

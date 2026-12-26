@@ -18,6 +18,7 @@ import {
   type ClaimedNotificationJob,
 } from "@/lib/db/sync-worker";
 import type { TerminalJobFailure } from "@/lib/email/ops-alerts-core";
+import { runPaymentReminders } from "@/lib/invoices/reminders";
 import { configuredAppOrigin } from "@/lib/logistics/routing";
 import { CredentialKeyUnavailableError } from "@/lib/marketplace/credentials";
 import { isLiveNotificationsEnabled, openChannelSecrets, openPushSubscription } from "@/lib/notifications/credentials";
@@ -46,6 +47,8 @@ export type NotificationRunSummary = {
   failed: number;
   retried: number;
   leaseLost: number;
+  /** Payment reminder e-mails handled in this run (sent, or recorded while live e-mail is off). */
+  reminders: number;
 };
 
 function fromDispatch(outcome: DispatchOutcome): FinishOutcome {
@@ -119,7 +122,7 @@ export async function runNotificationWorker(opts: {
   /** Hears about every non-sandbox message that will not be tried again. */
   onTerminalFailure?: (failure: TerminalJobFailure) => void;
 }): Promise<NotificationRunSummary> {
-  const summary: NotificationRunSummary = { dueRaised: 0, claimed: 0, sent: 0, failed: 0, retried: 0, leaseLost: 0 };
+  const summary: NotificationRunSummary = { dueRaised: 0, claimed: 0, sent: 0, failed: 0, retried: 0, leaseLost: 0, reminders: 0 };
   if (opts.scanDue && !opts.tenantId) {
     summary.dueRaised = await scanDueNotifications(200);
     try {
@@ -178,6 +181,16 @@ export async function runNotificationWorker(opts: {
       }
       console.warn(`[notify-worker] lease lost for job ${job.outbox_id}; outcome discarded`);
       summary.leaseLost += 1;
+    }
+  }
+  if (opts.scanDue && !opts.tenantId) {
+    try {
+      // After the alerts, so a slow e-mail provider never holds those back. Five per run, every five minutes.
+      const reminders = await runPaymentReminders(5);
+      summary.reminders = reminders.sent + reminders.stubbed;
+      if (reminders.failed > 0) console.error(`[notify-worker] ${reminders.failed} payment reminder(s) could not be sent`);
+    } catch (err) {
+      console.error("[notify-worker] payment reminders failed", err instanceof Error ? err.message : typeof err);
     }
   }
   return summary;

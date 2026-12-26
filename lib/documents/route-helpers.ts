@@ -46,6 +46,7 @@ const OPENED = {
   shipping_label: { entityType: "shipment", label: "Shipping label" },
   combined_pick_list: { entityType: "pick_list", label: "Pick list" },
   manifest: { entityType: "pickup_manifest", label: "Manifest" },
+  debit_note: { entityType: "supplier_return", label: "Debit note" },
 } as const;
 
 /**

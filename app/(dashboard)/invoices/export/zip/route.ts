@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
 import { withSessionTenant } from "@/lib/db/pool";
-import { loadCreditNoteLines, loadZipCandidates, loadTenantTimeZone } from "@/lib/documents/queries";
+import { loadCreditNoteLines, loadZipCandidates, loadTenantTimeZone, loadUpiPayee } from "@/lib/documents/queries";
 import { creditNoteDocument, documentFileName, invoiceDocument, renderA4, type DocumentModel } from "@/lib/documents/render";
 import { binaryResponse, guardRoute, textResponse } from "@/lib/documents/route-helpers";
 import { buildZip, type ZipEntry } from "@/lib/exports/zip";
@@ -32,6 +32,7 @@ export async function GET(request: Request): Promise<Response> {
     const candidates = await loadZipCandidates(tx, v.from, v.to, v.source, PDF_ZIP_MAX);
     if (candidates.length > PDF_ZIP_MAX) return null;
     const timeZone = await loadTenantTimeZone(tx);
+    const payee = await loadUpiPayee(tx);
     const documents: ZipDocument[] = [];
     for (const c of candidates) {
       const modified = new Date(c.issuedAt);
@@ -39,7 +40,7 @@ export async function GET(request: Request): Promise<Response> {
         documents.push({ kind: "stored", number: c.number, name: `${c.kind}-${c.number}.pdf`, path: c.storagePath, modified });
       } else if (c.kind === "invoice") {
         const inv = await loadInvoiceDetail(tx, c.id);
-        if (inv) documents.push({ kind: "render", model: invoiceDocument(inv, timeZone), modified });
+        if (inv) documents.push({ kind: "render", model: invoiceDocument(inv, timeZone, payee), modified });
       } else {
         const data = await loadCreditNoteLines(tx, c.id);
         const inv = data ? await loadInvoiceDetail(tx, data.invoiceId) : null;

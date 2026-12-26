@@ -62,6 +62,11 @@ export type AppErrorCode =
   | "shipment_exists"
   | "ndr_state"
   | "rto_state"
+  | "return_state"
+  | "claim_state"
+  | "supplier_return_state"
+  | "reminder_cooldown"
+  | "reminder_unavailable"
   | "courier_rejected"
   | "rate_limited"
   | "notification_channel_inactive"
@@ -146,12 +151,17 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM054: "feature_disabled",
   OM055: "pack_mismatch",
   OM056: "pick_list_state",
+  OM057: "return_state",
+  OM058: "claim_state",
+  OM059: "supplier_return_state",
   OM060: "courier_inactive",
   OM061: "shipment_state",
   OM062: "shipping_route",
   OM063: "shipment_exists",
   OM064: "ndr_state",
   OM065: "rto_state",
+  OM066: "reminder_cooldown",
+  OM067: "reminder_unavailable",
   OM070: "notification_channel_inactive",
   OM071: "messaging_quota",
   OM072: "sandbox_only",
