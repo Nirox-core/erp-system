@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 
-import { headers } from "next/headers";
+import { clientAddress } from "@/lib/auth/client-address";
 
 /**
  * Coalesces unauthenticated audit writes (auth.access_denied without a session,
@@ -20,10 +20,8 @@ type Entry = { windowStart: number; suppressed: number };
 const entries = new Map<string, Entry>();
 
 export async function clientFingerprint(): Promise<string> {
-  const h = await headers();
-  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "unknown";
   // Hashed: raw IPs are personal data and are not stored in audit metadata.
-  return createHash("sha256").update(`anon-audit:${ip}`).digest("hex").slice(0, 32);
+  return createHash("sha256").update(`anon-audit:${await clientAddress()}`).digest("hex").slice(0, 32);
 }
 
 /** Returns null to suppress the write, or the number of repeats suppressed since the last row. */

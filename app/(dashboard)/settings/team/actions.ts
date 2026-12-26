@@ -96,6 +96,8 @@ export async function changeMemberRoleAction(input: z.input<typeof roleChangeSch
         summary: `Role changed from ${row?.old_role ?? "?"} to ${row?.new_role ?? "?"}`,
         before: { user_id: row?.member_user_id ?? null, role: row?.old_role ?? null },
         after: { user_id: row?.member_user_id ?? null, role: row?.new_role ?? null },
+        // Unchanged fields are left out of before and after, so this says whose role it was.
+        metadata: row ? { user_ref: row.member_user_id } : {},
       });
     });
   } catch (err) {

@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { isIPv4, isIPv6 } from "node:net";
 
-export type RateLimitScope = "sign_in" | "password_reset" | "reset_confirm";
+export type RateLimitScope = "sign_in" | "password_reset" | "reset_confirm" | "resend_confirmation";
 
 export type RateLimitResult = {
   allowed: boolean;

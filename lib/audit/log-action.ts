@@ -11,6 +11,13 @@ import { changedAuditFields, redactAuditValue } from "@/lib/audit/redact";
 import { requestMeta } from "@/lib/audit/request-meta";
 import { scheduleSecurityAlert } from "@/lib/security/alerts";
 
+/** Only what the request had: Postgres would store a null as an empty object. */
+async function requestFields(): Promise<Record<string, string>> {
+  const meta = await requestMeta();
+  const fields = { request_id: meta.requestId, ip: meta.ip, user_agent: meta.userAgent };
+  return Object.fromEntries(Object.entries(fields).filter((field): field is [string, string] => field[1] !== null));
+}
+
 const statusSchema = z.enum(["success", "denied", "failed"]);
 const entityTypeSchema = z.string().trim().min(1).max(80).regex(/^[a-z0-9_]+$/);
 const entityIdSchema = z.string().trim().min(1).max(120).nullable().optional();
@@ -58,13 +65,7 @@ function buildSummary(
 export async function logAction(tx: DbTx, input: LogActionInput): Promise<void> {
   const parsed = logSchema.parse(input);
   const { oldValues, newValues } = changedAuditFields(parsed.before, parsed.after);
-  const meta = await requestMeta();
-  const metadata = redactAuditValue({
-    ...(parsed.metadata ?? {}),
-    request_id: meta.requestId,
-    ip: meta.ip,
-    user_agent: meta.userAgent,
-  }) as Record<string, unknown>;
+  const metadata = redactAuditValue({ ...(parsed.metadata ?? {}), ...(await requestFields()) }) as Record<string, unknown>;
   const summary = buildSummary(
     parsed.action,
     parsed.entityType,
@@ -108,13 +109,7 @@ export async function logNonSessionAction(
 ): Promise<void> {
   const parsed = nonSessionSchema.parse(input);
   const { oldValues, newValues } = changedAuditFields(parsed.before, parsed.after);
-  const meta = await requestMeta();
-  const metadata = redactAuditValue({
-    ...(parsed.metadata ?? {}),
-    request_id: meta.requestId,
-    ip: meta.ip,
-    user_agent: meta.userAgent,
-  }) as Record<string, unknown>;
+  const metadata = redactAuditValue({ ...(parsed.metadata ?? {}), ...(await requestFields()) }) as Record<string, unknown>;
   const summary = buildSummary(
     parsed.action,
     parsed.entityType,
@@ -141,7 +136,6 @@ export async function logNonSessionAction(
 
 /** A refused sign-in (wrong password, or over the limit). `email` is only used to find the account's workspace. */
 export async function logSignInEvent(input: Parameters<typeof writeSignInEvent>[0]): Promise<void> {
-  const meta = await requestMeta();
-  const metadata = redactAuditValue({ ...input.metadata, request_id: meta.requestId, ip: meta.ip, user_agent: meta.userAgent }) as Record<string, unknown>;
+  const metadata = redactAuditValue({ ...input.metadata, ...(await requestFields()) }) as Record<string, unknown>;
   scheduleSecurityAlert(input.action, await writeSignInEvent({ ...input, metadata }));
 }

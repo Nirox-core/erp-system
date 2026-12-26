@@ -15,15 +15,18 @@ function outsideRequest(err: unknown): boolean {
   );
 }
 
+/** The client chooses these headers, and an audit row stays forever. */
+const cut = (value: string | null | undefined, max: number): string | null => value?.trim().slice(0, max) || null;
+
 /** Request details stored with an audit row; all null outside a request. */
 export async function requestMeta(): Promise<RequestMeta> {
   try {
     const h = await headers();
     const forwarded = h.get("x-forwarded-for");
     return {
-      requestId: h.get("x-request-id"),
-      ip: forwarded ? forwarded.split(",")[0]?.trim() ?? null : null,
-      userAgent: h.get("user-agent"),
+      requestId: cut(h.get("x-request-id"), 100),
+      ip: cut(forwarded?.split(",")[0], 64),
+      userAgent: cut(h.get("user-agent"), 500),
     };
   } catch (err) {
     if (outsideRequest(err)) {

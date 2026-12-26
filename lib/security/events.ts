@@ -15,7 +15,8 @@ import type { SecurityEvent, SecuritySummary } from "./event-types";
 /**
  * Security events of the current workspace, newest first, with counts for the last 24 hours and 7 days. Owners only, checked
  * twice: requirePagePermission() (session, second step, role; a refusal is logged) and the role Postgres derives itself
- * for this transaction. RLS limits the rows to the workspace. The counts ignore the filters.
+ * for this transaction. RLS limits the rows to the workspace. The counts ignore the filters. What an operator wrote as a reason
+ * is for the platform only.
  */
 export async function listSecurityEvents(
   filters: FilterInput<typeof securityEventFiltersSchema> = {}
@@ -52,14 +53,14 @@ export async function listSecurityEvents(
           'key_changes_7d', count(*) filter (where app.security_event_category(action) = 'keys'),
           'support_sessions_7d', count(*) filter (where action = 'impersonation.started')) from week),
         'rows', coalesce((select jsonb_agg(jsonb_build_object(
-            'id', h.id, 'category', app.security_event_category(h.action), 'action', h.action, 'status', h.status, 'summary', h.summary,
+            'id', h.id, 'category', app.security_event_category(h.action), 'action', h.action, 'status', h.status,
             'entity_type', h.entity_type, 'entity_id', h.entity_id, 'actor_type', h.actor_type,
-            'actor_email', u.email, 'account_email', s.email, 'ip', h.metadata->>'ip', 'user_agent', h.metadata->>'user_agent',
-            'details', app.security_event_details(h.old_values, h.new_values, h.metadata), 'created_at', h.created_at)
+            'actor_email', u.email, 'account_email', app.security_event_account(h.id), 'ip', h.metadata->>'ip', 'user_agent', h.metadata->>'user_agent',
+            'details', app.security_event_details(h.old_values, h.new_values,
+              case when h.action in ('impersonation.started', 'auth.mfa_reset_by_operator') then h.metadata - 'reason' else h.metadata end), 'created_at', h.created_at)
             order by h.created_at desc, h.id)
           from found h
-          left join public.users u on u.id = h.actor_user_id
-          left join public.users s on s.id::text = h.metadata->>'user_ref'), '[]'::jsonb)) as r`);
+          left join public.users u on u.id = h.actor_user_id), '[]'::jsonb)) as r`);
     return rpcDto(rows[0]?.r, "security.events");
   });
 }

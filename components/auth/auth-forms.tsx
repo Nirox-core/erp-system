@@ -51,6 +51,7 @@ export function SignInForm({ next }: { next: string | null }) {
           inputMode="email"
           required
           defaultValue={state.values?.email ?? ""}
+          autoFocus={Boolean(emailError)}
           className="min-h-11"
           aria-invalid={Boolean(emailError) || undefined}
           aria-describedby={describedBy(emailError && "email-error")}
@@ -65,6 +66,8 @@ export function SignInForm({ next }: { next: string | null }) {
           type="password"
           autoComplete="current-password"
           required
+          // The form is new after a refusal; without this the keyboard position is lost.
+          autoFocus={Boolean(state.error) && !emailError}
           className="min-h-11"
           aria-invalid={Boolean(passwordError) || undefined}
           aria-describedby={describedBy(passwordError && "password-error")}
@@ -82,7 +85,7 @@ export function SignInForm({ next }: { next: string | null }) {
       </Button>
       <p className="text-center text-sm text-muted-foreground">
         {t("noAccount")}{" "}
-        <Link href="/sign-up" className="font-medium text-foreground underline-offset-4 hover:underline">
+        <Link href="/sign-up" className="inline-flex min-h-11 items-center font-medium text-foreground underline-offset-4 hover:underline">
           {t("createAccount")}
         </Link>
       </p>
@@ -153,7 +156,7 @@ export function SignUpForm() {
       </Button>
       <p className="text-center text-sm text-muted-foreground">
         {t("haveAccount")}{" "}
-        <Link href="/sign-in" className="font-medium text-foreground underline-offset-4 hover:underline">
+        <Link href="/sign-in" className="inline-flex min-h-11 items-center font-medium text-foreground underline-offset-4 hover:underline">
           {t("signIn")}
         </Link>
       </p>

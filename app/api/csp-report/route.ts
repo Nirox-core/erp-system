@@ -1,4 +1,5 @@
-import { clientAddress, rateLimitedResponse } from "@/lib/auth/rate-limit";
+import { clientAddress } from "@/lib/auth/client-address";
+import { rateLimitedResponse } from "@/lib/auth/rate-limit";
 import { createRateLimiter } from "@/lib/crm/rate-limit";
 import { readBoundedBody } from "@/lib/notifications/webhook-route";
 import { CSP_REPORT_MAX_BYTES, parseCspReports } from "@/lib/security/csp-report";

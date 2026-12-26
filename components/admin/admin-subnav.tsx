@@ -12,6 +12,7 @@ const TABS = [
   { href: "/admin/jobs", match: (p: string) => p.startsWith("/admin/jobs"), key: "tabJobs" },
   { href: "/admin/flags", match: (p: string) => p.startsWith("/admin/flags"), key: "tabFlags" },
   { href: "/admin/audit", match: (p: string) => p.startsWith("/admin/audit"), key: "tabAudit" },
+  { href: "/admin/security-events", match: (p: string) => p.startsWith("/admin/security-events"), key: "tabSecurityEvents" },
 ] as const;
 
 export function AdminSubnav() {

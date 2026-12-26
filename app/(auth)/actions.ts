@@ -2,6 +2,7 @@
 
 import { createHash } from "node:crypto";
 
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -19,7 +20,7 @@ import { mfaUrl, NEXT_MAX_LENGTH, safeNext } from "@/lib/auth/sign-in-url";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export type AuthFormState = {
-  error?: "invalid_credentials" | "invalid_input" | "signup_failed" | "signup_closed" | "email_not_confirmed" | "audit_unavailable" | "rate_limited";
+  error?: "invalid_credentials" | "invalid_input" | "signup_failed" | "signup_closed" | "email_not_confirmed" | "audit_unavailable" | "auth_unavailable" | "rate_limited";
   /** With `rate_limited`: when the next try is accepted. */
   retryAfterSeconds?: number;
   info?: "check_email";
@@ -103,6 +104,10 @@ export async function signInAction(_prev: AuthFormState, formData: FormData): Pr
 
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (isAuthRetryableFetchError(error)) {
+    console.error("[auth] sign-in service did not answer", error.code ?? error.message);
+    return { error: "auth_unavailable", values: echo(formData, "email") };
+  }
   if (error || !data.session) {
     // Durable even though nothing else commits; the typed email is never stored, only a hash.
     // Coalesced per (client, email) window so brute-force attempts cannot flood audit_logs.
@@ -178,12 +183,19 @@ export async function signUpAction(_prev: AuthFormState, formData: FormData): Pr
 export type ResendResult = "sent" | "rate_limited" | "failed";
 
 /**
- * Sends the confirmation email again. Works signed out, because an unconfirmed account cannot sign in. Supabase Auth
- * limits how often, and gives the same answer whether or not the address has an account waiting.
+ * Sends the confirmation email again. Works signed out, because an unconfirmed account cannot sign in. Limited per address
+ * and per client here, and once more by Supabase Auth, which gives the same answer whether or not the address has an account waiting.
  */
 export async function resendConfirmationAction(email: string): Promise<ResendResult> {
   const parsed = emailSchema.safeParse(email);
   if (!parsed.success) return "failed";
+  // All people share this server's address at Supabase Auth: one client must not use up the emails of the others.
+  try {
+    if (!(await takeRateLimit("resend_confirmation", parsed.data)).allowed) return "rate_limited";
+  } catch (err) {
+    console.error("[auth] limit for confirmation emails unavailable; nothing sent", err);
+    return "failed";
+  }
   const supabase = await createSupabaseServerClient();
   const { error } = await supabase.auth.resend({ type: "signup", email: parsed.data });
   if (!error) return "sent";

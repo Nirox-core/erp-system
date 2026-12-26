@@ -16,7 +16,7 @@ export async function AdminShell({ children }: { children: React.ReactNode }) {
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t("platformBadge")}</p>
             <h1 className="text-lg font-semibold tracking-tight">{t("title")}</h1>
           </div>
-          <Link href="/dashboard" className="text-sm font-medium text-primary underline-offset-4 hover:underline">
+          <Link href="/dashboard" className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline-offset-4 hover:underline">
             {t("backToApp")}
           </Link>
         </div>

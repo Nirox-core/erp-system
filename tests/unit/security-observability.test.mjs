@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { clientAddressGroup, rateLimitedFailure, rateLimitedResponse, rateLimitKey, toRateLimitResult } from "../../lib/auth/rate-limit-core.ts";
-import { alertFingerprint, createMemoryDedupe, errorAlert, jobFailureAlerts, scrubErrorText } from "../../lib/email/ops-alerts-core.ts";
+import { alertFingerprint, createMemoryDedupe, errorAlert, isExpectedError, jobFailureAlerts, scrubErrorText } from "../../lib/email/ops-alerts-core.ts";
+import { firstValues } from "../../lib/filter-input.ts";
 import { answersInTime, healthResponse } from "../../lib/health.ts";
 import { eventRoles, isSafeDeepLink, listLink, NOTIFICATION_EVENT_TYPES } from "../../lib/notifications/events.ts";
 import { platformSecurityFiltersSchema, securityEventFiltersSchema } from "../../lib/platform/schemas.ts";
 import { parseCspReports, scrubReportUrl } from "../../lib/security/csp-report.ts";
+import { SECURITY_ALERT_LINKS, SECURITY_EVENT_CATEGORIES } from "../../lib/security/event-types.ts";
 import { contentSecurityPolicy, securityHeaders } from "../../lib/security/headers.ts";
 
 test("limit keys: hashes only, one IPv6 network is one client", () => {
@@ -80,6 +83,12 @@ test("the same problem has one fingerprint, a different one has its own", () => 
   for (const odd of [null, undefined, "text", 7, {}]) assert.ok(errorAlert(odd, "x").subject);
 });
 
+test("a closed tab or a missing workspace is no operator alert; a database fault is", () => {
+  const named = (name, extra = {}) => Object.assign(new Error("x"), { name, ...extra });
+  for (const err of [named("AbortError"), named("NoTenantSessionError")]) assert.ok(isExpectedError(err));
+  for (const err of [named("PostgresError", { code: "28000" }), named("TypeError"), null, "text", { name: "AbortError" }]) assert.ok(!isExpectedError(err));
+});
+
 test("failed jobs: one email per queue and job type", () => {
   const job = (jobType, errorCode, queue = "marketplace") => ({ queue, jobType, errorCode, jobId: SECRETS[5] });
   const alerts = jobFailureAlerts([job("order_fetch", "timeout"), job("order_fetch", "auth_failed"), job("label_fetch", "bad", "courier"), job("order_fetch", "timeout")]);
@@ -143,11 +152,45 @@ test("health: 200 or 503, and nothing about the reason", async () => {
 test("security.alert is for owners only and links inside the app", () => {
   assert.ok(NOTIFICATION_EVENT_TYPES.includes("security.alert"));
   assert.deepEqual(eventRoles("security.alert"), ["tenant_admin"]);
-  assert.ok(isSafeDeepLink(listLink("security.alert")));
+  assert.equal(listLink("security.alert"), "/settings/security-events");
+  for (const link of [listLink("security.alert"), ...Object.values(SECURITY_ALERT_LINKS)]) {
+    assert.ok(isSafeDeepLink(link), link);
+    const url = new URL(link, "https://erp.test");
+    assert.equal(url.pathname, "/settings/security-events");
+    // The page understands the filter; a typo would silently show everything.
+    const category = url.searchParams.get("category");
+    assert.equal(securityEventFiltersSchema.parse({ category }).category, category ?? undefined);
+  }
+});
+
+test("every security event, category and summary number has words", () => {
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  const copy = JSON.parse(read("messages/en.json")).securityEvents;
+  const sql = read("supabase/migrations/20260102000033_security_observability_retention.sql");
+  const list = sql.slice(sql.indexOf("CREATE FUNCTION app.security_event_actions(")).match(/ARRAY\[([^\]]+)\]/)[1];
+  const actions = [...list.matchAll(/'([a-z_.]+)'/g)].map((m) => m[1].replaceAll(".", "_"));
+  assert.equal(actions.length, 26);
+  assert.deepEqual(Object.keys(copy.action).sort(), actions.sort());
+  assert.deepEqual(Object.keys(copy.category), [...SECURITY_EVENT_CATEGORIES]);
+  assert.equal(Object.keys(copy.summary).length, 7);
+});
+
+test("every action that alerts in the app also sends its email", () => {
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  const sql = read("supabase/migrations/20260102000033_security_observability_retention.sql");
+  const when = /NEW\.action IN \(([^)]+)\)\)\s+EXECUTE FUNCTION app\.tg_audit_security_alert/.exec(sql)[1];
+  const app = /ALERT_ACTIONS[^[]+\[([^\]]+)\]/.exec(read("lib/security/alerts.ts"))[1];
+  const names = (text) => [...text.matchAll(/['"]([a-z_.]+)['"]/g)].map((m) => m[1]).sort();
+  assert.equal(names(app).length, 9);
+  assert.deepEqual(names(app), names(when));
+});
+
+test("search params: the first value counts, an empty one is absent", () => {
+  assert.deepEqual(firstValues({ a: ["1", "2"], b: "", c: "x", d: undefined, e: [] }), { a: "1", b: undefined, c: "x", d: undefined, e: undefined });
 });
 
 test("event filters: bad values fall back, and a workspace list has no workspace filter", () => {
-  const f = securityEventFiltersSchema.parse({ category: "x", status: "y", from: "2026-13-01", page: "0", pageSize: "9999", tenantId: SECRETS[5] });
+  const f = securityEventFiltersSchema.parse({ category: "x", status: "y", from: "2026-13-01", to: "0000-01-01", page: "0", pageSize: "9999", tenantId: SECRETS[5] });
   assert.deepEqual(JSON.parse(JSON.stringify(f)), { page: 1, pageSize: 25 });
   assert.equal(platformSecurityFiltersSchema.parse({ unassigned: "true" }).unassigned, true);
   assert.equal(platformSecurityFiltersSchema.parse({ unassigned: "maybe" }).unassigned, false);

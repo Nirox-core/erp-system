@@ -16,7 +16,7 @@
     "dev:local": "node scripts/local-env.mjs next dev --turbopack",
     "dev:users": "node scripts/dev-users.mjs",
     "dev:code": "node scripts/dev-code.mjs",
-    "test:e2e": "next build && node scripts/local-env.mjs playwright test"
+    "test:e2e": "node scripts/local-env.mjs next build && node scripts/local-env.mjs playwright test"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

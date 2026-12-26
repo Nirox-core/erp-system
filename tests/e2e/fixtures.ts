@@ -67,6 +67,10 @@ export const test = base.extend<{ consoleGuard: ConsoleGuard }>({
           problems.push(`[console.${msg.type()}] ${text}`);
         }
       });
+      // The policy is report-only, so a violation breaks nothing yet; here it fails the test.
+      await page.addInitScript(() =>
+        document.addEventListener("securitypolicyviolation", (e) => console.error(`[csp] ${e.effectiveDirective} blocks ${e.blockedURI} at ${e.sourceFile}:${e.lineNumber}`))
+      );
       trackRequests(page);
       page.on("pageerror", (err) => problems.push(`[pageerror] ${err.message}`));
       await use({ allow: (re) => allowed.push(re) });

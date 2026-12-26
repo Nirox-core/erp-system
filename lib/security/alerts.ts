@@ -9,6 +9,8 @@ import { sendEmail } from "@/lib/email/resend";
 import { configuredAppOrigin } from "@/lib/logistics/routing";
 import messages from "@/messages/en.json";
 
+import { SECURITY_ALERT_LINKS } from "./event-types";
+
 /**
  * Email half of the workspace security alerts. The in-app half is written by a trigger on audit_logs together with the
  * row (migration 033). Here only the id of the row is passed on: after the response, app.security_alert_claim() reads
@@ -61,7 +63,7 @@ export async function sendSecurityAlert(auditId: string): Promise<void> {
       copy[alert.kind].body,
       [workspace ? copy.workspace.replace("{name}", () => workspace) : null, messages.securityEmail.when.replace("{when}", when)].filter(Boolean).join("\n"),
       copy[alert.kind].next,
-      origin && workspace ? copy.link.replace("{url}", () => `${origin}/settings/audit-log?action=${encodeURIComponent(alert.action)}`) : null,
+      origin && workspace ? copy.link.replace("{url}", () => `${origin}${SECURITY_ALERT_LINKS[alert.kind]}`) : null,
       messages.securityEmail.signature,
     ];
     for (const [i, to] of alert.recipients.entries()) {

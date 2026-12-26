@@ -1,7 +1,7 @@
 /** Super-admin control plane inputs. Client-safe. Every mutation needs a reason (audited). */
 import { z } from "zod";
 
-import { SECURITY_EVENT_CATEGORIES } from "../security/event-types.ts";
+import { SECURITY_EVENT_CATEGORIES, SECURITY_EVENT_STATUSES } from "../security/event-types.ts";
 
 const uuid = z.guid();
 export const reasonSchema = z.string().trim().min(5, "reason_required").max(500);
@@ -53,12 +53,14 @@ export const platformAuditFiltersSchema = z.object({
   actionPrefix: z.string().regex(/^[a-z_.]{1,60}$/).optional().catch(undefined),
   ...page,
 });
+/** Zod knows the calendar, but also the year 0, which Postgres refuses. */
+const day = z.iso.date().refine((d) => d >= "2000-01-01").optional().catch(undefined);
 const securityFilters = {
   category: z.enum(SECURITY_EVENT_CATEGORIES).optional().catch(undefined),
-  status: z.enum(["success", "denied", "failed"]).optional().catch(undefined),
+  status: z.enum(SECURITY_EVENT_STATUSES).optional().catch(undefined),
   /** Days in UTC, both included. */
-  from: z.iso.date().optional().catch(undefined),
-  to: z.iso.date().optional().catch(undefined),
+  from: day,
+  to: day,
   ...page,
 };
 /** Workspace list. A tenant is never a filter there: it comes from the session. */

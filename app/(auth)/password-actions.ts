@@ -50,7 +50,7 @@ export async function requestPasswordResetAction(email: string): Promise<Passwor
   }
   after(async () => {
     try {
-      await sendResetLink(address, emailHash, client, limit.allowed);
+      await sendResetLink(address, emailHash, client, limit);
     } catch (err) {
       console.error("[auth] password reset request failed", err);
     }
@@ -58,8 +58,10 @@ export async function requestPasswordResetAction(email: string): Promise<Passwor
   return limit.allowed ? { ok: true } : rateLimitedFailure(limit.retryAfterSeconds);
 }
 
-async function sendResetLink(address: string, emailHash: string, client: string, allowed: boolean): Promise<void> {
-  const suppressed = admitAnonymousAudit(`password_reset:${client}:${emailHash}`);
+async function sendResetLink(address: string, emailHash: string, client: string, limit: RateLimitResult): Promise<void> {
+  const { allowed } = limit;
+  // A client over its own limit gets one row a minute however many addresses it tries: audit rows can never be deleted.
+  const suppressed = admitAnonymousAudit(limit.limitedBy === "client" ? `password_reset_limited:${client}` : `password_reset:${client}:${emailHash}`);
   if (suppressed !== null) {
     await logNonSessionAction({
       actorType: "system",

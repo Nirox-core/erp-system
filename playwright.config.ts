@@ -29,7 +29,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    // Requires a prior `next build` (npm run test:e2e does it).
+    // Requires a prior `next build` with the local values (npm run test:e2e does it): the CSP keeps the SUPABASE_URL of the build.
     command: `npx next start -p ${PORT}`,
     url: `http://127.0.0.1:${PORT}/sign-in`,
     timeout: 120_000,

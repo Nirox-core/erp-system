@@ -11,7 +11,7 @@ import postgres from "postgres";
 import { CookieJar, connectAuthenticator, createAuthUser, expectRedirect, RedirectSignal, requestState, signInJar } from "./helpers.mts";
 
 let clientIp = "";
-const newClient = () => (clientIp = `10.${randomInt(256)}.${randomInt(256)}.${randomInt(1, 255)}`);
+const newClient = (address = `10.${randomInt(256)}.${randomInt(256)}.${randomInt(1, 255)}`) => (clientIp = address);
 mock.module("next/headers", {
   namedExports: { cookies: async () => requestState.jar, headers: async () => new Headers({ "x-forwarded-for": clientIp }) },
 });
@@ -166,6 +166,46 @@ describe("security and observability", { timeout: 300_000 }, () => {
     }
   });
 
+  it("one client asking for links to ever new addresses leaves few rows behind", async () => {
+    for (let i = 0; i < 30; i++) {
+      const res = await pw.requestPasswordResetAction(`nobody-${randomUUID()}@example.test`);
+      assert.equal(res.ok, i < 10, `request ${i + 1}`);
+    }
+    await settle();
+    const rows = await db<{ status: string }[]>`select status from public.audit_logs where action = 'auth.password_reset_requested' and metadata->>'ip' = ${clientIp}`;
+    assert.deepEqual(rows.map((r) => r.status).sort(), ["denied", ...Array(10).fill("success")]);
+  });
+
+  it("one IPv6 network is one client, for the limits and for the rows they leave", async () => {
+    const network = `2001:db8:${randomUUID().slice(0, 4)}:${randomUUID().slice(0, 4)}`;
+    for (let i = 0; i < 30; i++) {
+      newClient(`${network}::${(i + 1).toString(16)}`);
+      const res = await pw.requestPasswordResetAction(`nobody-${randomUUID()}@example.test`);
+      assert.equal(res.ok, i < 10, `request ${i + 1}`);
+    }
+    await settle();
+    const rows = await db<{ status: string }[]>`select status from public.audit_logs where action = 'auth.password_reset_requested' and metadata->>'ip' like ${`${network}::%`}`;
+    assert.deepEqual(rows.map((r) => r.status).sort(), ["denied", ...Array(10).fill("success")]);
+  });
+
+  it("the confirmation email can be asked for three times, then the person has to wait", async () => {
+    const address = `nobody-${randomUUID()}@example.test`;
+    for (let i = 0; i < 3; i++) assert.notEqual(await auth.resendConfirmationAction(address), "failed");
+    const before = (await db<{ n: number }[]>`select cardinality(hits) as n from app.auth_rate_limits where scope = 'resend_confirmation' order by updated_at desc limit 1`)[0]!.n;
+    assert.equal(before, 3);
+    assert.equal(await auth.resendConfirmationAction(address), "rate_limited");
+  });
+
+  it("a removed member is still named in the event about the removal", async () => {
+    const owner = await person("tenant_admin");
+    const member = await person("viewer", owner.tenantId);
+    await login(owner, true);
+    const res = await team.removeMemberAction({ membershipId: member.membershipId });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    const [row] = (await listSecurityEvents({ category: "team" })).rows;
+    assert.deepEqual([row!.action, row!.actorEmail, row!.accountEmail], ["member.removed", owner.email, member.email]);
+  });
+
   it("a role change alerts the owners after the commit; a change that is rolled back alerts nobody", async () => {
     const owner = await person("tenant_admin");
     const member = await person("viewer", owner.tenantId);
@@ -185,7 +225,7 @@ describe("security and observability", { timeout: 300_000 }, () => {
     assert.equal(res.ok, true, JSON.stringify(res));
     await settle();
     const seen = await alerts(owner.tenantId);
-    assert.deepEqual(seen.map((a) => [a.body, a.deep_link]), [["From viewer to sales_rep", "/settings/audit-log?action=member.role_changed"]]);
+    assert.deepEqual(seen.map((a) => [a.body, a.deep_link]), [["From viewer to sales_rep", "/settings/security-events?category=team"]]);
     assert.equal(sentTo("security.alert.access_change", owner.email), 1);
     assert.equal(sentTo("security.alert.access_change", member.email), 0);
   });
@@ -202,7 +242,7 @@ describe("security and observability", { timeout: 300_000 }, () => {
     await team.changeMemberRoleAction({ membershipId: manager.membershipId, role: "operations_manager" });
 
     const all = await listSecurityEvents();
-assert.deepEqual(all.rows.map((r) => r.action).sort(), ["auth.login_failed", "member.role_changed", "member.role_changed"]);
+    assert.deepEqual(all.rows.map((r) => r.action).sort(), ["auth.login_failed", "member.role_changed", "member.role_changed"]);
     const failed = all.rows.find((r) => r.action === "auth.login_failed")!;
     assert.equal(failed.accountEmail, manager.email, "owners may know whose account it was");
     assert.equal(failed.actorEmail, null);
@@ -213,6 +253,7 @@ assert.deepEqual(all.rows.map((r) => r.action).sort(), ["auth.login_failed", "me
     assert.equal(changes.rows.length, 1);
     assert.deepEqual(changes.rows[0]!.details, { oldRole: "viewer", newRole: "operations_manager" });
     assert.equal(changes.rows[0]!.actorEmail, owner.email);
+    assert.equal(changes.rows[0]!.accountEmail, manager.email, "whose role it was");
     assert.equal(changes.summary.roleChanges7d, 2);
     assert.equal(changes.summary.failedSignIns24h, 1, "the repeat inside a minute is counted with the next row");
     assert.equal((await listSecurityEvents({ status: "failed" })).rows.every((r) => r.status === "failed"), true);

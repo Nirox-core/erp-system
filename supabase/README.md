@@ -48,7 +48,7 @@ Connection strings:
 | `DATABASE_URL` | `app_login` via Supavisor `:6543` (`prepare: false`). No table rights; NOBYPASSRLS. |
 | `MIGRATION_DATABASE_URL` | Migrations / Drizzle Kit only (`:5432`). |
 | `AUDIT_WRITER_DATABASE_URL` | `audit_writer` — non-session audit rows (failed logins, unauthenticated denials). |
-| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Supabase Auth (cookie session, `getClaims()` / JWKS). |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Supabase Auth (cookie session, `getClaims()` / JWKS). `SUPABASE_URL` must also be set while building: the CSP header keeps the value of the build for product images. |
 | `SUPABASE_SECRET_KEY` | Storage only: private `tenant-branding` bucket + short-lived signed URLs. |
 | `BILLING_MODE` | `sandbox` (default) or `live`. Live Razorpay/Stripe is not wired yet and fails closed. |
 
@@ -191,7 +191,7 @@ platform admin without an authenticator is stopped until they connect one, and t
 
 **Sign-in limits, security alerts and clean-up** (migration 033). Postgres counts attempts for all app instances together
 (`app.auth_rate_limit_take`, sliding 15 minutes, SHA-256 keys only): 10 sign-ins per account and 30 per client, 3 reset links
-per address and 10 per client, 10 presses of "Continue" per client. A correct sign-in clears the account's count. The
+per address and 10 per client, the same again for confirmation emails, 10 presses of "Continue" per client. A correct sign-in clears the account's count. The
 limits are fixed in SQL; nobody but `security_guard` (NOLOGIN) reads the table. If Postgres does not answer, sign-in is refused.
 Someone who knows an email address can lock that account out of *signing in* for 15 minutes; open sessions are not affected.
 To let a person in at once, run as the owner: `delete from app.auth_rate_limits;` (clears everyone's counts).
@@ -200,17 +200,21 @@ The client address comes from `x-vercel-forwarded-for` on Vercel, otherwise from
 other host the proxy in front must overwrite that header, or the limits per client can be avoided.
 
 A reached limit, a role change or removal, and changed keys raise a `security.alert` for the owners: in the app, written
-by a trigger on `audit_logs` in the same transaction, and by email after the commit (`app.security_alert_claim`; one email per kind in 30
-minutes, per attacked account in 6 hours). Only an owner can change the alert's rule.
+by a trigger on `audit_logs` in the same transaction, and by email after the commit (`app.security_alert_claim`; one email per kind of
+change in 30 minutes, per attacked account in 6 hours). Only an owner can change the alert's rule.
 
 | Variable | Purpose |
 | --- | --- |
-| `ALERT_OPS_EMAIL` | server only; receives app errors and jobs that failed for good, one email per problem in 30 minutes and at most 30 a day. Empty = none |
+| `ALERT_OPS_EMAIL` | server only; receives app errors and jobs that failed for good, one email per problem in 30 minutes, at most 10 a day per problem and 30 in all. Empty = none |
 
 `GET /api/health` answers 200, or 503 when Postgres does not answer: point an uptime monitor at it, because an email about a
 broken database may not get out. `oms-retention-cleanup` runs every night; what it removes is in `docs/data-retention.md`.
 
-**Going live with 033:** apply 033 first, then deploy the app at once: the new app refuses every sign-in without 033. Then set
+Owners see all of this at `/settings/security-events`, platform staff at `/admin/security-events`. The reasons operators write
+(support visits, two-step resets) are not shown to owners; they stay in `audit_logs`.
+
+**Going live with 033 and 034:** apply both first, then deploy the app at once: the new app refuses every sign-in without 033, and
+its Security Events page needs 034. Then set
 `ALERT_OPS_EMAIL` in Vercel.
 
 **Reset links and mail scanners.** `GET /auth/callback` only moves the token into an HttpOnly cookie; the token is spent by

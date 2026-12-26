@@ -1,23 +1,13 @@
 import "server-only";
 
 import { sql } from "drizzle-orm";
-import { headers } from "next/headers";
 
 import { withLoginTransaction } from "@/lib/db/pool";
 
-import { clientAddressGroup, rateLimitKey, toRateLimitResult, type RateLimitResult, type RateLimitRow, type RateLimitScope } from "./rate-limit-core";
+import { clientAddress } from "./client-address";
+import { rateLimitKey, toRateLimitResult, type RateLimitResult, type RateLimitRow, type RateLimitScope } from "./rate-limit-core";
 
 export { rateLimitedFailure, rateLimitedResponse, type RateLimitResult } from "./rate-limit-core";
-
-/**
- * Who is calling. On Vercel the platform writes both headers itself, so a client cannot choose them. On another host the
- * proxy in front must overwrite x-forwarded-for; until then only the limit per email address holds.
- */
-export async function clientAddress(): Promise<string> {
-  const h = await headers();
-  const forwarded = (process.env.VERCEL ? h.get("x-vercel-forwarded-for") : null) ?? h.get("x-forwarded-for") ?? h.get("x-real-ip") ?? "";
-  return clientAddressGroup(forwarded.split(",")[0] ?? "");
-}
 
 /**
  * Counts one attempt in Postgres, shared by all instances and committed before anything is checked. `email` must be

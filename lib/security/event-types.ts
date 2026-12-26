@@ -1,6 +1,15 @@
 /** Security events: types shared by the workspace page and /admin. Client-safe. Mirrors app.security_event_category (033). */
 export const SECURITY_EVENT_CATEGORIES = ["sign_in", "two_step", "password", "team", "keys", "support", "documents"] as const;
 export type SecurityEventCategory = (typeof SECURITY_EVENT_CATEGORIES)[number];
+export const SECURITY_EVENT_STATUSES = ["success", "denied", "failed"] as const;
+
+export const SECURITY_EVENTS_PATH = "/settings/security-events";
+/** Where each kind of security alert leads. Same as app.tg_audit_security_alert (034), which writes the in-app link. */
+export const SECURITY_ALERT_LINKS = {
+  sign_in: `${SECURITY_EVENTS_PATH}?category=sign_in`,
+  access_change: `${SECURITY_EVENTS_PATH}?category=team`,
+  key_change: `${SECURITY_EVENTS_PATH}?category=keys`,
+} as const;
 
 /** All optional: each kind of event has its own. */
 export type SecurityEventDetails = {
@@ -21,14 +30,13 @@ export type SecurityEvent = {
   id: string;
   category: SecurityEventCategory;
   action: string;
-  status: "success" | "denied" | "failed";
-  summary: string | null;
+  status: (typeof SECURITY_EVENT_STATUSES)[number];
   entityType: string;
   entityId: string | null;
   actorType: string;
   /** Who did it. Null for events before anyone was signed in. */
   actorEmail: string | null;
-  /** Whose account it was about, when nobody was signed in. */
+  /** Whom it is about: the account signed in to, the member changed or removed, the address invited. */
   accountEmail: string | null;
   ip: string | null;
   userAgent: string | null;

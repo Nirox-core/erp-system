@@ -18,6 +18,7 @@ export type NavKey =
   | "team"
   | "billing"
   | "auditLog"
+  | "securityEvents"
   | "alerts"
   | "procurement"
   | "reconciliation"
@@ -52,5 +53,6 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "team", href: "/settings/team", permission: "members.view", group: "settings" },
   { key: "billing", href: "/settings/billing", permission: "billing.manage", group: "settings" },
   { key: "auditLog", href: "/settings/audit-log", permission: "audit.read", group: "settings" },
+  { key: "securityEvents", href: "/settings/security-events", permission: "security.events", group: "settings" },
   { key: "alerts", href: "/settings/notifications", permission: "alerts.view", group: "settings" },
 ];

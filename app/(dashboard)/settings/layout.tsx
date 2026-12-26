@@ -3,14 +3,16 @@ import { getTranslations } from "next-intl/server";
 import { SettingsNav } from "@/components/settings/settings-nav";
 import { can, type Permission } from "@/lib/auth/rbac";
 import { getServerSessionContext } from "@/lib/auth/server";
+import { SECURITY_EVENTS_PATH } from "@/lib/security/event-types";
 
-const ITEMS: { href: string; key: "workspace" | "taxRates" | "team" | "billing" | "auditLog" | "security"; permission: Permission | null }[] = [
+const ITEMS: { href: string; key: "workspace" | "taxRates" | "team" | "billing" | "auditLog" | "security" | "securityEvents"; permission: Permission | null }[] = [
   { href: "/settings", key: "workspace", permission: null },
   { href: "/settings/security", key: "security", permission: null },
   { href: "/settings/tax", key: "taxRates", permission: "settings.view" },
   { href: "/settings/team", key: "team", permission: "members.view" },
   { href: "/settings/billing", key: "billing", permission: "billing.manage" },
   { href: "/settings/audit-log", key: "auditLog", permission: "audit.read" },
+  { href: SECURITY_EVENTS_PATH, key: "securityEvents", permission: "security.events" },
 ];
 
 /** Navigation only — each page enforces its own permission (and returns HTTP 403). */

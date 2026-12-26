@@ -1,8 +1,8 @@
--- Migration 033: shared attempt limits, alert dedupe, security.alert, security events, retention.
+-- Migrations 033 and 034: shared attempt limits, alert dedupe, security.alert, security events, retention.
 -- Same style as the other suites: DO blocks raise on failure, everything is rolled back.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(9);
+SELECT plan(10);
 
 GRANT app_login, app_runtime, audit_writer, sync_worker, service_role, anon, authenticated TO postgres;
 
@@ -60,6 +60,7 @@ BEGIN
   END LOOP;
   SELECT * INTO r FROM app.auth_rate_limit_take('sign_in', pg_temp.h('spray'), pg_temp.h('victim31'));
   IF r.allowed OR r.limited_by <> 'client' THEN RAISE EXCEPTION 'FAIL: many accounts from one client: %', r; END IF;
+  IF EXISTS (SELECT 1 FROM app.auth_rate_limits WHERE key_hash = pg_temp.h('victim31')) THEN RAISE EXCEPTION 'FAIL: a refused client stored a row for the address'; END IF;
   -- A correct password clears the account and gives the client that one attempt back.
   PERFORM app.auth_rate_limit_release('sign_in', pg_temp.h('spray'), pg_temp.h('victim30'));
   SELECT * INTO r FROM app.auth_rate_limit_take('sign_in', pg_temp.h('spray'), pg_temp.h('victim32'));
@@ -67,6 +68,8 @@ BEGIN
   IF EXISTS (SELECT 1 FROM app.auth_rate_limits WHERE key_hash = pg_temp.h('victim30')) THEN RAISE EXCEPTION 'FAIL: account count kept'; END IF;
   FOR i IN 1..3 LOOP PERFORM app.auth_rate_limit_take('password_reset', pg_temp.h('c2'), pg_temp.h('a2')); END LOOP;
   IF (SELECT allowed FROM app.auth_rate_limit_take('password_reset', pg_temp.h('c2'), pg_temp.h('a2'))) THEN RAISE EXCEPTION 'FAIL: fourth reset link allowed'; END IF;
+  FOR i IN 1..3 LOOP PERFORM app.auth_rate_limit_take('resend_confirmation', pg_temp.h('c2'), pg_temp.h('a2')); END LOOP;
+  IF (SELECT allowed FROM app.auth_rate_limit_take('resend_confirmation', pg_temp.h('c2'), pg_temp.h('a2'))) THEN RAISE EXCEPTION 'FAIL: fourth confirmation email allowed'; END IF;
   FOR i IN 1..10 LOOP PERFORM app.auth_rate_limit_take('reset_confirm', pg_temp.h('c2')); END LOOP;
   IF (SELECT allowed FROM app.auth_rate_limit_take('reset_confirm', pg_temp.h('c2'))) THEN RAISE EXCEPTION 'FAIL: eleventh Continue allowed'; END IF;
   -- Only hashes can be stored, and a caller cannot leave a key out.
@@ -80,6 +83,7 @@ SELECT ok(true, 'limits per client, for reset links and for Continue; success gi
 DO $$
 DECLARE r record; v_sent integer := 0;
 BEGIN
+  DELETE FROM app.ops_alert_dedupe;
   SELECT * INTO r FROM app.ops_alert_admit('job_failed', pg_temp.h('j'));
   IF NOT r.send THEN RAISE EXCEPTION 'FAIL: first alert held back'; END IF;
   FOR i IN 1..2 LOOP
@@ -94,10 +98,32 @@ BEGIN
   FOR i IN 1..60 LOOP
     IF (SELECT send FROM app.ops_alert_admit('app_error', pg_temp.h('e' || i))) THEN v_sent := v_sent + 1; END IF;
   END LOOP;
-  IF v_sent <> 29 THEN RAISE EXCEPTION 'FAIL: % different problems were sent in a day', v_sent; END IF;
+  -- Two emails went out above.
+  IF v_sent <> 28 THEN RAISE EXCEPTION 'FAIL: % different problems were sent in a day', v_sent; END IF;
   IF NOT (SELECT send FROM app.ops_alert_admit('security_change', pg_temp.h('s'))) THEN RAISE EXCEPTION 'FAIL: the operator limit held back a security alert'; END IF;
+  -- Problems that last: each repeat is an email too. Ten for one problem, thirty for all.
+  DELETE FROM app.ops_alert_dedupe;
+  FOR p IN 1..4 LOOP
+    v_sent := 0;
+    FOR i IN 1..20 LOOP
+      UPDATE app.ops_alert_dedupe SET sent_at = now() - interval '31 minutes';
+      IF (SELECT send FROM app.ops_alert_admit('app_error', pg_temp.h('lasting' || p))) THEN v_sent := v_sent + 1; END IF;
+    END LOOP;
+    IF v_sent <> (CASE WHEN p <= 3 THEN 10 ELSE 0 END) THEN RAISE EXCEPTION 'FAIL: problem % was sent % times in a day', p, v_sent; END IF;
+  END LOOP;
+  UPDATE app.ops_alert_dedupe SET sent_at = now() - interval '25 hours', sent_log = ARRAY(SELECT t - interval '25 hours' FROM unnest(sent_log) t);
+  IF NOT (SELECT send FROM app.ops_alert_admit('app_error', pg_temp.h('lasting1'))) THEN RAISE EXCEPTION 'FAIL: still held back a day later'; END IF;
 END $$;
 SELECT ok(true, 'one email per problem in 30 minutes, 30 operator emails a day, security alerts apart');
+
+DO $$
+BEGIN
+  PERFORM pg_temp.expect(app.security_event_details(NULL, NULL, '{"reason":"invalid_credentials"}')->>'reason', 'invalid_credentials', 'reason code');
+  PERFORM pg_temp.expect(app.security_event_details(NULL, NULL, '{"reason":"Suspected fraud, checked by phone"}')->>'reason', NULL, 'free text of an operator');
+  PERFORM pg_temp.expect(app.security_event_user_ref('{"user_id":"nonsense"}', NULL, '{}')::text, NULL, 'broken reference');
+  PERFORM pg_temp.expect(pg_temp.try('app_runtime', $q$SELECT app.security_event_user_ref(NULL, NULL, NULL)$q$), '42501', 'internal helper');
+END $$;
+SELECT ok(true, 'events show reason codes, never the free text of an operator');
 
 -- ---------------------------------------------------------------- alerts
 DO $$
@@ -112,6 +138,8 @@ BEGIN
   SELECT * INTO STRICT n FROM public.notifications WHERE tenant_id = 'f1000000-0000-4000-8000-000000000001' AND event_type = 'security.alert';
   PERFORM pg_temp.expect(n.audience_roles::text, '{tenant_admin}', 'audience');
   PERFORM pg_temp.expect(n.severity, 'warning', 'severity');
+  PERFORM pg_temp.expect(n.deep_link, '/settings/security-events?category=sign_in', 'link');
+  PERFORM pg_temp.expect(app.notify_list_link('security.alert', NULL), '/settings/security-events', 'list link');
   IF n.body NOT LIKE 'Account u***@s1d.test.%' OR to_jsonb(n)::text LIKE '%u2@s1d%' THEN RAISE EXCEPTION 'FAIL: address not masked: %', n.body; END IF;
   -- Owner and the person concerned, once.
   SET LOCAL ROLE app_login;
@@ -135,6 +163,8 @@ BEGIN
     INSERT INTO public.audit_logs (id, tenant_id, actor_type, action, entity_type, entity_id, status, old_values, new_values)
     VALUES (gen_random_uuid(), 'f1000000-0000-4000-8000-000000000001', 'system', a, 'thing', a, 'success', '{"role":"viewer","api_key":"sk-live-123"}', '{"role":"sales_rep"}') RETURNING id INTO v_id;
     IF NOT EXISTS (SELECT 1 FROM public.notifications WHERE event_type = 'security.alert' AND payload->>'audit_id' = v_id::text) THEN RAISE EXCEPTION 'FAIL: % did not alert', a; END IF;
+    PERFORM pg_temp.expect((SELECT deep_link FROM public.notifications WHERE payload->>'audit_id' = v_id::text),
+      '/settings/security-events?category=' || app.security_event_category(a), a || ' link');
     IF app.security_alert_claim(v_id) IS NULL THEN RAISE EXCEPTION 'FAIL: % has no email', a; END IF;
   END LOOP;
   INSERT INTO public.audit_logs (tenant_id, actor_type, action, entity_type, status)

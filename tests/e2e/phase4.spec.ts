@@ -85,11 +85,24 @@ test.describe("operations manager flow (tenant admin)", () => {
     await signIn(page, "admin", "/integrations");
     const list = page.locator("section", { has: page.getByRole("heading", { name: "All connections" }) });
     const secret = `wc-secret-${RUN}-ZZ9876`;
-    if ((await list.getByRole("button", { name: /WooCommerce/ }).count()) === 0) {
+    const rows = list.getByRole("button", { name: /WooCommerce/ });
+    const drawer = page.getByRole("dialog");
+    /** Opens the live connection. A sandbox one (the integration suite leaves one behind) has no keys to rotate. */
+    const openLive = async () => {
+      await expect(page.getByRole("heading", { name: "All connections" })).toBeVisible();
+      for (let i = 0; i < (await rows.count()); i += 1) {
+        await rows.nth(i).click();
+        await expect(drawer.getByText("Masked credential preview")).toBeVisible();
+        if ((await drawer.getByText("Rotate API keys").count()) > 0) return true;
+        await page.keyboard.press("Escape");
+        await expect(drawer).toHaveCount(0);
+      }
+      return false;
+    };
+    if (!(await openLive())) {
       await page.goto("/integrations?connector=woocommerce");
-      const create = page.getByRole("dialog");
-      await create.getByLabel("Connection mode").selectOption("live");
-      const inputs = create.locator('input[id^="cred-"]');
+      await drawer.getByLabel("Connection mode").selectOption("live");
+      const inputs = drawer.locator('input[id^="cred-"]');
       const count = await inputs.count();
       expect(count).toBeGreaterThan(0);
       for (let i = 0; i < count; i += 1) {
@@ -97,13 +110,11 @@ test.describe("operations manager flow (tenant admin)", () => {
         const type = await input.getAttribute("type");
         await input.fill(type === "password" ? secret : "https://shop.example.com");
       }
-      await create.getByRole("button", { name: "Connect channel" }).click();
-      await expect(create.getByText("Masked credential preview")).toBeVisible({ timeout: 30_000 }).catch(() => undefined);
+      await drawer.getByRole("button", { name: "Connect channel" }).click();
+      await expect(drawer.getByText("Masked credential preview")).toBeVisible({ timeout: 30_000 }).catch(() => undefined);
       await page.goto("/integrations");
+      expect(await openLive()).toBe(true);
     }
-    await page.getByRole("button", { name: /WooCommerce/ }).last().click();
-    const drawer = page.getByRole("dialog");
-    await expect(drawer.getByText("Masked credential preview")).toBeVisible();
     await expect(drawer.getByText("Rotate API keys").first()).toBeVisible();
     // Rotation inputs start empty; the stored secret is never present in the DOM.
     for (const input of await drawer.locator('input[id^="rotate-"]').all()) {

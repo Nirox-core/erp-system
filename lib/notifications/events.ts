@@ -153,7 +153,7 @@ export function listLink(event: NotificationEventType, channel?: string | null):
     case "ai.digest_ready":
       return "/ai/digests";
     case "security.alert":
-      return "/settings/audit-log";
+      return "/settings/security-events";
   }
 }
 

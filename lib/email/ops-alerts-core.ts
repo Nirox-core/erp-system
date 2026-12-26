@@ -46,6 +46,14 @@ function stackFrames(stack: string | undefined): string[] {
 
 const word = (value: unknown): string | null => (typeof value === "string" && /^[\w.-]{1,60}$/.test(value) ? value : null);
 
+/**
+ * Not a fault of the server: a closed browser tab, or a page of someone who is signed out or has no workspace.
+ * The layout sends that person on; the page beside it has already started and is refused.
+ */
+export function isExpectedError(err: unknown): boolean {
+  return err instanceof Error && ["AbortError", "ResponseAborted", "NoTenantSessionError"].includes(err.name);
+}
+
 export function errorAlert(err: unknown, where: string): OpsAlert {
   const name = err instanceof Error ? word(err.name) ?? "Error" : `Thrown ${typeof err}`;
   const code = err && typeof err === "object" && "code" in err ? word(err.code) : null;
