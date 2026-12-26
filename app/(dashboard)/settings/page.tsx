@@ -56,7 +56,7 @@ export default async function WorkspaceSettingsPage() {
       </Card>
 
       {businessProfile ? (
-        <Card className="shadow-none">
+        <Card id="business-profile" className="scroll-mt-20 shadow-none">
           <CardHeader>
             <CardTitle className="text-base">{t("businessProfile.title")}</CardTitle>
             <CardDescription>{t("businessProfile.subtitle")}</CardDescription>

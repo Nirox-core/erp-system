@@ -91,6 +91,8 @@ export type ReminderPayload = ReminderFacts & {
   buyerEmail: string | null;
   buyerPhone: string | null;
   buyerCountry: string | null;
+  /** A demo workspace: nothing leaves for real. */
+  sandbox: boolean;
 };
 export type ReminderDelivery = { status: "sent" | "stubbed" | "failed"; messageId: string | null; error: string | null };
 
@@ -99,6 +101,7 @@ export const reminderText = (p: ReminderFacts) => reminderMessage(messages.payme
 /** Never throws. The key depends on the text, so a repeat of the same reminder is dropped by Resend. */
 export async function deliverReminderEmail(p: ReminderPayload): Promise<ReminderDelivery> {
   if (!p.buyerEmail) return { status: "failed", messageId: null, error: "no_buyer_email" };
+  if (p.sandbox) return { status: "stubbed", messageId: null, error: "sandbox" };
   const { subject, text } = reminderText(p);
   const digest = createHash("sha256").update(`${p.buyerEmail}\n${subject}\n${text}`).digest("hex").slice(0, 24);
   const result = await sendEmail({ kind: "invoice.payment_reminder", to: p.buyerEmail, subject, text, idempotencyKey: `payment-reminder-${p.invoiceId}-${digest}` });

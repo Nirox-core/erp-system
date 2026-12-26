@@ -8,6 +8,8 @@ import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
+import { listOverdueInvoicesForReminder } from "@/lib/invoices/reminders";
+import { upiQrState } from "@/lib/invoices/upi-qr";
 import { MarketplaceForbiddenError, listChannelConnections } from "@/lib/marketplace/queries";
 import {
   getInvoice,
@@ -18,7 +20,8 @@ import {
   listInvoices,
   OrdersForbiddenError,
 } from "@/lib/orders/queries";
-import { getShellData } from "@/lib/tenant/queries";
+import { listInvoiceRefunds } from "@/lib/returns/queries";
+import { getBusinessProfile, getShellData } from "@/lib/tenant/queries";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -66,7 +69,9 @@ export default async function InvoicesPage({
   if (invoiceId && !invoice) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
   const canManage = can(session.role, "invoices.manage");
-  const [series, rates, connections, shell, refundRegisters] = await Promise.all([
+  const canRemind = can(session.role, "invoices.remind");
+  const remindQ = one(raw.remindQ)?.slice(0, 120) ?? "";
+  const [series, rates, connections, shell, refundRegisters, refunds, profile, reminders] = await Promise.all([
     canManage
       ? listDocumentSeries().catch((err: unknown) => {
           if (err instanceof OrdersForbiddenError) return [];
@@ -85,7 +90,13 @@ export default async function InvoicesPage({
       : Promise.resolve([]),
     getShellData(),
     canManage && invoice ? listCashRefundRegisters() : Promise.resolve([]),
+    invoice ? listInvoiceRefunds(invoice.id) : Promise.resolve([]),
+    invoice && can(session.role, "settings.view") ? getBusinessProfile() : null,
+    canRemind && one(raw.reminders) === "1" ? listOverdueInvoicesForReminder({ q: remindQ || undefined, page: one(raw.remindPage) }) : null,
   ]);
+  const upiFound = invoice && profile ? upiQrState(invoice, { upiId: profile.upiId, payeeName: profile.upiPayeeName }) : null;
+  // Business Profile offers the UPI fields to these workspaces only, so nobody else is sent there.
+  const upiState = upiFound === "missing" && profile?.countryCode !== "IN" && profile?.baseCurrency !== "INR" ? null : upiFound;
 
   return (
     <div className="mx-auto w-full max-w-7xl">
@@ -97,6 +108,11 @@ export default async function InvoicesPage({
         today={new Date().toISOString().slice(0, 10)}
         invoice={invoice}
         refundRegisters={refundRegisters}
+        refunds={refunds}
+        canRefund={can(session.role, "refunds.manage")}
+        upi={upiState && { state: upiState, canSetUp: can(session.role, "settings.manage") }}
+        canRemind={canRemind}
+        reminders={reminders && { list: reminders, query: remindQ }}
         canManage={canManage}
         canExport={can(session.role, "invoices.export")}
         canSeries={can(session.role, "invoices.series")}

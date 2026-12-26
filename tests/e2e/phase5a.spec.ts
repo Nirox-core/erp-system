@@ -199,7 +199,7 @@ test.describe("operations flow (tenant admin)", () => {
     await screenCheck(page);
     await drawer.getByRole("button", { name: "Issue credit note" }).click();
     await expect(drawer.getByText(/Credit note issued\. Pay the buyer .*100\.00 in cash\./)).toBeVisible({ timeout: 30_000 });
-    await expect(drawer.getByText("Refunded in cash")).toBeVisible({ timeout: 30_000 });
+    await expect(drawer.getByText("Refunded", { exact: true })).toBeVisible({ timeout: 30_000 });
     await screenCheck(page);
   });
 

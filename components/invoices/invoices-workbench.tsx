@@ -35,6 +35,7 @@ import { exportKindsFor, type ExportKind } from "@/lib/exports/kinds";
 import { ACCOUNTING_FORMATS, DOCUMENT_SERIES } from "@/lib/orders/schemas";
 
 import { InvoiceDrawer, invoiceStatusKey } from "./invoice-drawer";
+import { OverdueRemindersSheet, type OverdueReminders } from "./overdue-reminders-sheet";
 
 const INVOICE_STATUSES = ["draft", "issued", "partially_paid", "paid", "void"] as const;
 
@@ -46,6 +47,11 @@ export function InvoicesWorkbench({
   today,
   invoice,
   refundRegisters,
+  refunds,
+  canRefund,
+  upi,
+  canRemind,
+  reminders,
   canManage,
   canExport,
   canSeries,
@@ -66,6 +72,12 @@ export function InvoicesWorkbench({
   today: string;
   invoice: InvoiceDetail | null;
   refundRegisters: CashRefundRegisterDto[];
+  refunds: React.ComponentProps<typeof InvoiceDrawer>["refunds"];
+  canRefund: boolean;
+  upi: React.ComponentProps<typeof InvoiceDrawer>["upi"];
+  canRemind: boolean;
+  /** Loaded while the panel is open. */
+  reminders: OverdueReminders | null;
   canManage: boolean;
   canExport: boolean;
   canSeries: boolean;
@@ -210,6 +222,9 @@ export function InvoicesWorkbench({
         <div className="flex flex-wrap gap-2">
           {sandbox && canManage ? (
             <Button type="button" variant="outline" className="min-h-11" disabled={pending} onClick={fetchInvoices}>{t("fetchInvoices")}</Button>
+          ) : null}
+          {canRemind ? (
+            <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={() => push({ reminders: "1", invoiceId: undefined })}>{t("overdueReminders")}</Button>
           ) : null}
           {canExport ? (
             <Button type="button" variant="outline" className="min-h-11" onClick={() => setShowExport((value) => !value)}>{t("export")}</Button>
@@ -419,8 +434,9 @@ export function InvoicesWorkbench({
         </section>
       ) : null}
 
+      {reminders && !invoice ? <OverdueRemindersSheet data={reminders} timeZone={timeZone} /> : null}
       {invoice ? (
-        <InvoiceDrawer key={invoice.id} invoice={invoice} refundRegisters={refundRegisters} canManage={canManage} canEway={canEway} india={countryCode === "IN"} timeZone={timeZone} historySlot={historySlot} onClose={() => push({ invoiceId: undefined })} />
+        <InvoiceDrawer key={invoice.id} invoice={invoice} refundRegisters={refundRegisters} refunds={refunds} canRefund={canRefund} upi={upi} canManage={canManage} canEway={canEway} india={countryCode === "IN"} timeZone={timeZone} historySlot={historySlot} onClose={() => push({ invoiceId: undefined })} />
       ) : null}
     </div>
   );

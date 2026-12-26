@@ -30,7 +30,8 @@ export function AlertSettingsForm({ settings }: { settings: AlertSettingsDTO }) 
         surgeEnabled: state.surgeEnabled,
         surgeThreshold: state.surgeThreshold,
         surgeWindowSeconds: state.surgeWindowSeconds,
-        expectedUpdatedAt: state.updatedAt,
+        // Not from the typed state: the reminder switch saves the same row and moves its stamp.
+        expectedUpdatedAt: settings.updatedAt,
       });
       if (result.ok) {
         router.refresh();

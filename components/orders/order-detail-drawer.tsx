@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
@@ -23,11 +24,13 @@ import { OrderBatches } from "@/components/orders/order-batches";
 import { EwayBillCard } from "@/components/invoices/eway-bill-card";
 import { ScanPackLink, solvedByPackScan } from "@/components/logistics/scan-pack-link";
 import { ShippingModeBadge } from "@/components/logistics/logistics-badges";
+import { RecordRefundForm, RefundList } from "@/components/returns/refund-form";
 import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
 import { canChangeShippingMode, orderShippingMode, type ShippingMode } from "@/lib/logistics/routing";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
 import type { OrderBatchAllocationDTO } from "@/lib/inventory/dto";
-import type { OrderDetail, OrderEwayBillDto } from "@/lib/orders/dto";
+import type { CashRefundRegisterDto, OrderDetail, OrderEwayBillDto } from "@/lib/orders/dto";
+import type { RefundDto } from "@/lib/returns/dto";
 import { DOCUMENT_TYPES, ORDER_TRANSITIONS, type OrderStatus } from "@/lib/orders/schemas";
 import type { TaxCodeTable } from "@/lib/tax/rates";
 
@@ -44,6 +47,17 @@ function isOrderStatus(value: string): value is OrderStatus {
   return value in ORDER_TRANSITIONS;
 }
 
+/** The order's tax invoice and what was paid back on it. */
+export type OrderRefunds = {
+  invoiceId: string;
+  invoiceNumber: string;
+  currency: string;
+  owedToBuyer: string;
+  refunds: RefundDto[];
+  /** Open registers; null for roles that may not refund. */
+  registers: CashRefundRegisterDto[] | null;
+};
+
 export function OrderDetailDrawer({
   order,
   nowMs,
@@ -58,6 +72,8 @@ export function OrderDetailDrawer({
   canManageShippingMode,
   ewayBills,
   batchAllocations,
+  orderRefunds,
+  canCreateReturn,
   timeZone,
   historySlot,
   onClose,
@@ -77,6 +93,9 @@ export function OrderDetailDrawer({
   ewayBills: OrderEwayBillDto[];
   /** Quantities and dates only; empty for roles without the stock ledger. */
   batchAllocations: OrderBatchAllocationDTO[];
+  /** null without an invoice, and for roles that see no amounts. */
+  orderRefunds: OrderRefunds | null;
+  canCreateReturn: boolean;
   timeZone: string;
   historySlot: React.ReactNode;
   onClose: () => void;
@@ -85,6 +104,8 @@ export function OrderDetailDrawer({
   const tTax = useTranslations("lineTax");
   const tChannels = useTranslations("channels");
   const tCommon = useTranslations("common");
+  const tReturns = useTranslations("returns");
+  const tRefunds = useTranslations("refunds");
   const message = useActionMessage();
   const reportError = useActionErrorToast();
   const locale = useLocale();
@@ -279,6 +300,11 @@ export function OrderDetailDrawer({
             </Button>
           ) : null}
           {canScanPack && !scanFirst ? <ScanPackLink orderId={order.id} /> : null}
+          {canCreateReturn && ["shipped", "delivered", "return_rto"].includes(order.status) ? (
+            <Button variant="outline" className="min-h-11" asChild>
+              <Link href={`/returns?new=1&orderId=${order.id}`}>{tReturns("new")}</Link>
+            </Button>
+          ) : null}
           <ShippingModeBadge mode={shippingMode} />
         </div>
         {showShippingToggle ? (
@@ -504,6 +530,17 @@ export function OrderDetailDrawer({
             </div>
           ) : null}
         </section>
+
+        {orderRefunds && (orderRefunds.refunds.length > 0 || (orderRefunds.registers && /[1-9]/.test(orderRefunds.owedToBuyer))) ? (
+          <section className="mt-4 space-y-2" aria-labelledby="order-refunds">
+            <h3 id="order-refunds" className="text-sm font-medium">{tRefunds("title")}</h3>
+            <p className="text-xs tabular-nums text-muted-foreground">{tRefunds("onInvoice", { number: orderRefunds.invoiceNumber })}</p>
+            <RefundList refunds={orderRefunds.refunds} timeZone={timeZone} />
+            {orderRefunds.registers && /[1-9]/.test(orderRefunds.owedToBuyer) ? (
+              <RecordRefundForm id="order-refund" target={{ orderId: order.id, invoiceId: orderRefunds.invoiceId }} owed={orderRefunds.owedToBuyer} currency={orderRefunds.currency} registers={orderRefunds.registers} />
+            ) : null}
+          </section>
+        ) : null}
 
         {ewayBills.map((bill) => (
           <EwayBillCard

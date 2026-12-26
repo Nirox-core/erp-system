@@ -10,6 +10,7 @@ import type { InventoryValuation, PayablesReport, ReceivablesReport } from "@/li
 import type { FreightReport, SettlementListItem } from "@/lib/reconciliation/dto";
 
 import { AgingSection } from "./aging-section";
+import { SupplierCreditsSection } from "./supplier-credits-section";
 import { ValuationCard } from "./valuation-card";
 
 export function OverviewWorkbench({
@@ -49,11 +50,14 @@ export function OverviewWorkbench({
       </dl>
       <ValuationCard valuation={valuation} />
       {payables ? (
-        <AgingSection
-          title={t("payablesTitle")}
-          summary={payables.summary}
-          note={payables.baseCurrency ? `${t("baseTotal")}: ${formatMoney(payables.baseTotal, payables.baseCurrency, locale)}` : null}
-        />
+        <>
+          <AgingSection
+            title={t("payablesTitle")}
+            summary={payables.summary}
+            note={payables.baseCurrency ? `${t("baseTotal")}: ${formatMoney(payables.baseTotal, payables.baseCurrency, locale)}` : null}
+          />
+          <SupplierCreditsSection payables={payables} />
+        </>
       ) : null}
       {receivables ? <AgingSection title={t("receivablesTitle")} summary={receivables.summary} /> : null}
       <section className="space-y-2">

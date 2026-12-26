@@ -440,6 +440,7 @@ BEGIN
   PERFORM public.t8_fails('UPDATE public.users SET full_name = ''x'' WHERE id = ''28000000-0000-4000-8000-000000000001''', 'OM085', 'account edit while impersonating');
   PERFORM public.t8_fails('UPDATE public.tenant_memberships SET role = ''viewer'' WHERE user_id = ''28000000-0000-4000-8000-000000000002''', 'OM085', 'member edit while impersonating');
   PERFORM public.t8_fails('UPDATE public.channel_connections SET credentials_ciphertext = ''x'' WHERE id = ''78000000-0000-4000-8000-000000000001''', 'OM085', 'credential edit while impersonating');
+  PERFORM public.t8_fails('UPDATE public.tenants SET upi_id = ''thief@upi'' WHERE id = ''18000000-0000-4000-8000-00000000000a''', 'OM085', 'payee edit while impersonating');
   PERFORM public.t8_fails('INSERT INTO public.notification_channel_configs (tenant_id, channel, provider, target) VALUES (''18000000-0000-4000-8000-00000000000a'', ''telegram'', ''telegram'', ''{"chat_id": "1"}'')', 'OM085', 'alert destination while impersonating');
   SELECT a.* INTO v FROM public.audit_logs a WHERE a.action = 'supplier.created' AND a.actor_user_id = '28000000-0000-4000-8000-000000000009';
   IF v.actor_type <> 'impersonated_admin' OR v.impersonator_id <> '28000000-0000-4000-8000-000000000009' OR v.metadata->>'impersonated_by' IS NULL OR v.metadata->>'impersonation_session_id' IS NULL THEN

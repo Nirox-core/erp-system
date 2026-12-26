@@ -69,3 +69,23 @@ export function bucketRowsPayload(rows: readonly BatchRow[]): (BatchPayload & { 
     .filter((row) => row.quantity.trim() !== "" && unitsOrNull(row.quantity) !== BigInt(0))
     .map((row) => ({ ...batchRowsPayload([row], "")[0]!, bucket: row.bucket }));
 }
+
+/** Units of one product coming back from an order, by the condition they were graded. */
+export type ArrivingUnits = { available: bigint; damaged: bigint };
+
+/** What the user named, else one row per condition; the batch is filled in when the order shipped only one. */
+export function arrivalRows(productId: string, named: BatchRow[] | undefined, shippedBatchIds: readonly string[], units: ArrivingUnits): BatchRow[] {
+  if (named) return named;
+  return (["available", "damaged"] as const)
+    .filter((bucket) => units[bucket] > BigInt(0))
+    .map((bucket) => ({
+      ...newBatchRow({ bucket, quantity: formatUnits(units[bucket]), batchId: shippedBatchIds.length === 1 ? shippedBatchIds[0] : "" }),
+      key: `${productId}-${bucket}`,
+    }));
+}
+
+/** Damaged units may go without a batch when the order knows what it shipped: the server then uses those batches. */
+export function arrivalPayload(rows: readonly BatchRow[], orderKnowsBatches: boolean) {
+  const named = rows.some((r) => r.bucket === "damaged" && (r.batchId || r.batchNumber.trim() || r.expiryDate));
+  return bucketRowsPayload(rows.filter((r) => named || !orderKnowsBatches || r.bucket !== "damaged"));
+}

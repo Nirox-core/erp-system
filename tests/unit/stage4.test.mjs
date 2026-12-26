@@ -5,7 +5,8 @@ import { describe, it } from "node:test";
 import { debitNoteDocument, invoiceDocument, renderA4, renderThermal } from "../../lib/documents/render.ts";
 import { encodeQr } from "../../lib/invoices/qr-code.ts";
 import { reminderMessage, whatsappNumber, whatsappReminderUrl } from "../../lib/invoices/reminder-copy.ts";
-import { UPI_ID_PATTERN, upiPaymentUri, upiQrForInvoice } from "../../lib/invoices/upi-qr.ts";
+import { arrivalPayload, arrivalRows, newBatchRow } from "../../lib/inventory/batch-rows.ts";
+import { UPI_ID_PATTERN, upiPaymentUri, upiQrForInvoice, upiQrState } from "../../lib/invoices/upi-qr.ts";
 import { supplierReturnCreateSchema, supplierReturnIssueSchema } from "../../lib/procurement/schemas.ts";
 import { CLAIM_NEXT, claimUpdateSchema, orderRefundSchema, returnCreateSchema, returnReceiveSchema, returnResolveSchema } from "../../lib/returns/schemas.ts";
 import { businessProfileUpdateSchema } from "../../lib/tenant/business-profile.ts";
@@ -97,6 +98,13 @@ describe("UPI payment code", () => {
     const uri = upiPaymentUri(invoice, { upiId: "myshop@okaxis", payeeName: "X&am=1&pa=thief@upi#" });
     const q = new URL(uri).searchParams;
     assert.deepEqual([q.getAll("pa"), q.getAll("am"), q.get("pn")], [["myshop@okaxis"], ["1180.50"], "X&am=1&pa=thief@upi#"]);
+  });
+
+  it("the screen says whether the PDF has the code, or only lacks a UPI ID", () => {
+    assert.equal(upiQrState(invoice, payee), "active");
+    assert.equal(upiQrState(invoice, { upiId: null, payeeName: "My Shop" }), "missing");
+    for (const change of [{ status: "paid" }, { currency: "USD" }, { source: "marketplace" }, { invoiceType: "proforma" }])
+      for (const upiId of [null, payee.upiId]) assert.equal(upiQrState({ ...invoice, ...change }, { ...payee, upiId }), null, JSON.stringify(change));
   });
 
   it("never appears on an invoice that must not be paid this way", () => {
@@ -236,6 +244,21 @@ describe("returns desk inputs", () => {
     assert.deepEqual(codes(claimUpdateSchema.safeParse({ ...base, status: "approved", reimbursedAmount: "5" })), ["reimbursedAmount:required"]);
     assert.ok(claimUpdateSchema.safeParse({ ...base, status: "reimbursed", reimbursedAmount: "5" }).success);
     assert.deepEqual([CLAIM_NEXT.rejected, CLAIM_NEXT.reimbursed], [[], []]);
+  });
+});
+
+describe("batches of returned goods", () => {
+  const two = { available: 20000n, damaged: 10000n };
+  it("the only shipped batch is filled in, two are left to choose", () => {
+    assert.deepEqual(arrivalRows("p", undefined, ["b1"], two).map((r) => [r.bucket, r.batchId, r.quantity]), [["available", "b1", "2"], ["damaged", "b1", "1"]]);
+    assert.deepEqual(arrivalRows("p", undefined, ["b1", "b2"], two).map((r) => r.batchId), ["", ""]);
+    const named = [newBatchRow({ bucket: "available", batchId: "b2", quantity: "2" })];
+    assert.equal(arrivalRows("p", named, ["b1"], two), named);
+  });
+  it("damaged units without a batch are left to the server only when the order knows its batches", () => {
+    const rows = arrivalRows("p", undefined, ["b1", "b2"], two).map((r) => (r.bucket === "available" ? { ...r, batchId: "b1" } : r));
+    assert.deepEqual(arrivalPayload(rows, true).map((r) => r.bucket), ["available"]);
+    assert.equal(arrivalPayload(rows, false).length, 2);
   });
 });
 

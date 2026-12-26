@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { z } from "zod";
 
 import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
+import type { OrderRefunds } from "@/components/orders/order-detail-drawer";
 import { OrdersWorkbench } from "@/components/orders/orders-workbench";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,13 +15,23 @@ import { listOrderBatchAllocations } from "@/lib/inventory/queries";
 import { MarketplaceForbiddenError, listChannelConnections } from "@/lib/marketplace/queries";
 import { listManualStores } from "@/lib/marketplace/store-queries";
 import { listB2bAccounts } from "@/lib/orders/queries";
-import { OrdersForbiddenError, getOrder, listOrderEwayBills, listOrders, listStoreSales } from "@/lib/orders/queries";
+import { OrdersForbiddenError, getInvoice, getOrder, listCashRefundRegisters, listOrderEwayBills, listOrders, listStoreSales } from "@/lib/orders/queries";
+import type { OrderDetail } from "@/lib/orders/dto";
 import { orderListFiltersSchema } from "@/lib/orders/schemas";
+import { listInvoiceRefunds } from "@/lib/returns/queries";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
 
 const optional = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) || undefined;
+
+/** An order has one live tax invoice; that is where its refunds are booked. */
+async function loadOrderRefunds(order: OrderDetail, canRefund: boolean): Promise<OrderRefunds | null> {
+  const row = order.invoices.find((i) => i.source === "erp" && i.invoiceType === "tax_invoice" && !["draft", "void"].includes(i.status));
+  if (!row) return null;
+  const [invoice, refunds, registers] = await Promise.all([getInvoice(row.id), listInvoiceRefunds(row.id), canRefund ? listCashRefundRegisters() : null]);
+  return invoice && { invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, currency: invoice.currency, owedToBuyer: invoice.owedToBuyer, refunds, registers };
+}
 
 export default async function OrdersPage({
   searchParams,
@@ -69,7 +80,7 @@ export default async function OrdersPage({
   const detail = orderId ? await getOrder(orderId) : null;
   if (orderId && !detail) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
-  const [warehouses, accounts, taxProfiles, connections, stores, storeSales, shell, ewayBills, batchAllocations] = await Promise.all([
+  const [warehouses, accounts, taxProfiles, connections, stores, storeSales, shell, ewayBills, batchAllocations, orderRefunds] = await Promise.all([
     listWarehouses().catch((err: unknown) => {
       if (err instanceof CatalogForbiddenError) return [];
       throw err;
@@ -96,6 +107,7 @@ export default async function OrdersPage({
     getShellData(),
     detail && can(session.role, "invoices.eway") ? listOrderEwayBills(detail.id) : Promise.resolve([]),
     detail && can(session.role, "inventory.ledger") ? listOrderBatchAllocations(detail.id) : Promise.resolve([]),
+    detail && can(session.role, "invoices.view") ? loadOrderRefunds(detail, can(session.role, "refunds.manage")) : null,
   ]);
 
   const historySlot = detail ? (
@@ -122,6 +134,8 @@ export default async function OrdersPage({
         detail={detail}
         ewayBills={ewayBills}
         batchAllocations={batchAllocations}
+        orderRefunds={orderRefunds}
+        canCreateReturn={can(session.role, "returns.create")}
         openNew={openNew}
         presetAccountId={optional(raw.accountId) ?? null}
         warehouses={warehouses}

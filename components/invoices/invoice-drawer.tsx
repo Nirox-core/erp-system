@@ -1,5 +1,7 @@
 "use client";
 
+import { QrCode } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
@@ -10,6 +12,7 @@ import { LineTax } from "@/components/commerce/line-tax";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { EwayBillCard } from "@/components/invoices/eway-bill-card";
 import { TaxLinesStatus } from "@/components/invoices/tax-lines-status";
+import { RecordRefundForm, RefundList } from "@/components/returns/refund-form";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -23,6 +26,7 @@ import { formatDate, formatMoney } from "@/lib/format";
 import { channelKey } from "@/lib/i18n-keys";
 import type { CashRefundRegisterDto, InvoiceDetail, InvoiceListItem } from "@/lib/orders/dto";
 import { PAYMENT_METHODS } from "@/lib/orders/schemas";
+import type { RefundDto } from "@/lib/returns/dto";
 import { ewayBillNeed } from "@/lib/tax/eway-bill";
 
 const isZero = (value: string) => /^-?0+(\.0+)?$/.test(value);
@@ -36,6 +40,9 @@ export function invoiceStatusKey(invoice: Pick<InvoiceListItem, "status" | "amou
 export function InvoiceDrawer({
   invoice,
   refundRegisters,
+  refunds,
+  canRefund,
+  upi,
   canManage,
   canEway,
   india,
@@ -45,6 +52,11 @@ export function InvoiceDrawer({
 }: {
   invoice: InvoiceDetail;
   refundRegisters: CashRefundRegisterDto[];
+  /** Every refund on this invoice, whichever screen recorded it. */
+  refunds: RefundDto[];
+  canRefund: boolean;
+  /** null when this invoice never carries a UPI code, or for roles that can't see the setting. */
+  upi: { state: "active" | "missing"; canSetUp: boolean } | null;
   canManage: boolean;
   /** Role may edit transport details and download the NIC file; the card itself is for India only. */
   canEway: boolean;
@@ -55,6 +67,7 @@ export function InvoiceDrawer({
 }) {
   const t = useTranslations("invoices");
   const tChannels = useTranslations("channels");
+  const tRefunds = useTranslations("refunds");
   const message = useActionMessage();
   const reportError = useActionErrorToast();
   const locale = useLocale();
@@ -269,6 +282,15 @@ export function InvoiceDrawer({
             <a href={`mailto:?subject=${encodeURIComponent(invoice.invoiceNumber)}&body=${encodeURIComponent(share)}`}>{t("shareEmail")}</a>
           </Button>
         </div>
+        {upi ? (
+          <p className="mt-3 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+            <QrCode className="size-4 shrink-0" aria-hidden="true" />
+            <span>{t(upi.state === "active" ? "upiActive" : "upiMissing")}</span>
+            {upi.state === "missing" ? (
+              upi.canSetUp ? <Link className="inline-flex min-h-11 items-center underline" href="/settings#business-profile">{t("upiSetUp")}</Link> : <span>{t("upiAskAdmin")}</span>
+            ) : null}
+          </p>
+        ) : null}
         {showEway ? (
           <EwayBillCard
             invoiceId={invoice.id}
@@ -297,6 +319,15 @@ export function InvoiceDrawer({
               </li>
             ))}
           </ul>
+        ) : null}
+        {refunds.length > 0 || (canRefund && !isZero(invoice.owedToBuyer)) ? (
+          <section className="mt-4 space-y-2" aria-labelledby="invoice-refunds">
+            <h3 id="invoice-refunds" className="text-sm font-medium">{tRefunds("title")}</h3>
+            <RefundList refunds={refunds} timeZone={timeZone} />
+            {canRefund && !isZero(invoice.owedToBuyer) ? (
+              <RecordRefundForm id="invoice-refund" target={{ invoiceId: invoice.id }} owed={invoice.owedToBuyer} currency={invoice.currency} registers={refundRegisters} />
+            ) : null}
+          </section>
         ) : null}
         {canManage && invoice.status !== "void" && invoice.status !== "paid" ? (
           <form onSubmit={pay} className="mt-4 grid gap-2 sm:grid-cols-2">

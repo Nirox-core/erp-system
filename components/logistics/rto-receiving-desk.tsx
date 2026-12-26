@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { bucketRowsPayload, newBatchRow, plainQuantity, unitsOrNull, type BatchBucket, type BatchRow } from "@/lib/inventory/batch-rows";
+import { arrivalPayload, arrivalRows, plainQuantity, unitsOrNull, type ArrivingUnits, type BatchRow } from "@/lib/inventory/batch-rows";
 import { toScaled } from "@/lib/marketplace/decimal";
 import { formatUnits, mulUnits } from "@/lib/money/decimal";
 import type { RtoCandidateDto, RtoCandidateItemDto } from "@/lib/logistics/dto";
@@ -159,26 +159,10 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
     return [...out].filter(([, e]) => e.available > BigInt(0) || e.damaged > BigInt(0));
   })();
 
-  function rowsFor(productId: string, units: { available: bigint; damaged: bigint }): BatchRow[] {
-    const named = batchRows[productId];
-    if (named) return named;
-    const shipped = candidate.batches.filter((b) => b.productId === productId);
-    return (["available", "damaged"] as const)
-      .filter((bucket: BatchBucket) => units[bucket] > BigInt(0))
-      .map((bucket) => ({
-        ...newBatchRow({ bucket, quantity: formatUnits(units[bucket]), batchId: shipped.length === 1 ? shipped[0]!.id : "" }),
-        key: `${productId}-${bucket}`,
-      }));
-  }
-
-  /** Damaged units may go without a batch: the server then uses the ones the order shipped. */
-  function buildBatches() {
-    return tracked.flatMap(([productId, units]) => {
-      const rows = rowsFor(productId, units);
-      const skipDamaged = !rows.some((r) => r.bucket === "damaged" && (r.batchId || r.batchNumber.trim() || r.expiryDate)) && candidate.batches.some((b) => b.productId === productId);
-      return bucketRowsPayload(rows.filter((r) => !(skipDamaged && r.bucket === "damaged"))).map((b) => ({ ...b, productId }));
-    });
-  }
+  const shippedIds = (productId: string) => candidate.batches.filter((b) => b.productId === productId).map((b) => b.id);
+  const rowsFor = (productId: string, units: ArrivingUnits) => arrivalRows(productId, batchRows[productId], shippedIds(productId), units);
+  const buildBatches = () =>
+    tracked.flatMap(([productId, units]) => arrivalPayload(rowsFor(productId, units), shippedIds(productId).length > 0).map((b) => ({ ...b, productId })));
 
   function buildPayload(): { orderItemId: string; componentId?: string | null; availableQty: string; damagedQty: string }[] {
     const items: { orderItemId: string; componentId?: string | null; availableQty: string; damagedQty: string }[] = [];

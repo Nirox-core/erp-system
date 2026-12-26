@@ -58,6 +58,8 @@ export function OrdersWorkbench({
   detail,
   ewayBills,
   batchAllocations,
+  orderRefunds,
+  canCreateReturn,
   openNew,
   presetAccountId,
   warehouses,
@@ -87,6 +89,8 @@ export function OrdersWorkbench({
   detail: OrderDetail | null;
   ewayBills: OrderEwayBillDto[];
   batchAllocations: OrderBatchAllocationDTO[];
+  orderRefunds: React.ComponentProps<typeof OrderDetailDrawer>["orderRefunds"];
+  canCreateReturn: boolean;
   openNew: boolean;
   presetAccountId: string | null;
   warehouses: WarehouseDTO[];
@@ -460,6 +464,8 @@ export function OrdersWorkbench({
           canManageShippingMode={canManageShippingMode}
           ewayBills={ewayBills}
           batchAllocations={batchAllocations}
+          orderRefunds={orderRefunds}
+          canCreateReturn={canCreateReturn}
           timeZone={timeZone}
           historySlot={historySlot}
           onClose={() => pushFilters({ orderId: undefined })}

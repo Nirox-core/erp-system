@@ -20,6 +20,7 @@ export const KNOWN_DETAILS = [
   "claim_reference_required",
   "claim_transition",
   "credit_note_used",
+  "duplicate_reference",
   "email_failed",
   "exceeds_received",
   "exchange_exceeds_return",

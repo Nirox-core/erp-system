@@ -191,7 +191,6 @@
 - [Due: Launch] [From: Stage 3B Step 2] The refused-scan sound follows the tab's alert mute; test sound and scan speed with a real barcode scanner in the warehouse.
 
 ## Stage 4 (Returns, refunds, debit notes, UPI)
-- [Due: Stage 4 Step 2] [From: Stage 4 Step 1] Build the screens for the returns desk, claims, refunds, supplier returns, the UPI ID fields and overdue reminders, then run `npm run build` and Playwright (deferred by the Step 1 spec).
 - [Due: Launch] [From: Stage 4 Step 1] Live setup: apply migration 038 and deploy the app together (the payables report and the business profile read new columns).
 - [Due: Launch] [From: Stage 4 Step 1] KNOWN BOUNDARY: payment reminder e-mails were tested with live e-mail off (recorded as `stubbed`). Send one real reminder through Resend before a workspace turns scheduled reminders on.
 - [Due: Launch] [From: Stage 4 Step 1] KNOWN BOUNDARY: refunds are recorded, not paid: no payment provider is called, and a UTR is checked for its form only. A UPI QR payment is not matched to its invoice; someone records it by hand.
@@ -200,6 +199,17 @@
 - [Due: Launch] [From: Stage 4 Step 1] An exchange sends goods free of charge; charging or refunding a price difference for a dearer or cheaper product needs a separate invoice or refund. Exchange stock also leaves the original invoice as it is: confirm the GST treatment with the accountant.
 - [Due: Launch] [From: Stage 4 Step 1] Rejecting a return after its goods were graded leaves them in stock; sending them back to the buyer has no movement of its own.
 - [Due: Launch] [From: Stage 4 Step 1] Debit notes to suppliers are not in the GST exports (input tax reversal). Confirm with the accountant what is needed.
+- [Due: Launch] [From: Stage 4 Step 2] Operations managers see no change history on returns and debit notes (the history slot is for people who may read the action log).
+- [Due: Launch] [From: Stage 4 Step 2] KNOWN BOUNDARY: an order that came back in full before it was invoiced can't be invoiced any more (rule of migration 018), so a prepaid refund for it has no invoice to be recorded on. The return drawer tells managers to invoice first; offer a refund without an invoice.
+- [Due: Launch] [From: Stage 4 Step 2] A credit note issued by hand after a free exchange of the same goods is not refused. The other order is refused only when too little of the line is left uncredited: with 5 units sold and 1 credited by hand, that same unit can still be exchanged, because nothing says which unit a hand-made credit was for. Ask on both screens.
+- [Due: Launch] [From: Stage 4 Step 2] Payment reminders sent by hand are capped per workspace (20 a day) and per invoice (3 days) but have no ceiling across the platform; add one before many workspaces send live e-mail.
+- [Due: Launch] [From: Stage 4 Step 2] A reminder whose outcome was never stored and is repeated on a later day has another text, so Resend does not drop the repeat; use the reminder ID as its key.
+- [Due: Launch] [From: Stage 4 Step 2] Several marketplace claims on one order may add up to more than the order total; add a check per order.
+- [Due: Launch] [From: Stage 4 Step 2] The action log row of an exchange names the replacement order but not the products and quantities sent.
+- [Due: Launch] [From: Stage 4 Step 2] Add `deleted_at IS NULL` to the invoice lookups of `rpc_order_refund` and the order lookup of the marketplace claim update (create, receive, resolve and `refund_post` have it), and decide if a sales rep should see the amount owed to the buyer.
+- [Due: Launch] [From: Stage 4 Step 2] Clearing the claim number of a marketplace claim is ignored without a message; either allow it or say so.
+- [Due: Launch] [From: Stage 4 Step 2] The product is called "Debit notes" in the menu and "Supplier returns" in some texts; settle on one name after merchant feedback.
+- [Due: Launch] [From: Stage 4 Step 2] Accessibility and polish of the Stage 4 drawers: keep the focus on the result message after each step.
 
 ## From Phase 8
 - [Due: Launch] [From: Phase 8] Suppliers list: add a per-supplier open AP (balance due) aggregate column.

@@ -268,6 +268,7 @@ BEGIN
   PERFORM public.s4_fails(format('SELECT app.rpc_order_refund(%L, ''stage4-a-f1'')', jsonb_build_object('return_request_id', r, 'method', 'bank_transfer', 'reference', 'NEFT-9', 'amount', '54.01')), 'OM044', 'past the credit note', 'refund_exceeds_due');
   PERFORM public.s4_fails(format('SELECT app.rpc_order_refund(%L, ''stage4-a-f2'')', jsonb_build_object('return_request_id', r, 'method', 'card', 'reference', 'x')), '22023', 'reference too short', 'reference');
   PERFORM public.s4_fails(format('SELECT app.rpc_order_refund(%L, ''stage4-a-f3'')', jsonb_build_object('return_request_id', r, 'method', 'cheque', 'reference', 'CHQ-100')), 'OM044', 'method outside the list', 'method');
+  PERFORM public.s4_fails(format('SELECT app.rpc_order_refund(%L, ''stage4-a-dup'')', jsonb_build_object('invoice_id', s.invoice_id, 'method', 'upi', 'reference', 'utr1001', 'amount', '1')), 'OM044', 'the same transfer twice', 'duplicate_reference');
   j := app.rpc_order_refund(jsonb_build_object('return_request_id', r, 'method', 'bank_transfer', 'reference', 'NEFT-9'), 'stage4-a-f4');
   PERFORM public.s4_is(concat_ws('|', (j->>'amount')::float, (j->>'still_owed')::float), '54|0', 'the rest');
   PERFORM public.s4_fails(format('SELECT app.rpc_order_refund(%L, ''stage4-a-f5'')', jsonb_build_object('invoice_id', s.invoice_id, 'method', 'upi', 'reference', 'UTR1002', 'amount', '1')), 'OM044', 'nothing is owed any more', 'nothing_to_refund');
@@ -305,6 +306,21 @@ BEGIN
   PERFORM public.s4_fails(format('SELECT public.s4_resolve(%L, ''{"resolution": "refund", "method": "upi", "reference": "UTR7777"}'', ''stage4-bu-r1'')', r), 'OM044', 'paying back an unpaid invoice', 'nothing_to_refund');
   PERFORM public.s4_is(public.s4_resolve(r, '{"resolution": "refund"}', 'stage4-bu-r2')->>'refund', NULL, 'credit note only');
   PERFORM public.s4_is(public.s4_inv(s.invoice_id), 'issued|0|118|0|118', 'the buyer owes less');
+  -- Credited goods were paid back: no free replacement on top. What was never credited can still be exchanged.
+  SELECT * INTO s FROM public.s4_sale(2, 'stage4-bx');
+  r := public.s4_open(s.order_id, '1', 'stage4-bx-open');
+  PERFORM public.s4_receive(r, jsonb_build_array(public.s4_grade(r, '1', '0')), 'stage4-bx-rec');
+  PERFORM app.rpc_credit_note_issue(s.invoice_id, (SELECT jsonb_build_array(jsonb_build_object('invoice_item_id', i.id, 'quantity', '2')) FROM public.invoice_items i WHERE i.invoice_id = s.invoice_id), 'paid back by hand', NULL, 'stage4-bx-cn', NULL);
+  PERFORM public.s4_fails(format('SELECT public.s4_resolve(%L, ''{"resolution": "exchange"}'', ''stage4-bx-r1'')', r), 'OM057', 'refund and replacement', 'already_credited');
+  -- One unit exchanged, the other credited by hand: nothing is left for a second replacement.
+  SELECT * INTO s FROM public.s4_sale(2, 'stage4-by');
+  r := public.s4_open(s.order_id, '1', 'stage4-by-o1');
+  PERFORM public.s4_receive(r, jsonb_build_array(public.s4_grade(r, '1', '0')), 'stage4-by-g1');
+  PERFORM public.s4_resolve(r, '{"resolution": "exchange"}', 'stage4-by-x1');
+  PERFORM app.rpc_credit_note_issue(s.invoice_id, (SELECT jsonb_build_array(jsonb_build_object('invoice_item_id', i.id, 'quantity', '1')) FROM public.invoice_items i WHERE i.invoice_id = s.invoice_id), 'paid back by hand', NULL, 'stage4-by-cn', NULL);
+  r := public.s4_open(s.order_id, '1', 'stage4-by-o2');
+  PERFORM public.s4_receive(r, jsonb_build_array(public.s4_grade(r, '1', '0')), 'stage4-by-g2');
+  PERFORM public.s4_fails(format('SELECT public.s4_resolve(%L, ''{"resolution": "exchange"}'', ''stage4-by-x2'')', r), 'OM057', 'credit plus two replacements', 'already_credited');
   -- A parcel the whole order comes back in, received by the order desk, cannot be received again here.
   SELECT * INTO s FROM public.s4_sale(2, 'stage4-bt');
   r := public.s4_open(s.order_id, '2', 'stage4-bt-open');
@@ -566,10 +582,19 @@ INSERT INTO public.notification_settings (tenant_id, payment_reminders_enabled) 
 ON CONFLICT (tenant_id) DO UPDATE SET payment_reminders_enabled = true;
 UPDATE public.tenants SET sandbox_mode = true WHERE id = '14b00000-0000-4000-8000-00000000000a';
 SELECT public.s4_is(public.s4_claim(), '-', 'demo workspaces send nothing');
+SELECT public.s4_is(app.reminder_payload('14b00000-0000-4000-8000-00000000000a', current_setting('s4.i1')::uuid, NULL)->>'sandbox', 'true', 'the server knows it must not send for a demo workspace');
 UPDATE public.tenants SET sandbox_mode = false WHERE id = '14b00000-0000-4000-8000-00000000000a';
+-- Reminders by hand and demo sends elsewhere leave the scheduled day of this workspace alone.
+SET LOCAL session_replication_role = replica;
+INSERT INTO public.invoice_payment_reminders (tenant_id, invoice_id, channel, trigger_source, status, days_overdue, balance_due, currency)
+SELECT '14b00000-0000-4000-8000-00000000000b', gen_random_uuid(), 'email', CASE WHEN n % 2 = 0 THEN 'manual' ELSE 'scheduled' END, CASE WHEN n % 2 = 0 THEN 'sent' ELSE 'stubbed' END, 1, 1, 'INR' FROM generate_series(1, 120) n;
+SET LOCAL session_replication_role = origin;
 SELECT public.s4_is(public.s4_claim(), current_setting('s4.i2'), 'the one invoice nobody reminded about');
+SET LOCAL session_replication_role = replica;
+DELETE FROM public.invoice_payment_reminders WHERE tenant_id = '14b00000-0000-4000-8000-00000000000b';
+SET LOCAL session_replication_role = origin;
 SELECT public.s4_is(public.s4_claim(), '-', 'the next run finds it reserved');
-SELECT app.payment_reminder_job_finish(id, 'stubbed', NULL, 'live_disabled') FROM public.invoice_payment_reminders WHERE trigger_source = 'scheduled';
+SELECT app.payment_reminder_job_finish(id, 'stubbed', NULL, 'live_disabled') FROM public.invoice_payment_reminders WHERE trigger_source = 'scheduled' AND tenant_id = '14b00000-0000-4000-8000-00000000000a';
 SELECT public.s4_is(concat_ws('|', actor_type, status, entity_id, metadata->>'delivery'), concat_ws('|', 'system', 'success', current_setting('s4.i2'), 'stubbed'), 'scheduled reminder in the action log')
 FROM public.audit_logs WHERE action = 'invoice.payment_reminder' AND tenant_id = '14b00000-0000-4000-8000-00000000000a';
 SELECT public.s4_is(public.s4_claim(), '-', 'the cooldown holds after the send');
@@ -583,6 +608,15 @@ SELECT public.s4_is(public.s4_claim(), '-', 'daily limit reached');
 SELECT public.s4_as('2');
 SET LOCAL ROLE app_runtime;
 SELECT public.s4_fails(format('SELECT app.rpc_payment_reminder_begin(%L, ''email'', ''stage4-f-cap'')', current_setting('s4.i1')), 'OM067', 'daily limit for people too', 'reminder_daily_cap');
+RESET ROLE;
+-- A send whose outcome is unknown is not repeated once the money is no longer due.
+UPDATE public.invoice_payment_reminders SET sent_at = now() - interval '4 days';
+SET LOCAL ROLE app_runtime;
+SELECT public.s4_is(app.rpc_payment_reminder_begin(current_setting('s4.i1')::uuid, 'email', 'stage4-f-late')->>'status', 'reserved', 'reserved');
+RESET ROLE;
+UPDATE public.invoices SET due_date = public.s4_today() + 5 WHERE id = current_setting('s4.i1')::uuid;
+SET LOCAL ROLE app_runtime;
+SELECT public.s4_fails(format('SELECT app.rpc_payment_reminder_begin(%L, ''email'', ''stage4-f-late'')', current_setting('s4.i1')), 'OM067', 'repeat after the due date moved', 'not_overdue');
 RESET ROLE;
 
 -- ---------------------------------------------------------------------------

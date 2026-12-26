@@ -32,6 +32,12 @@ export function upiPaymentUri(inv: UpiInvoice, payee: UpiPayee): string | null {
   return `upi://pay?pa=${payee.upiId}&pn=${encodeURIComponent(name)}&am=${amount}&cu=INR&tn=${encodeURIComponent(inv.invoiceNumber)}`;
 }
 
+/** For the screen: whether this invoice's PDF carries the code, or would once a UPI ID is set. null = it never does. */
+export function upiQrState(inv: UpiInvoice, payee: UpiPayee): "active" | "missing" | null {
+  if (upiPaymentUri(inv, payee)) return "active";
+  return !payee.upiId && upiPaymentUri(inv, { upiId: "any@upi", payeeName: null }) ? "missing" : null;
+}
+
 export function upiQrForInvoice(inv: UpiInvoice, payee: UpiPayee): UpiQr | null {
   const uri = upiPaymentUri(inv, payee);
   const matrix = uri ? encodeQr(uri) : null;

@@ -26,6 +26,8 @@ export type NavKey =
   | "reconciliation"
   | "stockCounts"
   | "buyingList"
+  | "returns"
+  | "debitNotes"
   | "ai";
 
 export type NavItem = {
@@ -42,6 +44,7 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "inventory", href: "/inventory", permission: "inventory.view", group: "main" },
   { key: "stockCounts", href: "/inventory/counts", permission: "inventory.count", group: "main" },
   { key: "orders", href: "/orders", permission: "orders.view", group: "main" },
+  { key: "returns", href: "/returns", permission: "returns.view", group: "main" },
   { key: "pos", href: "/pos", permission: "pos.sell", group: "main" },
   { key: "b2b", href: "/b2b", permission: "b2b.view", group: "main" },
   { key: "crm", href: "/crm", permission: "crm.view", group: "main" },
@@ -55,6 +58,7 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "packing", href: "/logistics/packing", permission: "orders.fulfil", group: "main" },
   { key: "procurement", href: "/procurement", permission: "procurement.receive", group: "main" },
   { key: "buyingList", href: "/procurement/buying-list", permission: "procurement.buying_list", group: "main" },
+  { key: "debitNotes", href: "/procurement/debit-notes", permission: "procurement.view", group: "main" },
   { key: "reconciliation", href: "/reconciliation", permission: "reconciliation.view", group: "main" },
   { key: "ai", href: "/ai", permission: "ai.forecast", group: "main" },
   { key: "workspace", href: "/settings", permission: "settings.view", group: "settings" },

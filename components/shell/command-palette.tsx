@@ -30,6 +30,8 @@ import {
   ListChecks,
   PackageCheck,
   ShoppingBasket,
+  Undo2,
+  ReceiptText,
   Scale,
   Sparkles,
 } from "lucide-react";
@@ -74,6 +76,8 @@ const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   ai: Sparkles,
   stockCounts: ClipboardCheck,
   buyingList: ShoppingBasket,
+  returns: Undo2,
+  debitNotes: ReceiptText,
 };
 
 const itemClass =

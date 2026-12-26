@@ -4,6 +4,7 @@ import { getTranslations } from "next-intl/server";
 import { AlertRulesSection } from "@/components/notifications/alert-rules-section";
 import { AlertSettingsForm } from "@/components/notifications/alert-settings-form";
 import { ChannelConnectorsSection } from "@/components/notifications/channel-connectors-section";
+import { PaymentRemindersCard } from "@/components/notifications/payment-reminders-card";
 import { SandboxSimulatorPanel } from "@/components/notifications/sandbox-simulator-panel";
 import { WebhookSecretCard } from "@/components/notifications/webhook-secret-card";
 import { KeepTyped } from "@/components/shell/keep-typed";
@@ -42,9 +43,11 @@ export default async function NotificationRulesPage() {
         <h1 className="text-base font-semibold">{t("rulesPageTitle")}</h1>
         <p className="text-sm text-muted-foreground">{t("rulesPageSubtitle")}</p>
       </header>
-      <KeepTyped version={admin.settings.updatedAt ?? "new"}>
+      {/* Its own values only: turning reminders on or off must not wipe what is typed here. */}
+      <KeepTyped version={JSON.stringify({ ...admin.settings, updatedAt: null, paymentRemindersEnabled: null })}>
         <AlertSettingsForm settings={admin.settings} />
       </KeepTyped>
+      <PaymentRemindersCard enabled={admin.settings.paymentRemindersEnabled} updatedAt={admin.settings.updatedAt} />
       <AlertRulesSection rules={admin.rules} />
       <ChannelConnectorsSection channels={admin.channels} meteredQuota={meteredQuota ?? { used: 0, limit: null }} />
       <WebhookSecretCard connections={webhookConnections} />

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -298,6 +299,7 @@ export function PoDrawer({
             {po && !isDraft ? (
               <div className="grid grid-cols-2 gap-2 text-sm">
                 <PoStat label={t("total")} value={formatMoney(po.total, po.currency, locale)} />
+                {/[1-9]/.test(po.amountDebited) ? <PoStat label={t("amountDebited")} value={formatMoney(po.amountDebited, po.currency, locale)} /> : null}
                 <PoStat label={t("balanceDue")} value={formatMoney(po.balanceDue, po.currency, locale)} />
               </div>
             ) : null}
@@ -428,6 +430,11 @@ export function PoDrawer({
             {canReceive && receiving && (receiving.status === "sent" || receiving.status === "partially_received") ? (
               <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setShowReceive(true)}>
                 {t("receiveGoods")}
+              </Button>
+            ) : null}
+            {canManage && po?.lines.some((l) => /[1-9]/.test(l.quantityReceived)) ? (
+              <Button variant="outline" className="min-h-11 w-full" asChild>
+                <Link href={`/procurement/debit-notes?new=1&forSupplier=${po.supplierId}&forPo=${po.id}`}>{t("returnToSupplier")}</Link>
               </Button>
             ) : null}
             {canManage && po && po.status !== "completed" && po.status !== "cancelled" ? (

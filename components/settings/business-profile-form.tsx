@@ -126,6 +126,9 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
       weightUnit: String(fd.get("weightUnit") ?? "kg") as "kg" | "lb",
       dimensionUnit: String(fd.get("dimensionUnit") ?? "cm") as "cm" | "in",
       invoiceFooter: String(fd.get("invoiceFooter") ?? "") || null,
+      // An empty field is sent as "": that clears the saved value, a missing one would keep it.
+      upiId: String(fd.get("upiId") ?? ""),
+      upiPayeeName: String(fd.get("upiPayeeName") ?? ""),
       // A disabled (locked) select is not in FormData; send the stored currency, never a default.
       baseCurrency: String(initial.baseCurrencyLocked ? initial.baseCurrency : (fd.get("baseCurrency") ?? initial.baseCurrency)) as (typeof CURRENCIES)[number],
       tax: {
@@ -322,6 +325,26 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
                 </div>
               ) : null}
             </div>
+          </>
+        ) : null}
+
+        {/* UPI pays rupees only: elsewhere these fields would just be noise. */}
+        {initial.countryCode === "IN" || initial.baseCurrency === "INR" || initial.upiId || initial.upiPayeeName ? (
+          <>
+          <h3 className="border-t pt-3 text-sm font-medium">{t("upiTitle")}</h3>
+          <p id="bp-upi-hint" className="text-xs text-muted-foreground">{t("upiHint")}</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="bp-upi-id">{t("upiId")}</Label>
+              <Input id="bp-upi-id" name="upiId" defaultValue={initial.upiId ?? ""} maxLength={321} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-invalid={Boolean(fieldErrors.upiId)} aria-describedby="bp-upi-hint bp-upi-id-error" className="min-h-11 font-mono" />
+              <FieldError id="bp-upi-id-error" messages={fieldErrors.upiId} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="bp-upi-name">{t("upiPayeeName")}</Label>
+              <Input id="bp-upi-name" name="upiPayeeName" defaultValue={initial.upiPayeeName ?? ""} maxLength={99} autoComplete="off" aria-invalid={Boolean(fieldErrors.upiPayeeName)} aria-describedby="bp-upi-name-error" className="min-h-11" />
+              <FieldError id="bp-upi-name-error" messages={fieldErrors.upiPayeeName} />
+            </div>
+          </div>
           </>
         ) : null}
 

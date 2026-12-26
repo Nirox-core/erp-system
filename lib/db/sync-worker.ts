@@ -287,6 +287,7 @@ export type ClaimedPaymentReminder = {
   buyerPhone: string | null;
   buyerCountry: string | null;
   sellerName: string;
+  sandbox: boolean;
   supportEmail: string | null;
   upiId: string | null;
 };

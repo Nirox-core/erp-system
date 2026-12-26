@@ -10,12 +10,13 @@ const TABS = [
   { href: "/procurement", match: (p: string) => p === "/procurement", key: "tabOrders" },
   { href: "/procurement/buying-list", match: (p: string) => p.startsWith("/procurement/buying-list"), key: "tabBuyingList" },
   { href: "/procurement/suppliers", match: (p: string) => p.startsWith("/procurement/suppliers"), key: "tabSuppliers" },
+  { href: "/procurement/debit-notes", match: (p: string) => p.startsWith("/procurement/debit-notes"), key: "tabDebitNotes" },
 ] as const;
 
 export function ProcurementSubnav({ canViewSuppliers }: { canViewSuppliers: boolean }) {
   const t = useTranslations("procurement");
   const pathname = usePathname();
-  const tabs = TABS.filter((tab) => tab.key !== "tabSuppliers" || canViewSuppliers);
+  const tabs = TABS.filter((tab) => (tab.key !== "tabSuppliers" && tab.key !== "tabDebitNotes") || canViewSuppliers);
   return (
     <nav className="flex flex-wrap gap-2 border-b pb-3" aria-label={t("subnav")}>
       {tabs.map((tab) => {

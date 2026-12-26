@@ -312,6 +312,9 @@ ALTER TABLE public.tenants
   ADD CONSTRAINT tenants_upi_payee_name_format CHECK (upi_payee_name IS NULL OR (upi_payee_name = btrim(upi_payee_name) AND upi_payee_name ~ '^[[:print:]]{1,99}$'));
 GRANT UPDATE (upi_id, upi_payee_name) ON public.tenants TO app_runtime;
 GRANT SELECT (upi_id, upi_payee_name) ON public.tenants TO ledger_writer;
+-- Buyers pay to this ID, so support staff inside a workspace can't change it, as for credentials and alert targets.
+CREATE TRIGGER tenants_01_impersonation BEFORE UPDATE ON public.tenants
+  FOR EACH ROW EXECUTE FUNCTION app.tg_block_impersonation('upi_id', 'upi_payee_name');
 
 -- Off until the workspace turns it on: these e-mails go to its customers.
 ALTER TABLE public.notification_settings ADD COLUMN payment_reminders_enabled boolean NOT NULL DEFAULT false;
@@ -913,6 +916,12 @@ BEGIN
   IF v_due IS NULL OR v_due <= 0 THEN
     RAISE EXCEPTION 'the buyer has not overpaid' USING ERRCODE = 'OM044', DETAIL = 'nothing_to_refund';
   END IF;
+  -- One bank transfer is booked once: two people noting the same UTR must not count it twice. One transfer may cover two returns, each with its own credit note.
+  IF v_ref IS NOT NULL AND EXISTS (SELECT 1 FROM public.payment_refunds x WHERE x.tenant_id = p_tenant AND x.invoice_id = p_invoice AND x.method = p_method
+                                   AND pg_catalog.lower(x.reference_utr) = pg_catalog.lower(v_ref)
+                                   AND (p_note IS NULL OR x.credit_note_id IS NULL OR x.credit_note_id = p_note)) THEN
+    RAISE EXCEPTION 'this reference is already recorded' USING ERRCODE = 'OM044', DETAIL = 'duplicate_reference';
+  END IF;
   v_amount := app.assert_money(coalesce(p_amount, v_due), v_i.currency, 'amount');
   IF v_amount <= 0 THEN
     RAISE EXCEPTION 'amount must be positive' USING ERRCODE = '22023', DETAIL = 'amount';
@@ -1114,6 +1123,21 @@ BEGIN
     END IF;
 
   ELSIF v_kind = 'exchange' THEN
+    -- Goods that were already credited were paid back: they cannot be replaced for free as well. Units exchanged on earlier returns count too.
+    -- The tolerance is for combo shares, which are rounded each time they are credited.
+    v_invoice := app.return_invoice(v_tenant, v_o.id);
+    IF v_invoice IS NOT NULL THEN
+      PERFORM 1 FROM public.invoices i WHERE i.tenant_id = v_tenant AND i.id = v_invoice FOR UPDATE;
+      IF EXISTS (SELECT 1 FROM public.return_request_items x
+                 JOIN public.invoice_items ii ON ii.tenant_id = x.tenant_id AND ii.invoice_id = v_invoice AND ii.order_item_id = x.order_item_id
+                 JOIN public.return_requests h ON h.tenant_id = x.tenant_id AND h.id = x.return_request_id
+                 WHERE x.tenant_id = v_tenant AND h.order_id = v_o.id AND (h.id = v_rr.id OR (h.status = 'resolved' AND h.resolution_type = 'exchange'))
+                 GROUP BY ii.id, ii.quantity, ii.credited_qty
+                 HAVING sum((x.received_good_qty + x.received_damaged_qty) * x.credit_share) > ii.quantity - ii.credited_qty + 0.001
+                    AND sum(x.received_good_qty + x.received_damaged_qty) FILTER (WHERE x.return_request_id = v_rr.id) > 0) THEN
+        RAISE EXCEPTION 'these goods are already credited' USING ERRCODE = 'OM057', DETAIL = 'already_credited';
+      END IF;
+    END IF;
     -- Whole sets go out as the combo, loose products as themselves.
     WITH got AS (
       SELECT x.order_item_id, x.product_id, x.component_product_id, x.received_good_qty + x.received_damaged_qty AS qty,
@@ -1553,7 +1577,7 @@ END;
 $$;
 
 -- ===========================================================================
--- H. Payment reminders: at most one e-mail per invoice in 3 days, 20 per workspace and 50 on the platform in 24 hours.
+-- H. Payment reminders: at most one e-mail per invoice in 3 days, 20 per workspace in 24 hours. Scheduled ones: 50 on the platform.
 -- ===========================================================================
 CREATE FUNCTION app.reminder_mask(p_email text)
 RETURNS text
@@ -1584,7 +1608,7 @@ AS $$
     'days_overdue', app.tenant_today(p_tenant) - i.due_date, 'balance_due', i.balance_due::text, 'currency', i.currency, 'buyer_name', i.buyer->>'name',
     'buyer_email', nullif(pg_catalog.btrim(i.buyer->>'email'), ''), 'buyer_phone', i.buyer->>'phone', 'buyer_country', i.buyer->>'country_code',
     'seller_name', coalesce(t.legal_name, t.name), 'support_email', t.support_email,
-    'upi_id', CASE WHEN i.currency = 'INR' THEN t.upi_id END)
+    'upi_id', CASE WHEN i.currency = 'INR' THEN t.upi_id END, 'sandbox', t.sandbox_mode)
   FROM public.invoices i JOIN public.tenants t ON t.id = i.tenant_id WHERE i.tenant_id = p_tenant AND i.id = p_invoice;
 $$;
 
@@ -1608,6 +1632,12 @@ BEGIN
   END IF;
   v_prior := app.doc_begin(v_tenant, 'payment_reminder', p_key, v_request);
   IF v_prior IS NOT NULL THEN
+    -- Its outcome is unknown, so it is sent again: only while the money is still due.
+    IF EXISTS (SELECT 1 FROM public.invoice_payment_reminders r JOIN public.invoices i ON i.tenant_id = r.tenant_id AND i.id = r.invoice_id
+               WHERE r.tenant_id = v_tenant AND r.id = (v_prior->>'reminder_id')::uuid AND r.status = 'reserved'
+                 AND (i.deleted_at IS NOT NULL OR i.status NOT IN ('issued', 'partially_paid') OR i.balance_due <= 0 OR i.due_date IS NULL OR i.due_date >= app.tenant_today(v_tenant))) THEN
+      RAISE EXCEPTION 'invoice is not overdue' USING ERRCODE = 'OM067', DETAIL = 'not_overdue';
+    END IF;
     RETURN app.reminder_payload(v_tenant, p_invoice_id, (v_prior->>'reminder_id')::uuid)
       || jsonb_build_object('replayed', true, 'status', (SELECT r.status FROM public.invoice_payment_reminders r WHERE r.tenant_id = v_tenant AND r.id = (v_prior->>'reminder_id')::uuid));
   END IF;
@@ -1690,7 +1720,9 @@ BEGIN
   IF NOT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('payment_reminders_claim', 0)) THEN
     RETURN v_out;
   END IF;
-  SELECT least(p_limit, 50 - count(*)) INTO v_room FROM public.invoice_payment_reminders r WHERE r.channel = 'email' AND r.sent_at > pg_catalog.now() - interval '24 hours';
+  -- Only what this job sent: reminders by hand and demo sends must not use up the other workspaces' day.
+  SELECT least(p_limit, 50 - count(*)) INTO v_room FROM public.invoice_payment_reminders r
+  WHERE r.channel = 'email' AND r.trigger_source = 'scheduled' AND r.status <> 'stubbed' AND r.sent_at > pg_catalog.now() - interval '24 hours';
   FOR v_t IN
     SELECT s.tenant_id FROM public.notification_settings s JOIN public.tenants t ON t.id = s.tenant_id
     WHERE s.payment_reminders_enabled AND t.suspended_at IS NULL AND NOT t.sandbox_mode
