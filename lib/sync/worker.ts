@@ -35,6 +35,7 @@ import type { TerminalJobFailure } from "@/lib/email/ops-alerts-core";
 import { uploadMarketplaceDocument } from "@/lib/supabase/storage";
 
 import { runCourierWorker } from "./courier-worker";
+import { requireLive, storableIssues } from "./listing-outcome";
 import { sanitizeAdapterMessage } from "./sanitize";
 
 /**
@@ -160,6 +161,8 @@ type Outcome = {
   error_code?: string;
   error_message?: string;
   external_listing_id?: string;
+  /** Publish / update: app.sync_job_finish makes the listing live only for `live`. */
+  listing_status?: "live" | "inactive" | "rejected" | "pending";
   validation_errors?: ValidationIssue[];
   pushed_qty?: number;
   http_status?: number;
@@ -367,6 +370,11 @@ function stockSnapshot(stock: NonNullable<JobContext["stock"]>): StockSnapshot {
   };
 }
 
+/** Sellable units for this channel: unexpired stock of its locations (combos: shared components), minus buffer, capped. */
+function pushQuantity(listing: NonNullable<JobContext["listing"]>, stock: NonNullable<JobContext["stock"]>): number | null {
+  return computePushQuantity(stockSnapshot(stock), listing.buffer_stock, listing.max_listing_qty);
+}
+
 function failure(code: string, message: string, retryable: boolean, log: Record<string, unknown>): Outcome {
   return { ok: false, retryable, error_code: code, error_message: message, log_payload: log };
 }
@@ -378,11 +386,7 @@ function fromResult<T>(result: AdapterResult<T>, log: Record<string, unknown>, o
     retryable: result.error.retryable,
     error_code: result.error.code,
     error_message: sanitizeAdapterMessage(result.error.message),
-    validation_errors: result.error.issues?.slice(0, 50).map((i) => ({
-      code: i.code.slice(0, 60),
-      field: i.field?.slice(0, 60) ?? null,
-      message: sanitizeAdapterMessage(i.message),
-    })),
+    validation_errors: result.error.issues && storableIssues(result.error.issues),
     http_status: result.error.httpStatus,
     log_payload: log,
   };
@@ -504,16 +508,21 @@ async function runJob(job: ClaimedJob): Promise<Outcome> {
   switch (job.job_type) {
     case "listing_publish":
       if (ctx.listing.product.deleted) return failure("product_deleted", "Product was deleted", false, log);
-      return fromResult(await adapter.createListing(input), log, (d) => ({ external_listing_id: d.externalListingId }));
+      if (!ctx.stock) return failure("context_invalid", "Stock snapshot missing", false, log);
+      // The first stock count goes out with the listing; null (nothing to count) is left to the adapter, never sent as 0.
+      input.quantity = pushQuantity(ctx.listing, ctx.stock);
+      log.quantity = input.quantity;
+      return fromResult(requireLive(await adapter.createListing(input)), log, (d) => ({ external_listing_id: d.externalListingId, listing_status: d.status }));
     case "listing_update":
       if (ctx.listing.product.deleted) return failure("product_deleted", "Product was deleted", false, log);
-      return fromResult(await adapter.updateListing(input), log, (d) => ({ external_listing_id: d.externalListingId }));
+      // Content only: `input.quantity` stays unset, so an edit cannot change marketplace stock.
+      return fromResult(requireLive(await adapter.updateListing(input)), log, (d) => ({ external_listing_id: d.externalListingId, listing_status: d.status }));
     case "listing_deactivate":
       return fromResult(await adapter.deactivateListing(ref), log, () => ({}));
     case "inventory_push": {
       if (ctx.listing.status !== "live") return { ok: true, skipped: true, log_payload: { ...log, reason: "listing_not_live" } };
       if (!ctx.stock) return failure("context_invalid", "Stock snapshot missing", false, log);
-      const qty = computePushQuantity(stockSnapshot(ctx.stock), ctx.listing.buffer_stock, ctx.listing.max_listing_qty);
+      const qty = pushQuantity(ctx.listing, ctx.stock);
       if (qty === null) return { ok: true, skipped: true, log_payload: { ...log, reason: "untracked" } };
       log.quantity = qty;
       return fromResult(await adapter.pushInventory({ ...ref, quantity: qty }), log, () => ({ pushed_qty: qty }));

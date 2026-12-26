@@ -717,22 +717,41 @@ const LISTING_JOBS = {
   inventory: { jobType: "inventory_push", action: AUDIT_ACTIONS.marketplaceInventoryPushQueued, target: "marketplace.listing.push_inventory" },
 } as const;
 
+/**
+ * A refused or failed listing is sent as an update while the item is up at the marketplace and as a publish when it is not,
+ * from the wizard and from "Send again" alike: a second create would overwrite the marketplace stock. A replayed key keeps
+ * the kind it was queued with. The RPC enforces the same rule under a lock.
+ */
+async function sendKind(
+  tx: DbTx,
+  kind: "publish" | "update",
+  listing: { id: string; status: string; on_channel: boolean },
+  idempotencyKey: string
+): Promise<"publish" | "update"> {
+  const replay = await tx.execute<{ job_type: string }>(sql`
+    select job_type from public.sync_jobs
+    where idempotency_key = ${idempotencyKey} and listing_id = ${listing.id}::uuid and job_type in ('listing_publish', 'listing_update')`);
+  if (replay[0]) return replay[0].job_type === "listing_publish" ? "publish" : "update";
+  if (listing.status !== "rejected" && listing.status !== "error") return kind;
+  return listing.on_channel ? "update" : "publish";
+}
+
 async function listingOperation(
   kind: keyof typeof LISTING_JOBS,
   input: z.input<typeof listingOperationSchema>
 ): Promise<ActionResultWith<EnqueueResult>> {
-  const op = LISTING_JOBS[kind];
-  const guard = await guardTenantAction("listings.manage", op.target);
+  const guard = await guardTenantAction("listings.manage", LISTING_JOBS[kind].target);
   if (!guard.ok) return guard.failure;
   const parsed = listingOperationSchema.safeParse(input);
   if (!parsed.success) return invalidInput(parsed.error);
   const v = parsed.data;
   try {
     const data = await withTenant(async (tx) => {
-      const rows = await tx.execute<{ channel_connection_id: string; status: string }>(sql`
-        select channel_connection_id, status from public.channel_listings where id = ${v.listingId}::uuid`);
+      const rows = await tx.execute<{ id: string; channel_connection_id: string; status: string; on_channel: boolean }>(sql`
+        select id, channel_connection_id, status, on_channel from public.channel_listings where id = ${v.listingId}::uuid`);
       const listing = rows[0];
       if (!listing) throw notFound();
+      const op = LISTING_JOBS[kind === "publish" || kind === "update" ? await sendKind(tx, kind, listing, v.idempotencyKey) : kind];
       const result = await enqueue(tx, op.jobType, listing.channel_connection_id, v.listingId, v.idempotencyKey);
       if (!result.replayed) {
         await logAction(tx, {

@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { listingBusy, listingNeedsAction } from "@/lib/marketplace/display";
 import type { ConnectionDTO, ConnectorCatalogEntry, ListingDTO, ListingListResult } from "@/lib/marketplace/dto";
 import type { ListingFilters } from "@/lib/marketplace/schemas";
 import { formatMoney, formatNumber } from "@/lib/format";
@@ -133,7 +134,8 @@ export function ListingsWorkbench({
               type="checkbox"
               className="size-4 cursor-pointer"
               checked={row.getIsSelected()}
-              disabled={row.original.status === "queued"}
+              disabled={listingBusy(row.original)}
+              aria-label={t("selectListing", { sku: row.original.externalSku })}
               onChange={row.getToggleSelectedHandler()}
             />
           ) : null,
@@ -168,6 +170,9 @@ export function ListingsWorkbench({
               status={row.original.status}
               onActionRequired={() => pushFilters({ listingId: row.original.id })}
             />
+            {listingNeedsAction(row.original.status) && listingBusy(row.original) ? (
+              <p className="text-xs text-muted-foreground">{t("listingResending")}</p>
+            ) : null}
             {rowFeedback[row.original.id] ? (
               <p className="text-xs text-amber-700 dark:text-amber-400">{rowFeedback[row.original.id]}</p>
             ) : null}
@@ -210,7 +215,7 @@ export function ListingsWorkbench({
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getRowId: (row) => row.id,
-    enableRowSelection: (row) => canManage && row.original.status !== "queued",
+    enableRowSelection: (row) => canManage && !listingBusy(row.original),
   });
 
   const selectedIds = table.getSelectedRowModel().rows.map((r) => r.original.id);
@@ -294,13 +299,13 @@ export function ListingsWorkbench({
           <NativeSelect
             id="lf-status"
             className="min-h-11"
-            defaultValue={filters.status ?? ""}
+            defaultValue={filters.status === "rejected" || filters.status === "error" ? "action_required" : (filters.status ?? "")}
             onChange={(e) => pushFilters({ status: e.target.value || undefined, page: "1" })}
           >
             <option value="">{t("filterAny")}</option>
-            {(["draft", "queued", "live", "rejected", "error", "deactivating", "inactive"] as const).map((s) => (
+            {(["draft", "queued", "live", "action_required", "deactivating", "inactive"] as const).map((s) => (
               <option key={s} value={s}>
-                {t(`listingStatus.${s}` as "listingStatus.live")}
+                {t(s === "action_required" ? "listingStatus.actionRequired" : `listingStatus.${s}`)}
               </option>
             ))}
           </NativeSelect>

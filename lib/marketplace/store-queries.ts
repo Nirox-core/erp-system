@@ -6,7 +6,7 @@ import { connectorFor } from "@/adapters/marketplace/registry";
 import type { DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 
-import type { ListingStatus } from "./dto";
+import { parseListingStatus } from "./display";
 import { withMarketplaceRead } from "./queries";
 import { computePushQuantity, type StockSnapshot } from "./stock-math";
 import { ATTENTION_STATUSES, stockStatus } from "./stock-status";
@@ -20,7 +20,7 @@ const wholeUnits = (units: string | null): number | null => (units === null ? nu
 // ---------------------------------------------------------------------------
 // Catalog filters and export (for `products p`)
 // ---------------------------------------------------------------------------
-/** Ticked by hand, or live through sync. Drafts, errors and archived stores do not count. `store` null = anywhere. */
+/** Ticked by hand, or live through sync. Drafts, rejected or failed listings and archived stores do not count. `store` null = anywhere. */
 export function listedOnSql(store: string | null): SQL {
   const ref = store ? parseStoreRef(store) : null;
   const hand = sql`exists (
@@ -136,6 +136,8 @@ export async function listProductStores(productId: string): Promise<ProductStore
           units: string | null;
           listing_id: string | null;
           listing_status: string | null;
+          last_error_code: string | null;
+          last_error_message: string | null;
           external_sku: string | null;
           last_pushed_qty: number | null;
           last_inventory_push_at: DbTimestamp | null;
@@ -146,7 +148,7 @@ export async function listProductStores(productId: string): Promise<ProductStore
       select c.id, c.channel, c.region, c.sandbox, c.display_name,
              l.is_listed, l.item_url, l.website_qty, l.last_checked_at, l.updated_at as row_updated_at,
              app.sellable_units(c.tenant_id, ${productId}::uuid, c.stock_warehouse_ids)::text as units,
-             cl.id as listing_id, cl.status as listing_status, m.external_sku, cl.last_pushed_qty, cl.last_inventory_push_at,
+             cl.id as listing_id, cl.status as listing_status, cl.last_error_code, cl.last_error_message, m.external_sku, cl.last_pushed_qty, cl.last_inventory_push_at,
              coalesce(m.buffer_stock, c.buffer_stock) as buffer_stock, coalesce(m.max_listing_qty, c.max_listing_qty) as max_listing_qty
       from public.channel_connections c
       left join public.store_listings l
@@ -182,7 +184,9 @@ export async function listProductStores(productId: string): Promise<ProductStore
           r.listing_id && r.listing_status && r.external_sku
             ? {
                 listingId: r.listing_id,
-                status: r.listing_status as ListingStatus,
+                status: parseListingStatus(r.listing_status),
+                errorCode: r.last_error_code,
+                errorMessage: r.last_error_message,
                 externalSku: r.external_sku,
                 lastSentQty: r.last_pushed_qty,
                 lastSentAt: r.last_inventory_push_at === null ? null : toIso(r.last_inventory_push_at),

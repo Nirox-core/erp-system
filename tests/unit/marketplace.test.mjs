@@ -231,9 +231,7 @@ test("Amazon SP-API: Listings Items PUT + PATCH inventory + JSON_LISTINGS_FEED",
 test("Flipkart v3: listing + inventory payload shape", () => {
   const body = buildFlipkartListing(
     listing({ attributes: { fsn: "TSHFSN123", procurementSlaDays: 2, shippingFeeLocal: "0", shippingFeeZonal: "30", shippingFeeNational: "50" } }),
-    { locationId: "LOC1" },
-    "ACTIVE",
-    0
+    "ACTIVE"
   )["SKU-1"];
   assert.equal(body.product_id, "TSHFSN123");
   assert.deepEqual(body.price, { mrp: 499, selling_price: 399, currency: "INR" });
@@ -337,7 +335,7 @@ test("no legacy XML feeds: every payload builder is JSON and no XML feed types e
     buildPutListingsItem("amazon_in", "A1SELLER", listing({ attributes: { productType: "SHIRT" } })),
     buildPatchInventory("amazon_in", "A1SELLER", "SKU-1", "SHIRT", 3, AMAZON_MARKETPLACE_IDS.amazon_in),
     buildJsonListingsFeed("A1SELLER", [{ sku: "A", operationType: "PATCH", productType: "SHIRT", quantity: 1 }]),
-    buildFlipkartListing(listing({ attributes: { fsn: "F1" } }), { locationId: "L1" }, "ACTIVE", 0),
+    buildFlipkartListing(listing({ attributes: { fsn: "F1" } }), "ACTIVE"),
     buildFlipkartInventory({ externalSku: "SKU-1", externalListingId: null, quantity: 1, attributes: { fsn: "F1" } }, { locationId: "L1" }),
   ];
   for (const body of bodies) {

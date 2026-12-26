@@ -59,6 +59,10 @@ export const channelListings = pgTable("channel_listings", {
   attributes: jsonb("attributes").notNull(),
   externalListingId: text("external_listing_id"),
   validationErrors: jsonb("validation_errors").notNull(),
+  /** Migration 039. Always null while the listing is live. */
+  onChannel: boolean("on_channel").notNull().default(false),
+  lastErrorCode: text("last_error_code"),
+  lastErrorMessage: text("last_error_message"),
   lastPushedQty: integer("last_pushed_qty"),
   lastPublishedAt: timestamp("last_published_at", { withTimezone: true }),
   lastInventoryPushAt: timestamp("last_inventory_push_at", { withTimezone: true }),

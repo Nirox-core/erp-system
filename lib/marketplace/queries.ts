@@ -15,7 +15,6 @@ import type {
   ConnectorCatalogEntry,
   ListingDTO,
   ListingListResult,
-  ListingStatus,
   SkuMappingDTO,
   SyncHealthDTO,
   SyncJobDTO,
@@ -23,6 +22,7 @@ import type {
   SyncJobType,
   SyncLogDTO,
 } from "./dto";
+import { parseListingStatus } from "./display";
 import {
   listingFiltersSchema,
   syncJobFiltersSchema,
@@ -204,7 +204,7 @@ export async function listSkuMappings(connectionId: string): Promise<SkuMappingD
       effectiveBufferStock: r.buffer_stock ?? r.conn_buffer,
       effectiveMaxListingQty: r.max_listing_qty ?? r.conn_max,
       listingId: r.listing_id,
-      listingStatus: r.listing_status as ListingStatus | null,
+      listingStatus: r.listing_status === null ? null : parseListingStatus(r.listing_status),
       updatedAt: toIso(r.updated_at),
     }));
   });
@@ -235,6 +235,9 @@ type ListingRow = {
   currency: string | null;
   attributes: unknown;
   validation_errors: unknown;
+  on_channel: boolean;
+  last_error_code: string | null;
+  last_error_message: string | null;
   last_pushed_qty: number | null;
   last_published_at: DbTimestamp | null;
   last_inventory_push_at: DbTimestamp | null;
@@ -263,13 +266,16 @@ function toListingDTO(r: ListingRow, manager: boolean): ListingDTO {
     bufferStock: r.map_buffer_stock,
     maxListingQty: r.map_max_listing_qty,
     inventorySyncEnabled: r.map_inventory_sync_enabled,
-    status: r.status as ListingStatus,
+    status: parseListingStatus(r.status),
     title: r.title,
     sellingPrice: r.selling_price,
     mrp: r.mrp,
     currency: r.currency,
     attributes: objectOrEmpty(r.attributes),
     validationErrors: issues(r.validation_errors),
+    onChannel: r.on_channel,
+    lastErrorCode: r.last_error_code,
+    lastErrorMessage: r.last_error_message,
     lastPushedQty: r.last_pushed_qty,
     lastPublishedAt: iso(r.last_published_at),
     lastInventoryPushAt: iso(r.last_inventory_push_at),
@@ -289,7 +295,7 @@ const LISTING_SELECT = sql`
          m.buffer_stock as map_buffer_stock, m.max_listing_qty as map_max_listing_qty,
          m.inventory_sync_enabled as map_inventory_sync_enabled, l.status, l.title,
          l.selling_price::text as selling_price, l.mrp::text as mrp, l.currency, l.attributes,
-         l.validation_errors, l.last_pushed_qty, l.last_published_at, l.last_inventory_push_at,
+         l.validation_errors, l.on_channel, l.last_error_code, l.last_error_message, l.last_pushed_qty, l.last_published_at, l.last_inventory_push_at,
          l.status_changed_at, l.updated_at, j.id as job_id, j.job_type, j.status as job_status,
          count(*) over ()::int as total
   from public.channel_listings l
@@ -299,7 +305,8 @@ const LISTING_SELECT = sql`
   left join lateral (
     select sj.id, sj.job_type, sj.status from public.sync_jobs sj
     where sj.tenant_id = l.tenant_id and sj.listing_id = l.id and sj.status in ('queued', 'running')
-    order by sj.created_at desc limit 1
+    -- A stock push never hides the listing job that makes the listing read-only.
+    order by (sj.job_type = 'inventory_push'), sj.created_at desc limit 1
   ) j on true`;
 
 export async function listChannelListings(input: Partial<ListingFilters> = {}): Promise<ListingListResult> {
@@ -309,7 +316,8 @@ export async function listChannelListings(input: Partial<ListingFilters> = {}): 
     const rows = await tx.execute<ListingRow>(sql`
       ${LISTING_SELECT}
       where (${f.connectionId ?? null}::uuid is null or l.channel_connection_id = ${f.connectionId ?? null}::uuid)
-        and (${f.status ?? null}::text is null or l.status = ${f.status ?? null}::text)
+        and (${f.status ?? null}::text is null or l.status = ${f.status ?? null}::text
+             or (${f.status ?? null}::text = 'action_required' and l.status in ('rejected', 'error')))
         and (${like}::text is null or p.sku ilike ${like} or p.name ilike ${like} or m.external_sku ilike ${like})
       order by l.updated_at desc, l.id
       limit ${f.pageSize} offset ${(f.page - 1) * f.pageSize}`);

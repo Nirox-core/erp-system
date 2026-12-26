@@ -63,8 +63,9 @@ export function buildAmazonListingAttributes(input: ListingInput, marketplaceId:
   const attrs: Record<string, unknown> = {
     item_name: [{ value: input.title, language_tag: "en_US", marketplace_id: marketplaceId }],
     condition_type: [{ value: String(input.attributes.condition ?? "new_new"), marketplace_id: marketplaceId }],
-    fulfillment_availability: [{ fulfillment_channel_code: "DEFAULT", quantity: 0 }],
   };
+  // Unknown stock is left out; it is never sent as 0.
+  if (typeof input.quantity === "number") attrs.fulfillment_availability = [{ fulfillment_channel_code: "DEFAULT", quantity: input.quantity }];
   const brand = (input.attributes.brand as string | undefined) ?? input.product.brand;
   if (brand) attrs.brand = [{ value: brand, marketplace_id: marketplaceId }];
   if (input.sellingPrice && input.currency) {
@@ -102,6 +103,20 @@ export function buildPutListingsItem(
       productType: String(input.attributes.productType ?? "PRODUCT"),
       requirements: "LISTING",
       attributes: buildAmazonListingAttributes(input, marketplaceId),
+    },
+  };
+}
+
+/** Edit of an existing item. PUT replaces the whole item, stock included, so an edit patches only what it carries. */
+export function buildPatchListingsItem(connector: AmazonConnectorId, sellerId: string, input: ListingInput): LiveRequest {
+  const marketplaceId = amazonMarketplaceId(connector, input.attributes);
+  const attributes = buildAmazonListingAttributes({ ...input, quantity: null }, marketplaceId);
+  return {
+    method: "PATCH",
+    url: `${amazonEndpoint(connector)}${itemPath(sellerId, input.externalSku)}?marketplaceIds=${marketplaceId}&issueLocale=en_US`,
+    body: {
+      productType: String(input.attributes.productType ?? "PRODUCT"),
+      patches: Object.entries(attributes).map(([name, value]) => ({ op: "replace", path: `/attributes/${name}`, value })),
     },
   };
 }

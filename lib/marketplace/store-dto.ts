@@ -29,7 +29,7 @@ export type ProductStoreDTO = {
   /** Null until the store was first ticked for this SKU. */
   updatedAt: string | null;
   /** The synced listing on a connected channel, if there is one. */
-  sync: { listingId: string; status: ListingStatus; externalSku: string; lastSentQty: number | null; lastSentAt: string | null; toSendQty: number | null } | null;
+  sync: { listingId: string; status: ListingStatus; errorCode: string | null; errorMessage: string | null; externalSku: string; lastSentQty: number | null; lastSentAt: string | null; toSendQty: number | null } | null;
   /** Whole units we can sell on this store now; null = the SKU is not counted. */
   available: number | null;
   /** Null when the SKU is not listed here. */

@@ -95,6 +95,11 @@ export type ListingInput = {
   currency: string | null;
   /** Channel-specific compliance attributes (validated per connector). */
   attributes: Record<string, unknown>;
+  /**
+   * Sellable units for a new listing (computePushQuantity). Null / absent = not known: builders then leave stock out or
+   * refuse, never send 0. Updates ignore it: stock of an existing listing changes only through `pushInventory`.
+   */
+  quantity?: number | null;
   product: ListingProduct;
 };
 

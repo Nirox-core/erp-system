@@ -12,5 +12,7 @@ export function sanitizeAdapterMessage(message: string): string {
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 300);
+    .slice(0, 300)
+    // Half an emoji (cut here or by the marketplace) is not valid JSON text for Postgres.
+    .replace(/\p{Surrogate}/gu, "");
 }

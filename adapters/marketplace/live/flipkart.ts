@@ -1,8 +1,9 @@
 /**
  * Flipkart Seller API v3 request builders (no network here).
  *  - Listing Management: POST /listings/v3 (create), POST /listings/v3/update (MRP, selling
- *    price, HSN, procurement SLA, local / zonal / national shipping fees, location stock,
- *    ACTIVE / INACTIVE), POST /listings/v3/update/inventory, GET /listings/v3/{skuIds}.
+ *    price, HSN, procurement SLA, local / zonal / national shipping fees, ACTIVE / INACTIVE),
+ *    POST /listings/v3/update/inventory (the only call that changes stock of an existing listing),
+ *    GET /listings/v3/{skuIds}.
  *  - Shipments: GET /v3/shipments/{shipmentIds}/invoices (Phase 5A invoice ingestion).
  * KNOWN BOUNDARY: field names follow the v3 docs as of Phase 4 and must be re-verified against
  * the Flipkart sandbox before live credentials are enabled.
@@ -15,16 +16,14 @@ export const FLIPKART_API_BASE = "https://api.flipkart.net/sellers";
 
 type FlipkartCtx = { locationId: string };
 
+export const FLIPKART_STOCK_UNKNOWN = "Stock is not tracked for this SKU: set a maximum listing quantity";
+
 function str(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : typeof value === "number" ? String(value) : null;
 }
 
-export function buildFlipkartListing(
-  input: ListingInput,
-  ctx: FlipkartCtx,
-  status: "ACTIVE" | "INACTIVE",
-  inventory: number
-): Record<string, unknown> {
+/** Listing content without stock. */
+export function buildFlipkartListing(input: ListingInput, status: "ACTIVE" | "INACTIVE"): Record<string, Record<string, unknown>> {
   const a = input.attributes;
   return {
     [input.externalSku]: {
@@ -48,17 +47,22 @@ export function buildFlipkartListing(
         shipping_provider: "FLIPKART",
         procurement_type: "REGULAR",
       },
-      locations: [{ id: ctx.locationId, status: "ENABLED", inventory }],
     },
   };
 }
 
+/** Create requires a stock count and overwrites a SKU that already exists, so an unknown quantity is refused. */
 export function buildFlipkartCreate(input: ListingInput, ctx: FlipkartCtx): LiveRequest {
-  return { method: "POST", url: `${FLIPKART_API_BASE}/listings/v3`, body: buildFlipkartListing(input, ctx, "ACTIVE", 0) };
+  const inventory = input.quantity;
+  if (typeof inventory !== "number" || !Number.isInteger(inventory) || inventory < 0) throw new RangeError(FLIPKART_STOCK_UNKNOWN);
+  const body = buildFlipkartListing(input, "ACTIVE");
+  body[input.externalSku]!.locations = [{ id: ctx.locationId, status: "ENABLED", inventory }];
+  return { method: "POST", url: `${FLIPKART_API_BASE}/listings/v3`, body };
 }
 
-export function buildFlipkartUpdate(input: ListingInput, ctx: FlipkartCtx, status: "ACTIVE" | "INACTIVE" = "ACTIVE"): LiveRequest {
-  return { method: "POST", url: `${FLIPKART_API_BASE}/listings/v3/update`, body: buildFlipkartListing(input, ctx, status, 0) };
+/** No `locations`: an edit of price, HSN, SLA or fees must leave the marketplace stock alone. */
+export function buildFlipkartUpdate(input: ListingInput, status: "ACTIVE" | "INACTIVE" = "ACTIVE"): LiveRequest {
+  return { method: "POST", url: `${FLIPKART_API_BASE}/listings/v3/update`, body: buildFlipkartListing(input, status) };
 }
 
 export function buildFlipkartDeactivate(ref: ListingRef): LiveRequest {

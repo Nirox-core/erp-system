@@ -15,6 +15,7 @@ import { renderShippingLabel } from "../../lib/logistics/label.ts";
 import { extractTaxable, formatUnits, lineGross, parseUnits, sumUnits } from "../../lib/money/decimal.ts";
 
 import { checkListingCompliance } from "./compliance.ts";
+import { FLIPKART_STOCK_UNKNOWN } from "./live/flipkart.ts";
 import { CONNECTORS } from "./registry.ts";
 import {
   adapterFailure,
@@ -154,6 +155,15 @@ export class SandboxMarketplaceAdapter implements MarketplaceAdapter {
   async createListing(input: ListingInput): Promise<AdapterResult<ListingStatusResult>> {
     const invalid = this.validate(input);
     if (invalid) return invalid;
+    // Flipkart needs a stock count on create; like the live builder, an unknown one is refused, not sent as 0.
+    if (this.connectorId === "flipkart" && typeof input.quantity !== "number") {
+      const issue = { code: "stock_quantity_unknown", field: "maxListingQty", message: FLIPKART_STOCK_UNKNOWN };
+      return adapterFailure("validation_failed", issue.message, false, { httpStatus: 400, issues: [issue] });
+    }
+    return this.accepted(input);
+  }
+
+  private accepted(input: ListingRef): AdapterResult<ListingStatusResult> {
     return {
       ok: true,
       data: { externalListingId: input.externalListingId ?? this.listingId(input.externalSku), status: "live", issues: [] },
@@ -161,8 +171,9 @@ export class SandboxMarketplaceAdapter implements MarketplaceAdapter {
     };
   }
 
+  /** An edit carries no stock: only pushInventory changes the simulated quantity. */
   async updateListing(input: ListingInput): Promise<AdapterResult<ListingStatusResult>> {
-    return this.createListing(input);
+    return this.validate(input) ?? this.accepted(input);
   }
 
   async deactivateListing(input: ListingRef): Promise<AdapterResult<ListingStatusResult>> {

@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toastSuccess } from "@/components/ui/toaster";
+import { listingNeedsAction } from "@/lib/marketplace/display";
 import { WEBSITE_QTY_MAX } from "@/lib/marketplace/store-schemas";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import type { ProductStoreDTO, ProductStoresDTO } from "@/lib/marketplace/store-dto";
@@ -185,9 +186,12 @@ function StoreRow({
         <div className="space-y-2 rounded-md border bg-muted/30 p-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{t("syncTitle")}</span>
-            <ListingStatusBadge status={sync.status} />
+            <ListingStatusBadge status={sync.status} onActionRequired={() => router.push(`/integrations/listings?listingId=${sync.listingId}`)} />
             <span className="break-all font-mono tabular-nums text-muted-foreground">{sync.externalSku}</span>
           </div>
+          {listingNeedsAction(sync.status) && (sync.errorMessage || sync.errorCode) ? (
+            <p className="break-words text-amber-700 dark:text-amber-400">{sync.errorMessage ?? sync.errorCode}</p>
+          ) : null}
           <dl className="grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-3">
             <Fact label={t("lastSent")} value={number(sync.lastSentQty)} />
             {live ? <Fact label={t("shouldSend")} value={number(sync.toSendQty)} /> : null}

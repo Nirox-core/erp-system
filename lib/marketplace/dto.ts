@@ -77,6 +77,11 @@ export type ListingDTO = {
   currency: string | null;
   attributes: Record<string, unknown>;
   validationErrors: ValidationIssue[];
+  /** The item is up at the marketplace, whatever the last answer was. */
+  onChannel: boolean;
+  /** Why the last publish / update / deactivate was refused or failed; null while live. */
+  lastErrorCode: string | null;
+  lastErrorMessage: string | null;
   lastPushedQty: number | null;
   lastPublishedAt: string | null;
   lastInventoryPushAt: string | null;

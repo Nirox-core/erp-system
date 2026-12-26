@@ -157,7 +157,7 @@ export const syncJobRetrySchema = z.object({ jobId: uuid });
 
 export const listingFiltersSchema = z.object({
   connectionId: uuid.optional(),
-  status: z.enum(["draft", "queued", "live", "rejected", "deactivating", "inactive", "error"]).optional(),
+  status: z.enum(["draft", "queued", "live", "action_required", "rejected", "deactivating", "inactive", "error"]).optional(),
   q: z.string().trim().max(100).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(10).max(100).default(25),

@@ -96,8 +96,9 @@ export function buildWooCreate(storeUrl: string, input: ListingInput): LiveReque
       sku: input.externalSku,
       regular_price: input.mrp ?? input.sellingPrice ?? undefined,
       sale_price: input.mrp && input.sellingPrice && input.mrp !== input.sellingPrice ? input.sellingPrice : undefined,
-      manage_stock: true,
-      stock_quantity: 0,
+      // Unknown stock (a service, or an uncapped untracked SKU) is not managed; it is never sent as 0.
+      manage_stock: typeof input.quantity === "number",
+      stock_quantity: input.quantity ?? undefined,
       categories: typeof input.attributes.categoryId === "number" ? [{ id: input.attributes.categoryId }] : undefined,
     },
   };
