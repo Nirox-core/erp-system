@@ -24,7 +24,9 @@ import {
   Users,
   Unplug,
   CircleHelp,
+  ClipboardCheck,
   ClipboardList,
+  ShoppingBasket,
   Scale,
   Sparkles,
 } from "lucide-react";
@@ -80,6 +82,8 @@ const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   procurement: ClipboardList,
   reconciliation: Scale,
   ai: Sparkles,
+  stockCounts: ClipboardCheck,
+  buyingList: ShoppingBasket,
 };
 
 /** Loaded on first use: most page views never open the Copilot. */
@@ -129,6 +133,10 @@ function NavList({
 }) {
   const t = useTranslations("nav");
   const pathname = usePathname();
+  // The most specific entry wins, so "Stock counts" does not light up "Inventory" as well.
+  const activeHref = items
+    .filter((item) => isActive(pathname, item.href))
+    .reduce<string | null>((best, item) => (best === null || item.href.length > best.length ? item.href : best), null);
   const groups: { id: NavItem["group"]; label: string | null }[] = [
     { id: "main", label: null },
     { id: "settings", label: t("settings") },
@@ -145,7 +153,7 @@ function NavList({
             ) : null}
             {groupItems.map((item) => {
               const Icon = ICONS[item.key];
-              const active = isActive(pathname, item.href);
+              const active = item.href === activeHref;
               return (
                 <Link
                   key={item.key}

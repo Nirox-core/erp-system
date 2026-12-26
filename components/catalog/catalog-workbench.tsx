@@ -41,6 +41,7 @@ import { normalizeTaxCode } from "@/lib/tax/engine";
 import { taxCodeState } from "@/lib/tax/rates";
 
 import { ComboBadge } from "@/components/catalog/combo-badge";
+import { StockingBadges } from "@/components/inventory/batch-badges";
 
 import { CatalogImportDrawer } from "./catalog-import-drawer";
 import { ProductDrawer } from "./product-drawer";
@@ -98,6 +99,7 @@ export function CatalogWorkbench({
   /** "" = nothing chosen, "none" = remove the code, "code:X" = that code. */
   const [bulkTax, setBulkTax] = useState("");
   const tStores = useTranslations("stores");
+  const tBatches = useTranslations("batches");
   const storeLabel = useStoreLabel();
   const [bulkStore, setBulkStore] = useState("");
   const [bulkVariants, setBulkVariants] = useState(false);
@@ -168,8 +170,12 @@ export function CatalogWorkbench({
         cell: ({ row }) => {
           const p = row.original;
           if (p.isBundle) return <ComboBadge />;
-          if (p.variantOf) return <StatusBadge tone="neutral">{t("kindVariant")}</StatusBadge>;
-          return <StatusBadge tone="neutral">{t("kindSimple")}</StatusBadge>;
+          return (
+            <span className="flex flex-col items-start gap-1">
+              <StatusBadge tone="neutral">{p.variantOf ? t("kindVariant") : t("kindSimple")}</StatusBadge>
+              <StockingBadges product={p} />
+            </span>
+          );
         },
       },
       {
@@ -182,6 +188,11 @@ export function CatalogWorkbench({
               <span className="text-xs text-muted-foreground" title={t("virtualAvailability")}>
                 {t("virtualAvailabilityShort")}
               </span>
+            ) : null}
+            {Number(row.original.stock.expired) > 0 ? (
+              <StatusBadge tone="danger" className="tabular-nums">
+                {tBatches("expiredCount", { quantity: formatNumber(row.original.stock.expired, locale) })}
+              </StatusBadge>
             ) : null}
           </span>
         ),
@@ -260,7 +271,7 @@ export function CatalogWorkbench({
       ),
     });
     return cols;
-  }, [canViewCost, currency, locale, pushFilters, t, tax, tCommon]);
+  }, [canViewCost, currency, locale, pushFilters, t, tax, tBatches, tCommon]);
 
   const table = useReactTable({
     data: list.rows,

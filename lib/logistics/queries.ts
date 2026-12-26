@@ -530,14 +530,19 @@ export async function getRtoCandidate(awb: string): Promise<RtoCandidateDto | nu
         or exists (select 1 from public.shipment_boxes b where b.tenant_id = s.tenant_id and b.shipment_id = s.id and b.child_awb = ${parsed.data})`);
     const r = rows[0];
     if (!r) return null;
-    const items = await tx.execute<{ id: string; sku: string | null; name: string; shipped: string; received: string; remaining: string }>(sql`
-      select id, sku, name, fulfilled_qty::text as shipped, returned_qty::text as received, (fulfilled_qty - returned_qty)::text as remaining
-      from public.order_items where order_id = ${r.order_id}::uuid order by line_no`);
+    const items = await tx.execute<{
+      id: string; product_id: string | null; track_expiry: boolean; sku: string | null; name: string; shipped: string; received: string; remaining: string;
+    }>(sql`
+      select i.id, i.product_id, coalesce(p.track_expiry, false) as track_expiry, i.sku, i.name, i.fulfilled_qty::text as shipped,
+        i.returned_qty::text as received, (i.fulfilled_qty - i.returned_qty)::text as remaining
+      from public.order_items i left join public.products p on p.tenant_id = i.tenant_id and p.id = i.product_id
+      where i.order_id = ${r.order_id}::uuid order by i.line_no`);
     // Combo lines: shipped component units = fulfilled sets x qty per set (same rule as app.order_stock_apply).
     const comps = await tx.execute<{
       id: string;
       order_item_id: string;
       component_product_id: string;
+      track_expiry: boolean;
       sku: string;
       name: string;
       qty_per_bundle: string;
@@ -545,18 +550,27 @@ export async function getRtoCandidate(awb: string): Promise<RtoCandidateDto | nu
       received: string;
       remaining: string;
     }>(sql`
-      select c.id, c.order_item_id, c.component_product_id, c.sku, c.name, c.qty_per_bundle::text as qty_per_bundle,
+      select c.id, c.order_item_id, c.component_product_id, coalesce(p.track_expiry, false) as track_expiry, c.sku, c.name, c.qty_per_bundle::text as qty_per_bundle,
         round(i.fulfilled_qty * c.qty_per_bundle, 4)::text as shipped, c.returned_qty::text as received,
         greatest(round(i.fulfilled_qty * c.qty_per_bundle, 4) - c.returned_qty, 0)::text as remaining
       from public.order_item_components c
       join public.order_items i on i.tenant_id = c.tenant_id and i.id = c.order_item_id
+      left join public.products p on p.tenant_id = c.tenant_id and p.id = c.component_product_id
       where c.order_id = ${r.order_id}::uuid order by c.order_item_id, c.sku`);
+    const days = await tx.execute<{ today: string }>(sql`select app.tenant_today(app.current_tenant_id())::text as today`);
+    const shipped = await tx.execute<{ id: string; product_id: string; batch_number: string; expiry_date: string; quantity: string }>(sql`
+      select a.batch_id as id, a.product_id, sb.batch_number, sb.expiry_date::text as expiry_date, (a.fulfilled_qty - a.returned_qty)::text as quantity
+      from public.stock_batch_allocations a
+      join public.stock_batches sb on sb.tenant_id = a.tenant_id and sb.id = a.batch_id
+      where a.reference_type = 'order' and a.reference_id = ${r.order_id}::uuid and a.fulfilled_qty > a.returned_qty
+      order by sb.expiry_date, sb.id`);
     const byItem = new Map<string, RtoCandidateComponentDto[]>();
     for (const c of comps) {
       const list = byItem.get(c.order_item_id) ?? [];
       list.push({
         componentId: c.id,
         productId: c.component_product_id,
+        trackExpiry: c.track_expiry,
         sku: c.sku,
         name: c.name,
         qtyPerBundle: c.qty_per_bundle,
@@ -574,10 +588,14 @@ export async function getRtoCandidate(awb: string): Promise<RtoCandidateDto | nu
       receivable: r.status === "rto_in_transit" || r.status === "rto_delivered",
       orderId: r.order_id,
       orderNumber: r.order_number,
+      today: days[0]!.today,
+      batches: shipped.map((b) => ({ id: b.id, productId: b.product_id, batchNumber: b.batch_number, expiryDate: b.expiry_date, quantity: b.quantity })),
       items: items.map((i) => {
         const components = byItem.get(i.id) ?? [];
         return {
           orderItemId: i.id,
+          productId: i.product_id,
+          trackExpiry: i.track_expiry && components.length === 0,
           sku: i.sku,
           name: i.name,
           isBundle: components.length > 0,

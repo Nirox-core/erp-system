@@ -249,13 +249,14 @@ export async function getStockCountSession(sessionId: string): Promise<StockCoun
     const lines = await tx.execute<{
       id: string; product_id: string; sku: string; name: string; uom: string; barcode: string | null; batch_id: string | null; batch_number: string | null;
       expiry_date: string | null; expected: string; counted: string | null; variance: string | null; reason: string | null; counted_by_name: string | null;
-      counted_at: DbTimestamp | null; moved: boolean;
+      counted_at: DbTimestamp | null; on_hand: string; moved: boolean;
     }>(sql`
       select l.id, l.product_id, p.sku, p.name, p.uom, p.barcode, l.batch_id, sb.batch_number, sb.expiry_date::text as expiry_date,
              l.expected_qty::text as expected, l.counted_qty::text as counted, l.variance_qty::text as variance, l.reason,
              ${personName(sql`u`)} as counted_by_name, l.counted_at,
-             (${open} and app.stock_on_hand(l.tenant_id, ${s.warehouse_id}::uuid, l.product_id, l.batch_id) <> l.expected_qty) as moved
+             h.on_hand::text as on_hand, h.on_hand <> l.expected_qty as moved
       from public.stock_count_lines l
+      cross join lateral (select case when ${open} then app.stock_on_hand(l.tenant_id, ${s.warehouse_id}::uuid, l.product_id, l.batch_id) else l.expected_qty end as on_hand) h
       join public.products p on p.tenant_id = l.tenant_id and p.id = l.product_id
       left join public.stock_batches sb on sb.tenant_id = l.tenant_id and sb.id = l.batch_id
       left join public.users u on u.id = l.counted_by
@@ -294,6 +295,7 @@ export async function getStockCountSession(sessionId: string): Promise<StockCoun
         countedByName: l.counted_by_name,
         countedAt: isoOrNull(l.counted_at),
         stockMoved: l.moved,
+        onHandQty: l.on_hand,
       })),
     };
   });

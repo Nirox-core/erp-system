@@ -69,11 +69,12 @@ describe("buying list", () => {
   });
 
   it("a draft names each product once and never a tenant or status", () => {
-    const base = { supplierId: id(1), warehouseId: id(2), lines: [{ productId: id(3), quantity: "2" }], idempotencyKey: "draft-key-1" };
+    const base = { supplierId: id(1), warehouseId: id(2), lines: [{ productId: id(3), quantity: "2", suggestedQty: "2" }], idempotencyKey: "draft-key-1" };
     assert.ok(buyingListDraftSchema.safeParse(base).success);
     assert.ok(!buyingListDraftSchema.safeParse({ ...base, status: "sent" }).success);
     assert.ok(!buyingListDraftSchema.safeParse({ ...base, lines: [...base.lines, ...base.lines] }).success);
-    assert.ok(!buyingListDraftSchema.safeParse({ ...base, lines: [{ productId: id(3), quantity: "0" }] }).success);
+    assert.ok(!buyingListDraftSchema.safeParse({ ...base, lines: [{ productId: id(3), quantity: "0", suggestedQty: "2" }] }).success);
+    assert.ok(!buyingListDraftSchema.safeParse({ ...base, lines: [{ productId: id(3), quantity: "2" }] }).success, "the figure the list showed is required");
     assert.ok(!buyingListDraftSchema.safeParse({ ...base, idempotencyKey: "k".repeat(97) }).success);
   });
 });

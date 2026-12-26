@@ -1168,6 +1168,16 @@ DECLARE
 BEGIN
   SELECT s.last_scan_on INTO v_last FROM public.expiry_scan_state s WHERE s.tenant_id = p_tenant FOR UPDATE;
 
+  -- Everything below updates alerts and batches. Movements lock the balance first, so the scan does too, in product order.
+  PERFORM 1 FROM public.stock_balances b
+  WHERE b.tenant_id = p_tenant AND EXISTS (
+    SELECT 1 FROM public.stock_batches s JOIN public.products p ON p.tenant_id = s.tenant_id AND p.id = s.product_id AND p.deleted_at IS NULL
+    WHERE s.tenant_id = b.tenant_id AND s.warehouse_id = b.warehouse_id AND s.product_id = b.product_id AND s.available_qty + s.reserved_qty > 0
+      AND s.expiry_date <= v_today + p.expiry_warning_days
+      AND (s.expired_notified_at IS NULL OR v_last IS NULL OR s.expiry_date >= v_last))
+  ORDER BY b.product_id, b.warehouse_id
+  FOR UPDATE;
+
   -- Batches that went out of date since the last scan (last scan day = still good that day).
   FOR v_r IN
     SELECT DISTINCT s.warehouse_id, s.product_id FROM public.stock_batches s
@@ -1526,9 +1536,12 @@ BEGIN
 END;
 $$;
 
--- p_lines = [{line_id | product_id + (batch_id | batch_number + expiry_date + mfg_date?), counted_qty, reason?, recounted?}].
+-- p_lines = [{line_id | product_id + (batch_id | batch_number + expiry_date + mfg_date?), counted_qty, reason?, seen_qty?}].
 -- Several people count at once, so lines are saved one by one (last save of a line wins) without a session check.
--- expected_qty is fixed when a line is created. It is read again only for a line sent with recounted = true.
+-- expected_qty is fixed when a line is created. seen_qty is the stock on hand shown to whoever typed the
+-- quantity: while it still holds, the count is measured against it. Once stock moved (or someone else counted) in between, that quantity
+-- is not stored and the line is reported as moved. Without seen_qty a
+-- quantity that is already stored stays as it is (only the reason changes). A found item never replaces a line that already has a count.
 -- Saving a submitted count reopens it.
 CREATE FUNCTION app.rpc_stock_count_save(p_session uuid, p_lines jsonb)
 RETURNS jsonb
@@ -1549,6 +1562,7 @@ DECLARE
   v_live numeric;
   v_seen uuid[] := '{}';
   v_moved jsonb := '[]'::jsonb;
+  v_skipped integer := 0;
   v_reopened boolean;
 BEGIN
   PERFORM app.require_role_locked(ARRAY['tenant_admin', 'operations_manager', 'warehouse_staff']);
@@ -1563,6 +1577,14 @@ BEGIN
     RAISE EXCEPTION 'stock count is closed' USING ERRCODE = 'OM035', DETAIL = v_s.status;
   END IF;
   v_reopened := v_s.status = 'pending_approval';
+  -- Found items can touch batch rows: balances first and in product order, like every movement.
+  FOR v_prod IN
+    SELECT DISTINCT pr.id FROM jsonb_array_elements(p_lines) e(value)
+    JOIN public.products pr ON pr.tenant_id = v_tenant AND pr.id = nullif(e.value->>'product_id', '')::uuid AND pr.track_expiry AND pr.deleted_at IS NULL
+    WHERE nullif(e.value->>'line_id', '') IS NULL ORDER BY 1
+  LOOP
+    PERFORM app.stock_lock_balances(v_tenant, v_prod.id, ARRAY[v_s.warehouse_id]);
+  END LOOP;
 
   FOR v_e IN SELECT e.value FROM jsonb_array_elements(p_lines) WITH ORDINALITY e(value, n) ORDER BY e.n LOOP
     v_count := app.json_decimal(v_e->'counted_qty', 'counted_qty');
@@ -1596,6 +1618,9 @@ BEGIN
       ON CONFLICT ON CONSTRAINT stock_count_lines_target_key DO NOTHING;
       SELECT l.* INTO STRICT v_line FROM public.stock_count_lines l
       WHERE l.tenant_id = v_tenant AND l.session_id = v_s.id AND l.product_id = v_product AND l.batch_id IS NOT DISTINCT FROM v_batch;
+      IF v_line.counted_qty IS NOT NULL THEN
+        RAISE EXCEPTION 'this item is already counted' USING ERRCODE = 'OM035', DETAIL = 'already_counted';
+      END IF;
       IF (SELECT count(*) FROM public.stock_count_lines l WHERE l.tenant_id = v_tenant AND l.session_id = v_s.id) > 2000 THEN
         RAISE EXCEPTION 'too many lines' USING ERRCODE = '22023', DETAIL = 'too_many_lines';
       END IF;
@@ -1606,9 +1631,19 @@ BEGIN
     v_seen := v_seen || v_line.id;
 
     v_live := app.stock_on_hand(v_tenant, v_s.warehouse_id, v_line.product_id, v_line.batch_id);
-    IF v_live <> v_line.expected_qty AND NOT coalesce((v_e->>'recounted')::boolean, false) THEN
+    IF nullif(v_e->>'seen_qty', '') IS NOT NULL THEN
+      IF app.json_decimal(v_e->'seen_qty', 'seen_qty') <> v_live THEN
+        v_moved := v_moved || to_jsonb(v_line.id);
+        v_skipped := v_skipped + 1;
+        CONTINUE;
+      END IF;
+    ELSIF v_live <> v_line.expected_qty THEN
       v_moved := v_moved || to_jsonb(v_line.id);
       v_live := v_line.expected_qty;
+    END IF;
+    IF v_line.counted_qty IS NOT NULL AND nullif(v_e->>'seen_qty', '') IS NULL THEN
+      UPDATE public.stock_count_lines l SET reason = nullif(pg_catalog.btrim(v_e->>'reason'), '') WHERE l.tenant_id = v_tenant AND l.id = v_line.id;
+      CONTINUE;
     END IF;
     UPDATE public.stock_count_lines l SET expected_qty = v_live, counted_qty = v_count, reason = nullif(pg_catalog.btrim(v_e->>'reason'), ''),
       counted_by = app.current_app_user_id(), counted_at = pg_catalog.now()
@@ -1618,7 +1653,7 @@ BEGIN
   UPDATE public.stock_count_sessions s SET status = 'in_progress', submitted_by = NULL, submitted_at = NULL
   WHERE s.tenant_id = v_tenant AND s.id = v_s.id RETURNING s.* INTO v_s;
   RETURN jsonb_build_object('session_id', v_s.id, 'count_number', v_s.count_number, 'status', v_s.status, 'updated_at', v_s.updated_at,
-                            'saved_count', cardinality(v_seen), 'moved_line_ids', v_moved, 'reopened', v_reopened);
+                            'saved_count', cardinality(v_seen) - v_skipped, 'moved_line_ids', v_moved, 'reopened', v_reopened);
 END;
 $$;
 

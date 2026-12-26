@@ -2,6 +2,7 @@ import { forbidden } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { ZodError } from "zod";
 
+import { ExpiringStockPanel } from "@/components/inventory/expiring-stock-panel";
 import { StockWorkbench } from "@/components/inventory/stock-workbench";
 import { Alert } from "@/components/ui/alert";
 import type { ProductDTO } from "@/lib/catalog/dto";
@@ -9,6 +10,8 @@ import { CatalogForbiddenError, listBins, listProducts, listStockLevels, listTra
 import { stockLevelFiltersSchema } from "@/lib/catalog/schemas";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
+import { listExpiringBatches } from "@/lib/inventory/queries";
+import { expiringBatchFiltersSchema } from "@/lib/inventory/schemas";
 import { getBillingOverview } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +29,23 @@ export default async function InventoryPage({ searchParams }: PageProps) {
   const session = await requirePagePermission("inventory.view", "/inventory");
   const t = await getTranslations("catalog");
   const raw = await searchParams;
+
+  // The expiry alerts link here with ?expiry=expired or ?expiry=expiring_soon.
+  const expiry = pickOne(raw.expiry);
+  if (expiry === "expired" || expiry === "expiring_soon") {
+    const parsed = expiringBatchFiltersSchema.safeParse({ warehouseId: pickOne(raw.warehouseId) || undefined, q: pickOne(raw.q) || undefined });
+    if (!parsed.success) return <Alert variant="destructive">{t("invalidFilters")}</Alert>;
+    const [result, locations] = await Promise.all([listExpiringBatches(parsed.data), listWarehouses()]);
+    return (
+      <ExpiringStockPanel
+        view={expiry}
+        result={result}
+        warehouses={locations.map((w) => ({ id: w.id, code: w.code, name: w.name }))}
+        q={parsed.data.q ?? ""}
+        warehouseId={parsed.data.warehouseId ?? ""}
+      />
+    );
+  }
 
   let filters;
   let list;

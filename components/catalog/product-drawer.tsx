@@ -34,8 +34,12 @@ import {
   PRODUCT_IMAGE_MIME_TYPES,
   type ProductImageErrorCode,
 } from "@/lib/catalog/images";
+import { StockingBadges } from "@/components/inventory/batch-badges";
+import { ProductBatches } from "@/components/inventory/product-batches";
 import { StockAdjustSheet } from "@/components/inventory/stock-adjust-sheet";
+import { useFieldMessages } from "@/components/settings/use-field-messages";
 import type { CatalogMeta, ProductDetailDTO, StockLevelDTO } from "@/lib/catalog/dto";
+import { REPLENISHMENT_MODES } from "@/lib/catalog/schemas";
 import { fromCm, fromKg, toCm, toKg } from "@/lib/catalog/units";
 import { formatMoney, formatNumber } from "@/lib/format";
 import { taxCodeState, type TaxCodeTable } from "@/lib/tax/rates";
@@ -109,6 +113,10 @@ export function ProductDrawer({
   const [variantAttrs, setVariantAttrs] = useState<{ key: string; value: string }[]>(
     Object.entries(detail?.product.variantAttributes ?? {}).map(([key, value]) => ({ key, value }))
   );
+  const tBatches = useTranslations("batches");
+  const fieldMessages = useFieldMessages();
+  const [trackInventory, setTrackInventory] = useState(detail?.product.trackInventory ?? true);
+  const [trackExpiry, setTrackExpiry] = useState(detail?.product.trackExpiry ?? false);
   const [adjustRow, setAdjustRow] = useState<StockLevelDTO | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   type QueuedImage = { localId: string; file: File; previewUrl: string; errorCode?: ProductImageErrorCode };
@@ -221,6 +229,13 @@ export function ProductDrawer({
 
   const product = detail?.product;
 
+  const canTrackExpiry = trackInventory && !isBundle;
+  const holdsStock = (detail?.stockByWarehouse ?? []).some((row) =>
+    [row.available, row.expired, row.reserved, row.damaged, row.inTransit].some((q) => Number(q) !== 0)
+  );
+  const [refusedLock, setExpiryLocked] = useState(false);
+  const expiryLocked = holdsStock || refusedLock;
+
   // Save is in a sticky footer and the message at the top of the scrolled panel: a refusal must be seen.
   const errorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -314,7 +329,11 @@ export function ProductDrawer({
       variantAttributes: Object.fromEntries(
         variantAttrs.filter((row) => row.key.trim() && row.value.trim()).map((row) => [row.key.trim(), row.value.trim()])
       ),
-      trackInventory: fd.get("trackInventory") === "on",
+      trackInventory: trackInventory && !isBundle,
+      trackExpiry: canTrackExpiry && trackExpiry,
+      // Not shown while expiry tracking is off: the saved value is kept (a new product gets the default).
+      expiryWarningDays: canTrackExpiry && trackExpiry ? String(fd.get("expiryWarningDays") ?? "").trim() : undefined,
+      replenishmentMode: isBundle ? undefined : (String(fd.get("replenishmentMode") ?? "keep_in_stock") as (typeof REPLENISHMENT_MODES)[number]),
       isBundle,
       bundleItems: isBundle ? bundleItems : [],
     };
@@ -355,6 +374,8 @@ export function ProductDrawer({
         }
         setFieldErrors(next);
       }
+      // The database refuses the switch while there is stock: say so next to the switch as well.
+      if (result.error === "expiry_tracking_locked") setExpiryLocked(true);
       setError(message(result));
     });
   }
@@ -382,6 +403,7 @@ export function ProductDrawer({
 
   const readOnly = !canManage || mode === "closed";
 
+  const showExpired = product !== undefined && !product.isBundle && (product.trackExpiry || Number(product.stock.expired) > 0);
   const canAdjustHere = canAdjust && Boolean(product) && !product?.isBundle && product?.trackInventory === true;
 
   return (
@@ -394,6 +416,7 @@ export function ProductDrawer({
           <SheetDescription>
             {mode === "create" ? t("createProductHint") : product?.name}
           </SheetDescription>
+          {product && !product.isBundle ? <StockingBadges product={product} /> : null}
         </SheetHeader>
 
         {/* A new product has only its details: stock, channels and history start after it is saved. */}
@@ -729,12 +752,68 @@ export function ProductDrawer({
                   <input
                     name="trackInventory"
                     type="checkbox"
-                    defaultChecked={product?.trackInventory ?? true}
+                    checked={trackInventory && !isBundle}
+                    onChange={(e) => setTrackInventory(e.target.checked)}
                     disabled={isBundle}
                     className="size-4"
                   />
                   {t("fieldTrackInventory")}
                 </label>
+
+                <div className="space-y-3 rounded-md border p-3">
+                  <h4 className="text-sm font-medium">{tBatches("settingsTitle")}</h4>
+                  {isBundle ? (
+                    <p className="text-xs text-muted-foreground">{tBatches("bundleHint")}</p>
+                  ) : (
+                    <>
+                      <div className="space-y-1">
+                        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            className="size-4"
+                            checked={trackExpiry && trackInventory}
+                            disabled={!trackInventory || expiryLocked}
+                            onChange={(e) => setTrackExpiry(e.target.checked)}
+                            aria-describedby={cn("pf-expiry-hint", fieldErrors.trackExpiry && "pf-expiry-error")}
+                          />
+                          {tBatches("fieldTrackExpiry")}
+                        </label>
+                        <p id="pf-expiry-hint" className="text-xs text-muted-foreground">
+                          {tBatches(!trackInventory ? "trackExpiryNeedsStock" : expiryLocked ? "trackExpiryLocked" : "trackExpiryHint")}
+                        </p>
+                        <FieldError id="pf-expiry-error" messages={fieldMessages(fieldErrors.trackExpiry)} />
+                      </div>
+                      {canTrackExpiry && trackExpiry ? (
+                        <div className="space-y-1.5">
+                          <Label htmlFor="pf-expiry-days">{tBatches("fieldWarningDays")}</Label>
+                          <Input
+                            id="pf-expiry-days"
+                            name="expiryWarningDays"
+                            type="number"
+                            min={1}
+                            max={365}
+                            step={1}
+                            defaultValue={product?.expiryWarningDays ?? 30}
+                            className="min-h-11 tabular-nums"
+                            aria-invalid={Boolean(fieldErrors.expiryWarningDays) || undefined}
+                            aria-describedby={cn("pf-days-hint", fieldErrors.expiryWarningDays && "pf-days-error")}
+                          />
+                          <p id="pf-days-hint" className="text-xs text-muted-foreground">{tBatches("warningDaysHint")}</p>
+                          <FieldError id="pf-days-error" messages={fieldErrors.expiryWarningDays ? [tBatches("warningDaysRange")] : undefined} />
+                        </div>
+                      ) : null}
+                      <div className="space-y-1.5">
+                        <Label htmlFor="pf-replenish">{tBatches("fieldReplenishment")}</Label>
+                        <NativeSelect id="pf-replenish" name="replenishmentMode" defaultValue={product?.replenishmentMode ?? "keep_in_stock"} className="min-h-11" aria-describedby="pf-replenish-hint">
+                          {REPLENISHMENT_MODES.map((m) => (
+                            <option key={m} value={m}>{tBatches(`mode.${m}`)}</option>
+                          ))}
+                        </NativeSelect>
+                        <p id="pf-replenish-hint" className="text-xs text-muted-foreground">{tBatches("replenishmentHint")}</p>
+                      </div>
+                    </>
+                  )}
+                </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="pf-reorder">{t("fieldReorderPoint")}</Label>
                   <Input
@@ -883,6 +962,7 @@ export function ProductDrawer({
                         <tr className="border-b text-left text-xs text-muted-foreground">
                           <th className="p-2">{t("colWarehouse")}</th>
                           <th className="p-2 tabular-nums">{t("bucketAvailable")}</th>
+                          {showExpired ? <th className="p-2 tabular-nums">{tBatches("expired")}</th> : null}
                           <th className="p-2 tabular-nums">{t("bucketReserved")}</th>
                           <th className="p-2 tabular-nums">{t("bucketDamaged")}</th>
                           <th className="p-2 tabular-nums">{t("bucketInTransit")}</th>
@@ -901,6 +981,11 @@ export function ProductDrawer({
                               ) : null}
                             </td>
                             <td className="p-2 tabular-nums">{formatNumber(row.available, locale)}</td>
+                            {showExpired ? (
+                              <td className="p-2 tabular-nums">
+                                {Number(row.expired) > 0 ? <StatusBadge tone="danger">{formatNumber(row.expired, locale)}</StatusBadge> : formatNumber(row.expired, locale)}
+                              </td>
+                            ) : null}
                             <td className="p-2 tabular-nums">{formatNumber(row.reserved, locale)}</td>
                             <td className="p-2 tabular-nums">{formatNumber(row.damaged, locale)}</td>
                             <td className="p-2 tabular-nums">{formatNumber(row.inTransit, locale)}</td>
@@ -929,7 +1014,11 @@ export function ProductDrawer({
                       {formatNumber(product.stock.available, locale)} / {formatNumber(product.stock.reserved, locale)} /{" "}
                       {formatNumber(product.stock.damaged, locale)} / {formatNumber(product.stock.inTransit, locale)}
                     </span>
+                    {showExpired ? <span className="tabular-nums"> · {tBatches("expiredTotal", { quantity: formatNumber(product.stock.expired, locale) })}</span> : null}
                   </p>
+                  {showExpired ? (
+                    <ProductBatches productId={product.id} version={JSON.stringify(detail?.stockByWarehouse.map((r) => [r.available, r.expired, r.reserved, r.damaged, r.inTransit]))} />
+                  ) : null}
                 </>
               )}
             </div>

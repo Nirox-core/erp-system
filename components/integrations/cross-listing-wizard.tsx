@@ -27,7 +27,7 @@ import type { PublishStockDTO } from "@/lib/marketplace/store-dto";
 
 import { PublishStock } from "./publish-stock";
 
-type ProductPick = { id: string; sku: string; name: string; sellingPrice: string | null; currency: string | null };
+type ProductPick = { id: string; sku: string; name: string; sellingPrice: string | null; currency: string | null; trackExpiry: boolean };
 
 type OverrideDraft = {
   title: string;
@@ -270,6 +270,7 @@ export function CrossListingWizard({
                   name: hit.name,
                   sellingPrice: hit.sellingPrice,
                   currency: hit.currency ?? defaultCurrency,
+                  trackExpiry: hit.trackExpiry,
                 });
                 setProductId(hit.id);
                 setOverrides({});
@@ -500,7 +501,7 @@ export function CrossListingWizard({
           <StockAdjustSheet
             open={adjusting}
             row={null}
-            preset={{ warehouseId: warehouses[0]?.id ?? "", productId: product.id, sku: product.sku, bucket: "available", quantityDelta: "", reason: "", movementType: "receipt" }}
+            preset={{ warehouseId: warehouses[0]?.id ?? "", productId: product.id, sku: product.sku, bucket: "available", quantityDelta: "", reason: "", movementType: "receipt", trackExpiry: product.trackExpiry }}
             warehouses={warehouses}
             onAdjusted={() => void loadStock(product.id)}
             onClose={() => setAdjusting(false)}

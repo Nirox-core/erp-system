@@ -6,7 +6,11 @@ import { useMemo, useRef, useState, useTransition } from "react";
 
 import { receivePurchaseOrderAction } from "@/app/(dashboard)/procurement/actions";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
+import { ProductBatchFields } from "@/components/inventory/batch-fields";
+import { FieldError } from "@/components/catalog/field-hint";
+import { useActionCall } from "@/components/settings/use-action-call";
 import { useActionMessage } from "@/components/settings/use-action-message";
+import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -15,10 +19,11 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { useActionErrorToast } from "@/components/ui/toaster";
+import { toastError, useActionErrorToast } from "@/components/ui/toaster";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import type { ActionFailure } from "@/lib/db/errors";
 import { formatDate, formatNumber } from "@/lib/format";
+import { batchRowsPayload, newBatchRow, unitsOrNull, type BatchRow } from "@/lib/inventory/batch-rows";
 import type { ReceivingDetail } from "@/lib/procurement/dto";
 
 export function ReceivingDrawer({
@@ -36,6 +41,7 @@ export function ReceivingDrawer({
   const locale = useLocale();
   const tCommon = useTranslations("common");
   const message = useActionMessage();
+  const fieldMessages = useFieldMessages();
   const reportError = useActionErrorToast();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -43,10 +49,18 @@ export function ReceivingDrawer({
   const [notice, setNotice] = useState<string | null>(null);
   const receiptKey = useRef(newIdempotencyKey());
   const [qty, setQty] = useState<Record<string, string>>({});
+  const [batchRows, setBatchRows] = useState<Record<string, BatchRow[]>>({});
+  const [lineErrors, setLineErrors] = useState<string[] | undefined>(undefined);
+  const [warehouseId, setWarehouseId] = useState(detail?.warehouseId ?? warehouses[0]?.id ?? "");
+  const hasQuantity = (itemId: string) => {
+    const typed = (qty[itemId] ?? "").trim();
+    return typed !== "" && unitsOrNull(typed) !== BigInt(0);
+  };
 
   const open = Boolean(detail);
   const lines = useMemo(() => detail?.lines ?? [], [detail]);
 
+  const call = useActionCall((lost) => { setError(lost); toastError(lost); });
   function fail(result: ActionFailure) {
     setError(message(result));
     reportError(result);
@@ -57,32 +71,36 @@ export function ReceivingDrawer({
     if (!canReceive || !detail) return;
     const fd = new FormData(event.currentTarget);
     const receiveLines = lines
+      .filter((line) => hasQuantity(line.itemId))
       .map((line) => {
-        const quantity = qty[line.itemId] ?? String(fd.get(`qty-${line.itemId}`) ?? "");
-        return quantity ? { itemId: line.itemId, quantity: quantity.trim() } : null;
-      })
-      .filter((l): l is { itemId: string; quantity: string } => Boolean(l && l.quantity && !/^0+(\.0+)?$/.test(l.quantity)));
+        const quantity = (qty[line.itemId] ?? "").trim();
+        return { itemId: line.itemId, quantity, batches: line.trackExpiry ? batchRowsPayload(batchRows[line.itemId] ?? [], quantity) : [] };
+      });
     if (receiveLines.length === 0) {
       setError(t("receiveNoQty"));
       return;
     }
     setError(null);
+    setLineErrors(undefined);
     startTransition(async () => {
-      const result = await receivePurchaseOrderAction({
+      const result = await call(() => receivePurchaseOrderAction({
         purchaseOrderId: detail.id,
-        warehouseId: String(fd.get("warehouseId") ?? "") || detail.warehouseId || undefined,
+        warehouseId: warehouseId || undefined,
         reference: String(fd.get("reference") ?? "") || null,
         notes: String(fd.get("notes") ?? "") || null,
         idempotencyKey: receiptKey.current,
         lines: receiveLines,
-      });
+      }));
+      if (!result) return;
       if (!result.ok) {
         fail(result);
+        setLineErrors(result.fieldErrors?.lines ?? result.fieldErrors?.batches);
         return;
       }
       setNotice(t("receivedSuccess", { receipt: result.data.receiptNumber }));
       receiptKey.current = newIdempotencyKey();
       setQty({});
+      setBatchRows({});
       router.refresh();
     });
   }
@@ -124,12 +142,22 @@ export function ReceivingDrawer({
             </section>
           ) : null}
           {canReceive && detail.status !== "cancelled" && detail.status !== "completed" ? (
-            <form className="space-y-4 border-t pt-4" onSubmit={onReceive}>
+            <form className="border-t pt-4" onSubmit={onReceive} noValidate>
+              <fieldset disabled={pending} className="min-w-0 space-y-4">
               <h3 className="text-sm font-medium">{t("receiveGoods")}</h3>
               {warehouses.length > 1 ? (
                 <div className="space-y-1">
                   <Label htmlFor="rcv-wh">{t("warehouse")}</Label>
-                  <NativeSelect id="rcv-wh" name="warehouseId" className="min-h-11" defaultValue={detail.warehouseId ?? ""}>
+                  <NativeSelect
+                    id="rcv-wh"
+                    className="min-h-11"
+                    value={warehouseId}
+                    onChange={(e) => {
+                      setWarehouseId(e.target.value);
+                      // Batches belong to a location, so start them again.
+                      setBatchRows((prev) => Object.fromEntries(Object.keys(prev).map((itemId) => [itemId, [newBatchRow()]])));
+                    }}
+                  >
                     {warehouses.map((w) => (
                       <option key={w.id} value={w.id}>
                         {w.code} — {w.name}
@@ -137,9 +165,7 @@ export function ReceivingDrawer({
                     ))}
                   </NativeSelect>
                 </div>
-              ) : (
-                <input type="hidden" name="warehouseId" value={detail.warehouseId ?? warehouses[0]?.id ?? ""} />
-              )}
+              ) : null}
               <div className="space-y-3">
                 {lines.map((line) => (
                   <div key={line.itemId} className="rounded-md border p-3">
@@ -156,10 +182,27 @@ export function ReceivingDrawer({
                         inputMode="decimal"
                         className="min-h-11 tabular-nums"
                         value={qty[line.itemId] ?? ""}
-                        onChange={(e) => setQty((prev) => ({ ...prev, [line.itemId]: e.target.value }))}
+                        onChange={(e) => {
+                          setQty((prev) => ({ ...prev, [line.itemId]: e.target.value }));
+                          if (line.trackExpiry) setBatchRows((prev) => (prev[line.itemId] ? prev : { ...prev, [line.itemId]: [newBatchRow()] }));
+                        }}
                         placeholder="0"
                       />
                     </div>
+                    {line.trackExpiry && hasQuantity(line.itemId) && batchRows[line.itemId] ? (
+                      <div className="mt-3">
+                        <ProductBatchFields
+                          id={`batch-${line.itemId}`}
+                          productId={line.productId}
+                          warehouseId={warehouseId}
+                          rows={batchRows[line.itemId]!}
+                          onChange={(rows) => setBatchRows((prev) => ({ ...prev, [line.itemId]: rows }))}
+                          target={qty[line.itemId]}
+                          allowNew
+                          warnExpired
+                        />
+                      </div>
+                    ) : null}
                   </div>
                 ))}
               </div>
@@ -171,9 +214,11 @@ export function ReceivingDrawer({
                 <Label htmlFor="rcv-notes">{t("notes")}</Label>
                 <Textarea id="rcv-notes" name="notes" rows={2} />
               </div>
+              <FieldError id="rcv-lines-error" messages={fieldMessages(lineErrors)} />
               <Button type="submit" className="min-h-11 w-full" disabled={pending}>
                 {pending ? t("receiving") : t("confirmReceive")}
               </Button>
+              </fieldset>
             </form>
           ) : (
             <Alert>{canReceive ? t("poNotReceivable") : t("readOnlyReceiving")}</Alert>

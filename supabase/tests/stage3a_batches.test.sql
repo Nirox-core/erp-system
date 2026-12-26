@@ -515,7 +515,10 @@ BEGIN
   SELECT id INTO v_line FROM public.stock_count_lines WHERE session_id = s AND batch_id IS NULL;
   r := app.rpc_stock_count_save(s, jsonb_build_array(jsonb_build_object('line_id', v_line, 'counted_qty', '51')));
   PERFORM public.s3_is(concat_ws('|', r->>'reopened', r->'moved_line_ids'->>0), 'true|' || v_line, 'a moved line says so');
-  PERFORM app.rpc_stock_count_save(s, jsonb_build_array(jsonb_build_object('line_id', v_line, 'counted_qty', '51', 'recounted', true)));
+  -- Counted next to another stock level than the 49 of now: not a recount of this moment.
+  r := app.rpc_stock_count_save(s, jsonb_build_array(jsonb_build_object('line_id', v_line, 'counted_qty', '51', 'seen_qty', '48')));
+  PERFORM public.s3_is((r->'moved_line_ids'->>0) || (SELECT '|' || expected_qty::float FROM public.stock_count_lines WHERE id = v_line), v_line || '|50', 'a late recount is refused as moved');
+  PERFORM app.rpc_stock_count_save(s, jsonb_build_array(jsonb_build_object('line_id', v_line, 'counted_qty', '51', 'seen_qty', '49.0000')));
   PERFORM public.s3_is((SELECT concat_ws('/', expected_qty::float, variance_qty::float) FROM public.stock_count_lines WHERE id = v_line), '49/2', 'recount reads the stock again');
   PERFORM app.rpc_stock_count_submit(s, (SELECT updated_at FROM public.stock_count_sessions WHERE id = s), true);
   PERFORM public.s3_fails(format('SELECT app.rpc_stock_count_approve(%L, %L, ''s3-approve-stale'')', s, now() - interval '1 day'), 'OM041', 'stale approval');

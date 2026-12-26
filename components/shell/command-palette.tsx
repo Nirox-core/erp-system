@@ -25,7 +25,9 @@ import {
   Truck,
   Unplug,
   Users,
+  ClipboardCheck,
   ClipboardList,
+  ShoppingBasket,
   Scale,
   Sparkles,
 } from "lucide-react";
@@ -66,6 +68,8 @@ const ICONS: Record<NavKey, typeof LayoutDashboard> = {
   procurement: ClipboardList,
   reconciliation: Scale,
   ai: Sparkles,
+  stockCounts: ClipboardCheck,
+  buyingList: ShoppingBasket,
 };
 
 const itemClass =

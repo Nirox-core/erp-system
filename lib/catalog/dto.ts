@@ -187,6 +187,8 @@ export type LedgerEntryDTO = {
   actorName: string | null;
   operationId: string | null;
   transferId: string | null;
+  /** The product tracks expiry dates today, so a compensating entry must name a batch. */
+  trackExpiry: boolean;
   batch: { id: string; batchNumber: string; expiryDate: string } | null;
 };
 

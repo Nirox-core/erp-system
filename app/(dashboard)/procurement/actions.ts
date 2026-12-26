@@ -16,6 +16,7 @@ import type { BuyingListDraftResult } from "@/lib/inventory/dto";
 import { loadBuyingList } from "@/lib/inventory/queries";
 import { buyingListDraftSchema } from "@/lib/inventory/schemas";
 import { invalid, phase8Failure } from "@/lib/procurement/action-helpers";
+import { parseUnits } from "@/lib/money/decimal";
 import type { GoodsReceiptResult } from "@/lib/procurement/dto";
 import {
   goodsReceiptSchema,
@@ -211,6 +212,7 @@ export async function receivePurchaseOrderAction(input: z.input<typeof goodsRece
           metadata: {
             po_number: res.poNumber, receipt_id: res.receiptId, receipt_number: res.receiptNumber, warehouse_id: res.warehouseId, line_count: res.lines.length,
             lines: res.lines.slice(0, 50).map((l) => ({ sku: l.sku, quantity: l.quantity, remaining: l.remaining })),
+            batches: lines.filter((l) => l.batches).slice(0, 50).map((l) => ({ item_id: l.item_id, batches: l.batches })),
           },
         });
       }
@@ -300,8 +302,9 @@ export async function createDraftPoFromBuyingListAction(input: z.input<typeof bu
       await requireRoleLocked(tx, ["tenant_admin", "operations_manager"]);
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('buying_list:' || app.current_tenant_id()::text, 0))`);
       const list = await loadBuyingList(tx, v.warehouseId, false);
-      const listed = new Set([...list.buyWhenOrdered, ...list.keepInStock].flatMap((g) => g.lines.map((l) => l.productId)));
-      const onList = v.lines.every((l) => listed.has(l.productId.toLowerCase()));
+      const suggested = new Map([...list.buyWhenOrdered, ...list.keepInStock].flatMap((g) => g.lines.map((l) => [l.productId, parseUnits(l.suggestedQty)] as const)));
+      // Part of it may have been drafted meanwhile: the line is still listed then, but for less.
+      const onList = v.lines.every((l) => suggested.get(l.productId.toLowerCase()) === parseUnits(l.suggestedQty));
       const rows = await tx.execute<{ r: unknown }>(sql`select app.rpc_buying_list_draft_po(${JSON.stringify(payload)}::jsonb, ${onList}, ${v.idempotencyKey}) as r`);
       const res = rpcDto<BuyingListDraftResult>(rows[0]?.r, "rpc_buying_list_draft_po");
       if (!res.replayed) {

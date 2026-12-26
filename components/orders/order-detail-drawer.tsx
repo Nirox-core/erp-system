@@ -19,11 +19,13 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Textarea } from "@/components/ui/textarea";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { LineTax, LineTaxOverride, NO_TAX_CHOICE, taxChoiceIncomplete, type TaxChoice } from "@/components/commerce/line-tax";
+import { OrderBatches } from "@/components/orders/order-batches";
 import { EwayBillCard } from "@/components/invoices/eway-bill-card";
 import { ShippingModeBadge } from "@/components/logistics/logistics-badges";
 import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
 import { canChangeShippingMode, orderShippingMode, type ShippingMode } from "@/lib/logistics/routing";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
+import type { OrderBatchAllocationDTO } from "@/lib/inventory/dto";
 import type { OrderDetail, OrderEwayBillDto } from "@/lib/orders/dto";
 import { DOCUMENT_TYPES, ORDER_TRANSITIONS, type OrderStatus } from "@/lib/orders/schemas";
 import type { TaxCodeTable } from "@/lib/tax/rates";
@@ -54,6 +56,7 @@ export function OrderDetailDrawer({
   canLogisticsDispatch,
   canManageShippingMode,
   ewayBills,
+  batchAllocations,
   timeZone,
   historySlot,
   onClose,
@@ -71,6 +74,8 @@ export function OrderDetailDrawer({
   canManageShippingMode: boolean;
   /** Transport details only, never an amount; empty outside India and for roles that do not dispatch. */
   ewayBills: OrderEwayBillDto[];
+  /** Quantities and dates only; empty for roles without the stock ledger. */
+  batchAllocations: OrderBatchAllocationDTO[];
   timeZone: string;
   historySlot: React.ReactNode;
   onClose: () => void;
@@ -391,6 +396,8 @@ export function OrderDetailDrawer({
           {canOverrideTax && order.taxState === "shipped" ? <p className="text-xs text-muted-foreground">{t("taxShippedHint")}</p> : null}
           {canOverrideTax && order.taxState === "invoiced" ? <p className="text-xs text-muted-foreground">{t("taxInvoicedHint")}</p> : null}
         </section>
+
+        <OrderBatches orderId={order.id} updatedAt={order.updatedAt} allocations={batchAllocations} canManage={canManage} />
 
         <section className="mt-4">
           <h3 className="text-sm font-medium">{t("timeline")}</h3>

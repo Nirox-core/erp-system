@@ -98,10 +98,10 @@ export default async function CatalogPage({ searchParams }: PageProps) {
   if (productId && detail) {
     try {
       const [data, warehouses] = await Promise.all([listProductStores(productId), listWarehouses()]);
-      const { id, sku, isBundle, trackInventory } = detail.product;
+      const { id, sku, isBundle, trackInventory, trackExpiry } = detail.product;
       channelsSlot = (
         <ProductChannelsTab
-          product={{ id, sku, isBundle, trackInventory }}
+          product={{ id, sku, isBundle, trackInventory, trackExpiry }}
           data={data}
           warehouses={warehouses.map((w) => ({ id: w.id, code: w.code, name: w.name }))}
           canManage={can(session.role, "listings.manage")}

@@ -32,7 +32,7 @@ export function ProductChannelsTab({
   canManage,
   canAdjust,
 }: {
-  product: { id: string; sku: string; isBundle: boolean; trackInventory: boolean };
+  product: { id: string; sku: string; isBundle: boolean; trackInventory: boolean; trackExpiry: boolean };
   data: ProductStoresDTO;
   warehouses: Warehouse[];
   canManage: boolean;
@@ -85,7 +85,7 @@ export function ProductChannelsTab({
       <StockAdjustSheet
         open={adjusting}
         row={null}
-        preset={{ warehouseId: warehouses[0]?.id ?? "", productId: product.id, sku: product.sku, bucket: "available", quantityDelta: "", reason: "", movementType: "receipt" }}
+        preset={{ warehouseId: warehouses[0]?.id ?? "", productId: product.id, sku: product.sku, bucket: "available", quantityDelta: "", reason: "", movementType: "receipt", trackExpiry: product.trackExpiry }}
         warehouses={warehouses}
         onClose={() => setAdjusting(false)}
       />

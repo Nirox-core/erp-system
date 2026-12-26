@@ -36,7 +36,7 @@ import { CrossListingWizard } from "./cross-listing-wizard";
 import { ListingDetailDrawer } from "./listing-detail-drawer";
 import { ListingStatusBadge } from "./listing-status-badge";
 
-type ProductPick = { id: string; sku: string; name: string; sellingPrice: string | null; currency: string | null };
+type ProductPick = { id: string; sku: string; name: string; sellingPrice: string | null; currency: string | null; trackExpiry: boolean };
 
 function idempotencyKey(): string {
   return crypto.randomUUID().replace(/-/g, "");

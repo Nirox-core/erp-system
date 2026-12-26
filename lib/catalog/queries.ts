@@ -590,6 +590,7 @@ export async function listLedgerEntries(
       product_id: string;
       sku: string;
       product_deleted: boolean;
+      track_expiry: boolean;
       bucket: LedgerEntryDTO["bucket"];
       quantity_delta: string;
       balance_after: string;
@@ -608,7 +609,7 @@ export async function listLedgerEntries(
       expiry_date: string | null;
     }>(sql`
       select sl.id, sl.seq::text as seq, sl.created_at, sl.warehouse_id, w.code as warehouse_code,
-             sl.product_id, p.sku, p.deleted_at is not null as product_deleted, sl.bucket, sl.quantity_delta::text as quantity_delta,
+             sl.product_id, p.sku, p.deleted_at is not null as product_deleted, p.track_expiry, sl.bucket, sl.quantity_delta::text as quantity_delta,
              sl.balance_after::text as balance_after, sl.movement_type, sl.reason, sl.notes,
              sl.reference_type, sl.reference_id, sl.channel, sl.actor_user_id,
              case when app.current_role() = 'warehouse_staff' then u.full_name
@@ -645,6 +646,7 @@ export async function listLedgerEntries(
       actorName: r.actor_name,
       operationId: r.movement_group_id,
       transferId: r.transfer_id,
+      trackExpiry: r.track_expiry,
       batch: r.batch_id && r.batch_number && r.expiry_date ? { id: r.batch_id, batchNumber: r.batch_number, expiryDate: r.expiry_date } : null,
     }));
   });

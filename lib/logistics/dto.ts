@@ -184,6 +184,10 @@ export type RtoCandidateDto = {
   orderId: string;
   orderNumber: string | null;
   items: RtoCandidateItemDto[];
+  /** Today in the workspace's time zone. */
+  today: string;
+  /** Batches this order shipped that can still come back, for products that track expiry dates. */
+  batches: { id: string; productId: string; batchNumber: string; expiryDate: string; quantity: string }[];
 };
 
 /**
@@ -193,6 +197,9 @@ export type RtoCandidateDto = {
  */
 export type RtoCandidateItemDto = {
   orderItemId: string;
+  productId: string | null;
+  /** The good units need a batch (rtoReceiveSchema batches). Always false on a combo line: its components say it. */
+  trackExpiry: boolean;
   sku: string | null;
   name: string;
   isBundle: boolean;
@@ -205,6 +212,7 @@ export type RtoCandidateItemDto = {
 export type RtoCandidateComponentDto = {
   componentId: string;
   productId: string;
+  trackExpiry: boolean;
   sku: string;
   name: string;
   qtyPerBundle: string;

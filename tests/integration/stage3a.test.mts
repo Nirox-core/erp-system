@@ -248,7 +248,7 @@ describe("buying list", () => {
     };
     const mine = await line();
     assert.deepEqual([mine?.suggestedQty, mine?.group.supplierId, mine?.cost?.supplierPrice], ["7.0000", supplierId, "37.5000"]);
-    const input = { supplierId, warehouseId: wh, notes: null, lines: [{ productId: made, quantity: "7" }], idempotencyKey: key("draft") };
+    const input = { supplierId, warehouseId: wh, notes: null, lines: [{ productId: made, quantity: "7", suggestedQty: "7" }], idempotencyKey: key("draft") };
 
     await as("warehouse");
     const blind = await inv.getBuyingList({ warehouseId: wh });
@@ -272,11 +272,11 @@ describe("buying list", () => {
     denied(await procurement.createDraftPoFromBuyingListAction({ ...input, idempotencyKey: key("draft2") }), "stale", "buying_list_changed");
   });
 
-  it("two people drafting the same line at once get one draft", async () => {
+  it("two people drafting the same line at once get one draft, also when it covers only part of the demand", async () => {
     await as("ops");
     ok(await orders.createOrderAction(orderInput(made, "3", false)));
     const attempt = () =>
-      procurement.createDraftPoFromBuyingListAction({ supplierId, warehouseId: wh, notes: null, lines: [{ productId: made, quantity: "3" }], idempotencyKey: key("race") });
+      procurement.createDraftPoFromBuyingListAction({ supplierId, warehouseId: wh, notes: null, lines: [{ productId: made, quantity: "1", suggestedQty: "3" }], idempotencyKey: key("race") });
     const results = await Promise.all([attempt(), attempt()]);
     assert.deepEqual(results.map((r) => (r.ok ? "ok" : r.error)).sort(), ["ok", "stale"]);
   });
@@ -304,9 +304,31 @@ describe("stock counts", () => {
     assert.deepEqual([s.status, s.lines.filter((l) => l.stockMoved).map((l) => l.batch?.batchNumber)], ["pending_approval", ["L2"]]);
 
     await as("warehouse");
-    const saved = ok(await counts.saveStockCountLinesAction({ sessionId: s.id, lines: [{ lineId: lineId("L2"), countedQty: "4", recounted: true }] }));
+    // Typed next to an older stock level, or only the reason changed: the line stays "moved" and keeps its expected quantity.
+    for (const stale of [{ seenQty: "4" }, { reason: "just a note" }]) {
+      const refused = ok(await counts.saveStockCountLinesAction({ sessionId: s.id, lines: [{ lineId: lineId("L2"), countedQty: "9", ...stale }] }));
+      assert.deepEqual(refused.movedLineIds, [lineId("L2")]);
+      assert.equal(Number((await inv.getStockCountSession(s.id))!.lines.find((l) => l.id === lineId("L2"))!.countedQty), 3, "a count that doesn't belong to the stock of now is not stored");
+    }
+    s = (await inv.getStockCountSession(s.id))!;
+    const l2 = s.lines.find((l) => l.id === lineId("L2"))!;
+    assert.deepEqual([Number(l2.expectedQty), Number(l2.onHandQty)], [4, 5]);
+    ok(await counts.submitStockCountAction({ sessionId: s.id, expectedUpdatedAt: s.updatedAt, allowUncounted: true }));
+    const saved = ok(await counts.saveStockCountLinesAction({ sessionId: s.id, lines: [{ lineId: lineId("L2"), countedQty: "4", seenQty: l2.onHandQty }] }));
     assert.deepEqual([saved.reopened, saved.movedLineIds], [true, []]);
-    const submitted = ok(await counts.submitStockCountAction({ sessionId: s.id, expectedUpdatedAt: saved.updatedAt, allowUncounted: true }));
+    // A colleague's old tab still shows 4 on the shelf. Expected and live agree again by now, so only the figure they saw gives it away.
+    const oldTab = ok(await counts.saveStockCountLinesAction({ sessionId: s.id, lines: [{ lineId: lineId("L2"), countedQty: "4", seenQty: "4" }] }));
+    assert.deepEqual([oldTab.savedCount, oldTab.movedLineIds], [0, [lineId("L2")]]);
+    // The same old tab saves only a reason: it still carries its old quantity, which must not replace the recount.
+    const noteOnly = ok(await counts.saveStockCountLinesAction({ sessionId: s.id, lines: [{ lineId: lineId("L2"), countedQty: "3", reason: "note" }] }));
+    const kept = (await inv.getStockCountSession(s.id))!.lines.find((l) => l.id === lineId("L2"))!;
+    assert.deepEqual([Number(kept.countedQty), Number(kept.expectedQty), kept.reason], [4, 5, "note"]);
+    // Two people find the same item: the second is told, the first count stays.
+    denied(
+      await counts.saveStockCountLinesAction({ sessionId: s.id, lines: [{ productId: milk, batchNumber: "L2", expiryDate: day(40), countedQty: "1" }] }),
+      "stock_count_state", "already_counted"
+    );
+    const submitted = ok(await counts.submitStockCountAction({ sessionId: s.id, expectedUpdatedAt: noteOnly.updatedAt, allowUncounted: true }));
     await as("ops");
     const approve = { sessionId: s.id, expectedUpdatedAt: submitted.updatedAt, idempotencyKey: key("appr") };
     const posted = ok(await counts.approveStockCountAction(approve));

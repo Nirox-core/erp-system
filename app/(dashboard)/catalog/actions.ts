@@ -773,6 +773,8 @@ export type ProductSearchHit = {
   available: string;
   uom: string;
   isBundle: boolean;
+  /** Stock forms ask for a batch when this product comes in or is counted. */
+  trackExpiry: boolean;
 };
 
 const productSearchSchema = z.object({
@@ -794,6 +796,7 @@ function toSearchHit(product: ProductDTO, currency: string | null, available?: s
     available: available ?? product.stock.available,
     uom: product.uom,
     isBundle: product.isBundle,
+    trackExpiry: product.trackExpiry,
   };
 }
 

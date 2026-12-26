@@ -82,8 +82,10 @@ export type StockCountLineDTO = {
   reason: string | null;
   countedByName: string | null;
   countedAt: string | null;
-  /** Stock on the shelf changed since: count again (`recounted: true`) before approval can post. */
+  /** Stock on the shelf changed since: count again (and send `seenQty` = onHandQty) before approval can post. */
   stockMoved: boolean;
+  /** On the shelf right now; the expected quantity once the count is closed. */
+  onHandQty: string;
 };
 
 export type StockCountDetailDTO = {

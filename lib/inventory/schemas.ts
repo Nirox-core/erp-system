@@ -48,6 +48,8 @@ export const buyingListDraftSchema = z
           .object({
             productId: uuid,
             quantity: quantitySchema,
+            /** What the list suggested when it was opened: a different figure by now means someone else drafted or sold. */
+            suggestedQty: quantitySchema,
             /** Left out = the supplier's price, else our own cost, else 0 (named in `unpricedSkus`). */
             unitPrice: moneySchema.nullish().transform((v) => v ?? null),
           })
@@ -81,8 +83,8 @@ const countLine = z
     ...batchFields,
     countedQty: nonNegativeQuantitySchema,
     reason: text(200),
-    /** The person counted again after a movement: compare with the stock of this moment. */
-    recounted: z.boolean().default(false),
+    /** Counted again after a movement: the stock on hand shown next to the line. Only accepted while that still holds. */
+    seenQty: nonNegativeQuantitySchema.nullish().transform((v) => v ?? null),
   })
   .strict()
   .superRefine((v, ctx) => {

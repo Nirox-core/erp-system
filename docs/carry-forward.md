@@ -71,7 +71,6 @@
 - [Due: Launch] [From: Phase 2 audit] Verify hosted Supabase Auth has email confirmations ON (plus custom SMTP for production) and `BILLING_MODE` unset or `live`.
 - [Due: Launch] [From: Phase 2 audit] Verify PostgreSQL-side ES256 JWT signature verification if moving past the Node `getClaims` + live `auth.sessions` binding boundary.
 - [Due: Launch] [From: Phase 2 audit] Tighten remaining local auth settings in `supabase/config.jsonc`.
-- [Due: Launch] [From: Phase 3] Hold one idempotency key per open adjust/transfer sheet (ref, reset on close) so a retry after a timeout dedupes; today a key is minted per click.
 - [Due: Launch] [From: Phase 3] Product drawer polish: render `FieldError`/`aria-invalid` on every field, aria-labels on bundle lines and image input, 44px checkboxes, translated Columns menu, replace `window.confirm`/`prompt` with accessible dialogs, `router.push(..., { scroll: false })`, and a first-run empty state.
 - [Due: Launch] [From: Phase 3] Check the pre-deploy migration 016 constraints (`products_sku_format`, `uom_format`, `hsn_sac_format`, `stock_balances_nonneg`) against existing production rows (use NOT VALID + VALIDATE if any violate).
 - [Due: Launch] [From: Phase 3] Add a per-user rate limit on 10k-row CSV exports.
@@ -167,14 +166,17 @@
 - [Due: Launch] [From: Phase 8 Part 1] MRR counts list prices of active Razorpay / Stripe subscriptions; include discounts, annual billing and currency conversion once live billing data exists.
 
 ## Stage 3 (Food batches, buying list, counts)
-- [Due: Stage 3A Step 2] [From: Stage 3A Step 1] Build the screens for batches (expiry tab at `/inventory?expiry=expired|expiring_soon`, which the alerts already link to), batch fields in stock adjust / move / transfer / return / goods receipt / RTO forms, product stocking settings, buying list, stock counts and "Reallocate batches". Until then those forms answer `batch_required` for a product that tracks expiry.
-- [Due: Stage 3A Step 2] [From: Stage 3A Step 1] Show `expired` next to `available` wherever stock is listed (`available` no longer includes expired units), and warn when someone receives a batch whose expiry date has already passed (it is accepted, so it can be recorded and written off).
-- [Due: Stage 3A Step 2] [From: Stage 3A Step 1] Playwright for the 3A screens at 1440px and 390px; the backend step had no UI to test.
 - [Due: Stage 3B] [From: Stage 3A Step 1] Pick lists and packing scans must read `listOrderBatchAllocations`: the batch picked has to be the batch reserved. Nothing checks today that the packer took that batch.
 - [Due: Launch] [From: Stage 3A Step 1] Expiry tracking can only be switched on while a product has no stock. Add a guided conversion (assign batches to the units on hand in one step) for shops that start tracking later.
 - [Due: Launch] [From: Stage 3A Step 1] Live setup: apply migration 036 and deploy the app together (five stock RPCs change signature, and the catalog reads the new product columns).
 - [Due: Launch] [From: Stage 3A Step 1] A blind count (hiding the expected quantity from the person who counts) is not offered; add it as a setting if merchants ask.
 - [Due: Launch] [From: Stage 3A Step 1] KNOWN BOUNDARY: marketplace quantities drop expired units when the daily scan runs (first notification worker run after midnight in the workspace's time zone); an order placed in between is flagged as short, never shipped from an expired batch.
+- [Due: Launch] [From: Stage 3A Step 2] Stock count audit rows list the quantities that were sent; lines that were not stored are only named in `moved_line_ids`, and reason-only edits still show the old quantity. Mark each line as stored / not stored / reason only.
+- [Due: Launch] [From: Stage 3A Step 2] The buying list offers the first 100 suppliers for the Unassigned Supplier group (with a note when there are more); share a searchable supplier picker with the purchase order drawer.
+- [Due: Launch] [From: Stage 3A Step 2] The catalog CSV preview does not point out opening stock whose expiry date has already passed (it is imported as expired stock).
+- [Due: Launch] [From: Stage 3A Step 2] Unsaved stock count lines ask before a link, reload or tab close, but not before the browser's Back button or a command palette jump.
+- [Due: Launch] [From: Stage 3A Step 2] Add a two-connection test for the lock order of the daily expiry scan and a found-item save against a simultaneous sale (fixed in 036 by locking balances first; checked by reading the code, not reproduced).
+- [Due: Launch] [From: Stage 3A Step 2] On Windows, `next build` fails in the prerender of `/_global-error` (`useContext` of null) when the working folder and the path `next` is started from differ in drive-letter case (d: / D:). `npm run build` is not affected; make `scripts/local-env.mjs` normalize the drive letter.
 
 ## From Phase 8
 - [Due: Launch] [From: Phase 8] Suppliers list: add a per-supplier open AP (balance due) aggregate column.

@@ -78,7 +78,7 @@ export async function saveStockCountLinesAction(input: z.input<typeof stockCount
     ...(l.lineId ? { line_id: l.lineId } : { product_id: l.productId, ...toRpcBatches([{ ...l, productId: undefined }])?.[0] }),
     counted_qty: l.countedQty,
     ...(l.reason && { reason: l.reason }),
-    ...(l.recounted && { recounted: true }),
+    ...(l.seenQty !== null && { seen_qty: l.seenQty }),
   }));
   try {
     const data = await withTenant(async (tx) => {
@@ -86,7 +86,7 @@ export async function saveStockCountLinesAction(input: z.input<typeof stockCount
       const r = await rpc<StockCountSaved>(tx, sql`app.rpc_stock_count_save(${v.sessionId}::uuid, ${JSON.stringify(lines)}::jsonb)`, "rpc_stock_count_save");
       await logAction(tx, {
         action: AUDIT_ACTIONS.stockCountSaved, entityType: "stock_count", entityId: r.sessionId, summary: `Stock count ${r.countNumber}: ${r.savedCount} line(s) counted`,
-        metadata: { count_number: r.countNumber, saved_count: r.savedCount, recounted: v.lines.filter((l) => l.recounted).length, reopened: r.reopened, lines: lines.slice(0, 50) },
+        metadata: { count_number: r.countNumber, saved_count: r.savedCount, recounted: v.lines.filter((l) => l.seenQty !== null).length, reopened: r.reopened, moved_line_ids: r.movedLineIds, lines },
       });
       return r;
     });

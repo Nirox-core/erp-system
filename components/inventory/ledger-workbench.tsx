@@ -27,7 +27,7 @@ import {
 import type { LedgerEntryDTO, WarehouseDTO } from "@/lib/catalog/dto";
 import type { LedgerFilters } from "@/lib/catalog/schemas";
 import { negateDecimalQty } from "@/lib/catalog/idempotency";
-import { formatDateTime, formatNumber } from "@/lib/format";
+import { formatDate, formatDateTime, formatNumber } from "@/lib/format";
 
 import { StockAdjustSheet, type AdjustPreset } from "./stock-adjust-sheet";
 
@@ -43,6 +43,7 @@ export function LedgerWorkbench({
   canAdjust: boolean;
 }) {
   const t = useTranslations("catalog");
+  const tBatches = useTranslations("batches");
   const locale = useLocale();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -80,6 +81,19 @@ export function LedgerWorkbench({
             {row.original.productDeleted ? <span className="text-muted-foreground"> ({t("deletedSku")})</span> : null}
           </span>
         ),
+      },
+      {
+        id: "batch",
+        header: tBatches("batch"),
+        cell: ({ row }) =>
+          row.original.batch ? (
+            <span className="block whitespace-nowrap text-xs tabular-nums">
+              <span className="font-mono">{row.original.batch.batchNumber}</span>
+              <span className="block text-muted-foreground">{tBatches("expires", { date: formatDate(row.original.batch.expiryDate, locale, "UTC") })}</span>
+            </span>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          ),
       },
       {
         accessorKey: "warehouseCode",
@@ -172,6 +186,8 @@ export function LedgerWorkbench({
                         quantityDelta: negateDecimalQty(e.quantityDelta),
                         reason: t("compensateReason", { seq: e.seq }),
                         notes: e.operationId ? `op:${e.operationId}` : undefined,
+                        trackExpiry: e.trackExpiry,
+                        batchId: e.batch?.id,
                       })
                     }
                   >
@@ -183,7 +199,7 @@ export function LedgerWorkbench({
           ]
         : []),
     ],
-    [canAdjust, locale, t]
+    [canAdjust, locale, t, tBatches]
   );
 
   const table = useReactTable({

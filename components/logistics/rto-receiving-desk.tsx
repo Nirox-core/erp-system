@@ -6,15 +6,21 @@ import { useMemo, useRef, useState, useTransition } from "react";
 
 import { receiveRtoAction } from "@/app/(dashboard)/logistics/actions";
 import { ComboBadge } from "@/components/catalog/combo-badge";
+import { BatchFields } from "@/components/inventory/batch-fields";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
+import { FieldError } from "@/components/catalog/field-hint";
+import { useActionCall } from "@/components/settings/use-action-call";
 import { useActionMessage } from "@/components/settings/use-action-message";
+import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { ShipmentStatusBadge } from "@/components/logistics/logistics-badges";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { bucketRowsPayload, newBatchRow, plainQuantity, unitsOrNull, type BatchBucket, type BatchRow } from "@/lib/inventory/batch-rows";
 import { toScaled } from "@/lib/marketplace/decimal";
+import { formatUnits, mulUnits } from "@/lib/money/decimal";
 import type { RtoCandidateDto, RtoCandidateItemDto } from "@/lib/logistics/dto";
 
 type LineMode = "component" | "set";
@@ -74,7 +80,9 @@ function defaultModes(items: RtoCandidateItemDto[]): Record<string, LineMode> {
 
 function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onReceived: () => void }) {
   const t = useTranslations("logistics");
+  const tBatches = useTranslations("batches");
   const message = useActionMessage();
+  const fieldMessages = useFieldMessages();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -85,6 +93,9 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
   const [componentQty, setComponentQty] = useState<Record<string, QtyRow>>({});
   const [lineModes, setLineModes] = useState<Record<string, LineMode>>(() => defaultModes(candidate.items));
   const [localError, setLocalError] = useState<string | null>(null);
+  /** Batches the user named, per product; until then the rows follow the quantities typed above. */
+  const [batchRows, setBatchRows] = useState<Record<string, BatchRow[]>>({});
+  const [batchErrors, setBatchErrors] = useState<string[] | undefined>(undefined);
 
   const ensureLine = (id: string) => lineQty[id] ?? { good: "0", damaged: "0" };
   const ensureComp = (id: string) => componentQty[id] ?? { good: "0", damaged: "0" };
@@ -126,6 +137,49 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ensure* reads latest state via closure on submit; preview uses deps
   }, [candidate.items, lineModes, lineQty, componentQty, t]);
 
+  /** Units coming back per product with expiry tracking, whichever way its lines were graded. */
+  const tracked = (() => {
+    const out = new Map<string, { sku: string; available: bigint; damaged: bigint }>();
+    const add = (productId: string, sku: string, q: QtyRow, perSet: string) => {
+      const times = unitsOrNull(perSet) ?? BigInt(0);
+      const entry = out.get(productId) ?? { sku, available: BigInt(0), damaged: BigInt(0) };
+      entry.available += mulUnits(unitsOrNull(q.good || "0") ?? BigInt(0), times);
+      entry.damaged += mulUnits(unitsOrNull(q.damaged || "0") ?? BigInt(0), times);
+      out.set(productId, entry);
+    };
+    for (const line of candidate.items) {
+      const perComponent = (lineModes[line.orderItemId] ?? "set") === "component" && line.components.length > 0;
+      if (line.trackExpiry && line.productId) add(line.productId, line.sku ?? line.name, ensureLine(line.orderItemId), "1");
+      for (const c of line.components) {
+        if (!c.trackExpiry) continue;
+        if (perComponent) add(c.productId, c.sku, ensureComp(c.componentId), "1");
+        else add(c.productId, c.sku, ensureLine(line.orderItemId), c.qtyPerBundle);
+      }
+    }
+    return [...out].filter(([, e]) => e.available > BigInt(0) || e.damaged > BigInt(0));
+  })();
+
+  function rowsFor(productId: string, units: { available: bigint; damaged: bigint }): BatchRow[] {
+    const named = batchRows[productId];
+    if (named) return named;
+    const shipped = candidate.batches.filter((b) => b.productId === productId);
+    return (["available", "damaged"] as const)
+      .filter((bucket: BatchBucket) => units[bucket] > BigInt(0))
+      .map((bucket) => ({
+        ...newBatchRow({ bucket, quantity: formatUnits(units[bucket]), batchId: shipped.length === 1 ? shipped[0]!.id : "" }),
+        key: `${productId}-${bucket}`,
+      }));
+  }
+
+  /** Damaged units may go without a batch: the server then uses the ones the order shipped. */
+  function buildBatches() {
+    return tracked.flatMap(([productId, units]) => {
+      const rows = rowsFor(productId, units);
+      const skipDamaged = !rows.some((r) => r.bucket === "damaged" && (r.batchId || r.batchNumber.trim() || r.expiryDate)) && candidate.batches.some((b) => b.productId === productId);
+      return bucketRowsPayload(rows.filter((r) => !(skipDamaged && r.bucket === "damaged"))).map((b) => ({ ...b, productId }));
+    });
+  }
+
   function buildPayload(): { orderItemId: string; componentId?: string | null; availableQty: string; damagedQty: string }[] {
     const items: { orderItemId: string; componentId?: string | null; availableQty: string; damagedQty: string }[] = [];
     for (const line of candidate.items) {
@@ -156,6 +210,7 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
     return items;
   }
 
+  const call = useActionCall(setError);
   function onReceive(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!candidate.receivable) return;
@@ -163,27 +218,32 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
     setError(null);
     setNotice(null);
     setLocalError(null);
+    setBatchErrors(undefined);
     if (validationError) {
       setLocalError(validationError);
       return;
     }
     const items = buildPayload();
     startTransition(async () => {
-      const res = await receiveRtoAction({
+      const res = await call(() => receiveRtoAction({
         awb: candidate.awb,
         items,
+        batches: buildBatches(),
         closeShort: fdGet(form, "closeShort") === "on",
         reason: fdGet(form, "reason") || null,
         creditNoteId: null,
-        idempotencyKey: idem.current ?? newIdempotencyKey(),
-      });
+        idempotencyKey: (idem.current ??= newIdempotencyKey()),
+      }));
+      if (!res) return;
       if (!res.ok) {
         setError(message(res));
+        setBatchErrors(res.fieldErrors?.batches);
         return;
       }
       idem.current = newIdempotencyKey();
       setLineQty({});
       setComponentQty({});
+      setBatchRows({});
       setLineModes(defaultModes(candidate.items));
       form.reset();
       setNotice(t("rtoReceived"));
@@ -205,8 +265,8 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
       {!candidate.receivable ? (
         <Alert>{t("rtoNotReceivable", { status: t(`status.${candidate.status}`) })}</Alert>
       ) : (
-        <form onSubmit={onReceive} className="space-y-3">
-          <fieldset disabled={pending} className="space-y-3">
+        <form onSubmit={onReceive} className="space-y-3" noValidate>
+          <fieldset disabled={pending} className="min-w-0 space-y-3">
             <ul className="divide-y text-sm">
               {candidate.items.map((line) => (
                 <RtoLine
@@ -231,6 +291,28 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
                 />
               ))}
             </ul>
+            {tracked.map(([productId, units]) => {
+              const shipped = candidate.batches.filter((b) => b.productId === productId);
+              // Shipped before the product tracked expiry: the order knows no batch, so it is read off the pack.
+              const unknown = shipped.length === 0;
+              return (
+              <div key={productId} className="space-y-2">
+                <p className="text-sm">{tBatches.rich("rtoProduct", { sku: units.sku, code: (chunks) => <span className="font-mono tabular-nums">{chunks}</span> })}</p>
+                <BatchFields
+                  id={`rto-batch-${productId}`}
+                  rows={rowsFor(productId, units)}
+                  onChange={(rows) => setBatchRows((prev) => ({ ...prev, [productId]: rows }))}
+                  allowNew={unknown}
+                  options={shipped.map((b) => ({ ...b, quantity: plainQuantity(b.quantity) }))}
+                  today={candidate.today}
+                  buckets
+                  warnExpired
+                  target={formatUnits(units.available + units.damaged)}
+                  hint={tBatches(unknown ? "rtoHintUnknown" : "rtoHint")}
+                />
+              </div>
+              );
+            })}
             <label className="flex min-h-11 items-center gap-2 text-sm">
               <input type="checkbox" name="closeShort" className="size-4" />
               {t("rtoCloseShort")}
@@ -239,6 +321,7 @@ function Parcel({ candidate, onReceived }: { candidate: RtoCandidateDto; onRecei
               <Label htmlFor="rto-reason">{t("rtoCloseReason")}</Label>
               <Textarea id="rto-reason" name="reason" className="min-h-11" />
             </div>
+            <FieldError id="rto-batches-error" messages={fieldMessages(batchErrors)} />
             {validationError ? (
               <Alert variant="destructive" role="alert">
                 {validationError}

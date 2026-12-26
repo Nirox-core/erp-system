@@ -76,6 +76,7 @@ export default async function IntegrationsListingsPage({ searchParams }: PagePro
           name: p.name,
           sellingPrice: p.sellingPrice,
           currency: r.meta.currency,
+          trackExpiry: p.trackExpiry,
         }))
       )
     : [];
@@ -91,6 +92,7 @@ export default async function IntegrationsListingsPage({ searchParams }: PagePro
         name: preset.product.name,
         sellingPrice: preset.product.sellingPrice,
         currency: preset.meta.currency,
+        trackExpiry: preset.product.trackExpiry,
       });
     }
   }

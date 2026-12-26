@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 
 const TABS = [
   { href: "/procurement", match: (p: string) => p === "/procurement", key: "tabOrders" },
+  { href: "/procurement/buying-list", match: (p: string) => p.startsWith("/procurement/buying-list"), key: "tabBuyingList" },
   { href: "/procurement/suppliers", match: (p: string) => p.startsWith("/procurement/suppliers"), key: "tabSuppliers" },
 ] as const;
 

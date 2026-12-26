@@ -489,7 +489,7 @@ export function PoDrawer({
         </SheetContent>
       </Sheet>
       {showReceive && receiving ? (
-        <ReceivingDrawer detail={receiving} canReceive={canReceive} warehouses={warehouses} onClose={() => setShowReceive(false)} />
+        <ReceivingDrawer key={receiving.id} detail={receiving} canReceive={canReceive} warehouses={warehouses} onClose={() => setShowReceive(false)} />
       ) : null}
     </>
   );

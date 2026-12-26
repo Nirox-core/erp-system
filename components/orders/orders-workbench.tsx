@@ -24,6 +24,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
+import type { OrderBatchAllocationDTO } from "@/lib/inventory/dto";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
 import type { B2bAccountDto, OrderDetail, OrderEwayBillDto, OrderListItem, StoreSalesDto } from "@/lib/orders/dto";
@@ -53,6 +54,7 @@ export function OrdersWorkbench({
   canManageShippingMode,
   detail,
   ewayBills,
+  batchAllocations,
   openNew,
   presetAccountId,
   warehouses,
@@ -81,6 +83,7 @@ export function OrdersWorkbench({
   canManageShippingMode: boolean;
   detail: OrderDetail | null;
   ewayBills: OrderEwayBillDto[];
+  batchAllocations: OrderBatchAllocationDTO[];
   openNew: boolean;
   presetAccountId: string | null;
   warehouses: WarehouseDTO[];
@@ -419,6 +422,7 @@ export function OrdersWorkbench({
           canLogisticsDispatch={canLogisticsDispatch}
           canManageShippingMode={canManageShippingMode}
           ewayBills={ewayBills}
+          batchAllocations={batchAllocations}
           timeZone={timeZone}
           historySlot={historySlot}
           onClose={() => pushFilters({ orderId: undefined })}

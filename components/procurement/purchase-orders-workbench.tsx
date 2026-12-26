@@ -251,7 +251,7 @@ export function PurchaseOrdersWorkbench({
       </div>
       <ListPager from={from} to={to} total={totalRows} page={filters.page} pageCount={pageCount} onPrev={() => push({ page: String(filters.page - 1) })} onNext={() => push({ page: String(filters.page + 1) })} t={t} />
       {showReceiving ? (
-        <ReceivingDrawer detail={receiving} canReceive={canReceive} warehouses={warehouses} onClose={() => push({ poId: undefined })} />
+        <ReceivingDrawer key={receiving?.id} detail={receiving} canReceive={canReceive} warehouses={warehouses} onClose={() => push({ poId: undefined })} />
       ) : null}
       {showPo ? (
         <PoDrawer

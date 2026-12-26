@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import { CatalogForbiddenError, listTaxProfileOptions, listWarehouses } from "@/lib/catalog/queries";
+import { listOrderBatchAllocations } from "@/lib/inventory/queries";
 import { MarketplaceForbiddenError, listChannelConnections } from "@/lib/marketplace/queries";
 import { listManualStores } from "@/lib/marketplace/store-queries";
 import { listB2bAccounts } from "@/lib/orders/queries";
@@ -68,7 +69,7 @@ export default async function OrdersPage({
   const detail = orderId ? await getOrder(orderId) : null;
   if (orderId && !detail) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
-  const [warehouses, accounts, taxProfiles, connections, stores, storeSales, shell, ewayBills] = await Promise.all([
+  const [warehouses, accounts, taxProfiles, connections, stores, storeSales, shell, ewayBills, batchAllocations] = await Promise.all([
     listWarehouses().catch((err: unknown) => {
       if (err instanceof CatalogForbiddenError) return [];
       throw err;
@@ -94,6 +95,7 @@ export default async function OrdersPage({
     can(session.role, "orders.view_money") ? listStoreSales() : Promise.resolve([]),
     getShellData(),
     detail && can(session.role, "invoices.eway") ? listOrderEwayBills(detail.id) : Promise.resolve([]),
+    detail && can(session.role, "inventory.ledger") ? listOrderBatchAllocations(detail.id) : Promise.resolve([]),
   ]);
 
   const historySlot = detail ? (
@@ -119,6 +121,7 @@ export default async function OrdersPage({
         canManageShippingMode={canManageShippingMode}
         detail={detail}
         ewayBills={ewayBills}
+        batchAllocations={batchAllocations}
         openNew={openNew}
         presetAccountId={optional(raw.accountId) ?? null}
         warehouses={warehouses}

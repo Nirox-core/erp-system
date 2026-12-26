@@ -35,7 +35,7 @@ import { LocationsPanel } from "./locations-panel";
 import { ReorderSheet } from "./reorder-sheet";
 import { ReturnSheet } from "./return-sheet";
 import { StockAdjustSheet } from "./stock-adjust-sheet";
-import { TransferSheet } from "./transfer-sheet";
+import { TransferBatches, TransferSheet } from "./transfer-sheet";
 
 type UsageHint = { used: number; limit: number | null } | null;
 
@@ -66,6 +66,7 @@ export function StockWorkbench({
   binsByWarehouse: Record<string, import("@/lib/catalog/dto").BinDTO[]>;
 }) {
   const t = useTranslations("catalog");
+  const tBatches = useTranslations("batches");
   const locale = useLocale();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -90,12 +91,19 @@ export function StockWorkbench({
     [router, searchParams]
   );
 
+  // Most shops never track expiry: they don't need the column.
+  const showExpired = list.rows.some((r) => r.trackExpiry || Number(r.expired) > 0);
   const columns = useMemo<ColumnDef<StockLevelDTO>[]>(
     () => [
       {
         accessorKey: "sku",
         header: t("colSku"),
-        cell: ({ row }) => <span className="font-mono text-sm tabular-nums">{row.original.sku}</span>,
+        cell: ({ row }) => (
+          <span className="flex flex-col items-start gap-1">
+            <span className="font-mono text-sm tabular-nums">{row.original.sku}</span>
+            {row.original.trackExpiry ? <StatusBadge tone="info">{tBatches("tracked")}</StatusBadge> : null}
+          </span>
+        ),
       },
       { accessorKey: "name", header: t("colName") },
       {
@@ -119,6 +127,17 @@ export function StockWorkbench({
           <span className="tabular-nums">{formatNumber(row.original.available, locale)}</span>
         ),
       },
+      ...(showExpired ? [{
+        accessorKey: "expired",
+        header: tBatches("expired"),
+        // On the shelf but not sellable: never part of "Available".
+        cell: ({ row }) =>
+          Number(row.original.expired) > 0 ? (
+            <StatusBadge tone="danger" className="tabular-nums">{formatNumber(row.original.expired, locale)}</StatusBadge>
+          ) : (
+            <span className="tabular-nums text-muted-foreground">{row.original.trackExpiry ? formatNumber(row.original.expired, locale) : "—"}</span>
+          ),
+      } satisfies ColumnDef<StockLevelDTO>] : []),
       {
         accessorKey: "reserved",
         header: t("bucketReserved"),
@@ -192,7 +211,7 @@ export function StockWorkbench({
           ]
         : []),
     ],
-    [canAdjust, canReorder, locale, t]
+    [canAdjust, canReorder, locale, showExpired, t, tBatches]
   );
 
   const table = useReactTable({
@@ -422,10 +441,13 @@ export function StockWorkbench({
           <ul className="divide-y text-sm">
             {inTransitTransfers.map((tr) => (
               <li key={tr.id} className="flex flex-wrap items-center justify-between gap-2 py-2 tabular-nums">
-                <span className="font-mono">
-                  {tr.sku}
-                  {tr.productDeleted ? <span className="text-muted-foreground"> ({t("deletedSku")})</span> : null}
-                </span>
+                <div className="min-w-0 space-y-1">
+                  <span className="font-mono">
+                    {tr.sku}
+                    {tr.productDeleted ? <span className="text-muted-foreground"> ({t("deletedSku")})</span> : null}
+                  </span>
+                  <TransferBatches batches={tr.batches} />
+                </div>
                 <span>
                   {tr.fromWarehouseCode} → {tr.toWarehouseCode} · {formatNumber(tr.quantity, locale)}
                 </span>

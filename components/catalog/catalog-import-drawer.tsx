@@ -2,7 +2,7 @@
 
 import { Download, FileSpreadsheet, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 
 import { commitCatalogImportAction, previewCatalogImportAction } from "@/app/(dashboard)/catalog/actions";
@@ -24,6 +24,7 @@ import {
 import type { CatalogImportResult, CatalogImportRowResult } from "@/lib/catalog/csv-import";
 import { CATALOG_IMPORT_MAX_BYTES } from "@/lib/catalog/csv-import";
 import { newIdempotencyKey } from "@/lib/catalog/idempotency";
+import { formatDate } from "@/lib/format";
 
 type Step = 1 | 2 | 3;
 
@@ -211,6 +212,9 @@ export function CatalogImportDrawer({ open, onClose }: { open: boolean; onClose:
               <h3 className="text-sm font-medium">{t("sampleTitle")}</h3>
               <p className="text-sm text-muted-foreground">{t("rulesBody")}</p>
               <p className="text-sm text-muted-foreground">{t("rulesBundle")}</p>
+              <p className="text-sm text-muted-foreground">
+                {t.rich("rulesBatches", { col: (chunks) => <code className="rounded bg-muted px-1 font-mono text-xs">{chunks}</code> })}
+              </p>
               <Button type="button" variant="outline" className="min-h-11 cursor-pointer" asChild>
                 <a href="/catalog/import/sample">
                   <Download className="size-4" aria-hidden="true" />
@@ -263,6 +267,7 @@ export function CatalogImportDrawer({ open, onClose }: { open: boolean; onClose:
                       <TableHead>{t("colAction")}</TableHead>
                       <TableHead>{t("colWarehouse")}</TableHead>
                       <TableHead className="tabular-nums">{t("colQty")}</TableHead>
+                      <TableHead>{t("colBatch")}</TableHead>
                       <TableHead>{t("colNotes")}</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -340,6 +345,7 @@ function ImportPreviewRow({
   mapWarning: (code: string) => string;
   t: ReturnType<typeof useTranslations<"catalog.importUi">>;
 }) {
+  const locale = useLocale();
   const actionTone =
     row.action === "error"
       ? "danger"
@@ -366,6 +372,11 @@ function ImportPreviewRow({
       </TableCell>
       <TableCell className="font-mono text-xs tabular-nums">{row.warehouseCode ?? "—"}</TableCell>
       <TableCell className="tabular-nums">{row.stockQty ?? "—"}</TableCell>
+      <TableCell className="whitespace-nowrap text-xs tabular-nums">
+        {row.batchNumber ? <span className="block font-mono">{row.batchNumber}</span> : null}
+        {row.expiryDate ? <span className="block text-muted-foreground">{t("batchExpiry", { date: formatDate(row.expiryDate, locale, "UTC") })}</span> : null}
+        {!row.batchNumber && !row.expiryDate ? "—" : null}
+      </TableCell>
       <TableCell className="max-w-[12rem] text-xs">
         {row.warnings.map((w) => (
           <p key={w} className="text-muted-foreground">
