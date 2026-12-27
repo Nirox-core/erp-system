@@ -28,6 +28,17 @@
     /* Bottom edge of the pop-up messages. Raise it to stack something (a Help button) below them. */
     --toast-offset: calc(1rem + env(safe-area-inset-bottom, 0px));
     --tenant-accent: 222 47% 11%;
+    /* Touch-safe density. Desktop mouse layouts override these below  — never remap Tailwind spacing 11. */
+    --control-h: 2.75rem;
+    --text-body: 0.875rem;
+    --text-input: 1rem;
+    --text-page-title: 1.25rem;
+    --text-kpi: 1.5rem;
+    --topbar-h: 3.5rem;
+    --table-cell-py: 0.5rem;
+    --table-row-h: 2.75rem;
+    --card-p: 1.25rem;
+    --page-p: 1.5rem;
     /* Series colors in fixed order (checked for color-vision separation in both modes). Never cycle them. */
     --chart-1: 211.8 75.1% 51.2%;
     --chart-2: 20.2 89.9% 57.3%;
@@ -92,6 +103,7 @@
   body {
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "cv11", "ss01";
+    font-size: var(--text-body);
   }
 }
 
@@ -103,4 +115,95 @@
   .scrollbar-none::-webkit-scrollbar {
     display: none;
   }
+}
+
+/* Compact density is mouse + wide desktop only. Print and PDFs keep the touch-safe defaults. */
+@media screen and (hover: hover) and (pointer: fine) and (min-width: 1024px) {
+  :root {
+    --control-h: 2.125rem;
+    --text-body: 0.8125rem;
+    --text-input: 0.8125rem;
+    --text-page-title: 1.125rem;
+    --text-kpi: 1.25rem;
+    --topbar-h: 3rem;
+    --table-cell-py: 0.125rem;
+    --table-row-h: 2.4375rem;
+    --card-p: 1rem;
+    --page-p: 1rem;
+  }
+
+  .text-sm,
+  .sm\:text-sm,
+  .md\:text-sm,
+  .lg\:text-sm {
+    font-size: var(--text-body);
+  }
+
+  h1.text-xl,
+  h2.text-xl,
+  p.text-xl {
+    font-size: var(--text-page-title);
+  }
+
+  .min-h-11,
+  .min-h-10,
+  .min-h-9,
+  .sm\:min-h-9,
+  .lg\:min-h-9,
+  .lg\:min-h-10 {
+    min-height: var(--control-h);
+  }
+
+  .h-11,
+  .h-10,
+  .h-9 {
+    height: var(--control-h);
+  }
+
+  .min-w-11,
+  .w-11,
+  .sm\:min-w-9,
+  .lg\:size-9 {
+    min-width: var(--control-h);
+  }
+
+  .w-11 {
+    width: var(--control-h);
+  }
+
+  .lg\:size-9 {
+    width: var(--control-h);
+    height: var(--control-h);
+  }
+
+  .space-y-4 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 0.5rem;
+  }
+
+  .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 0.75rem;
+  }
+
+  [data-density="touch"] .space-y-4 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 1rem;
+  }
+
+  [data-density="touch"] .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 1.5rem;
+  }
+}
+
+/* POS and packing stay at arm's-length size on every device, including a desktop mouse. */
+[data-density="touch"] {
+  --control-h: 2.75rem;
+  --text-body: 0.875rem;
+  --text-input: 1rem;
+  --text-page-title: 1.25rem;
+  --text-kpi: 1.5rem;
+  --topbar-h: 3.5rem;
+  --table-cell-py: 0.5rem;
+  --table-row-h: 2.75rem;
+  --card-p: 1.25rem;
+  --page-p: 1.5rem;
+  font-size: var(--text-body);
 }

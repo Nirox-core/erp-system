@@ -79,7 +79,7 @@ export function PurchaseOrdersWorkbench({
         cell: ({ row }) => {
           const r = row.original;
           return (
-            <button type="button" className="min-h-11 cursor-pointer font-mono tabular-nums hover:underline" onClick={() => push({ poId: r.id })}>
+            <button type="button" className="min-h-11 cursor-pointer whitespace-nowrap font-mono tabular-nums hover:underline" onClick={() => push({ poId: r.id })}>
               {r.poNumber}
             </button>
           );

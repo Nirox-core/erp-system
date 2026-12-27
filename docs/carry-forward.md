@@ -335,3 +335,7 @@
 - [Due: Launch] [From: Ops Step 6] Command palette Navigate still lists every page in one flat group; group those entries under the same 10 sidebar sections.
 - [Due: Launch] [From: Ops Step 6] Collapsed accordion section buttons mark `data-active` but do not set `aria-current`; expose the current section to assistive tech when its children are unmounted.
 - [Due: Launch] [From: Ops Step 6] Tablet rail rows stay 32px with the desktop compact rule; raise them to 44px on coarse pointers if warehouse taps miss.
+- [Due: Launch] [From: Ops Step 7] `/catalog` at 1440×900 shows 15 fully visible product rows after compact density; cut more list chrome if merchants want the 18–20 row target.
+- [Due: Launch] [From: Ops Step 7] At 200% zoom (`720×450`) trailing table columns such as Orders Total sit in the table’s horizontal scroll; keep page overflow at 0 and consider a sticky first column if clerks miss the amount.
+- [Due: Launch] [From: Ops Step 7] Search panel field still uses `text-base md:text-sm` (`components/ui/search-panel.tsx`); switch it to `text-input` so compact desktop does not depend on the global `.text-sm` remap.
+- [Due: Launch] [From: Ops Step 7] Catalog, inventory, and ledger list titles still use `text-base` (16px) instead of `text-page-title`; switch them when the extra 2px on desktop will not drop `/catalog` below the 15-row fold.

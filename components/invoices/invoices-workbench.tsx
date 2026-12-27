@@ -128,7 +128,7 @@ export function InvoicesWorkbench({
         id: "number",
         header: t("number"),
         cell: ({ row }) => (
-          <button type="button" className="min-h-11 cursor-pointer font-mono tabular-nums hover:underline" onClick={() => push({ invoiceId: row.original.id })}>
+          <button type="button" className="min-h-11 cursor-pointer whitespace-nowrap font-mono tabular-nums hover:underline" onClick={() => push({ invoiceId: row.original.id })}>
             {row.original.invoiceNumber}
           </button>
         ),

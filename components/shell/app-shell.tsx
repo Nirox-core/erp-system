@@ -250,7 +250,7 @@ export function AppShell(props: ShellProps) {
             {tShell("workspaceSuspendedInline")}
           </div>
         ) : null}
-        <header className="flex h-14 items-center gap-1 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:gap-2 sm:px-4">
+        <header className="flex h-topbar items-center gap-1 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:gap-2 sm:px-4">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -291,7 +291,7 @@ export function AppShell(props: ShellProps) {
           />
         </header>
         </div>
-        <main id="main" className="min-w-0 flex-1 px-4 py-6 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] sm:px-6 lg:px-8">
+        <main id="main" className="min-w-0 flex-1 px-page py-page pb-[calc(6rem+env(safe-area-inset-bottom,0px))]">
           {props.children}
         </main>
         <Link

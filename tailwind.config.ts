@@ -56,6 +56,26 @@ const config: Config = {
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
       },
+      height: {
+        control: "var(--control-h)",
+        topbar: "var(--topbar-h)",
+      },
+      minHeight: {
+        control: "var(--control-h)",
+      },
+      minWidth: {
+        control: "var(--control-h)",
+      },
+      padding: {
+        card: "var(--card-p)",
+        page: "var(--page-p)",
+      },
+      fontSize: {
+        body: ["var(--text-body)", { lineHeight: "1.25rem" }],
+        input: ["var(--text-input)", { lineHeight: "1.25rem" }],
+        "page-title": ["var(--text-page-title)", { lineHeight: "1.75rem" }],
+        kpi: ["var(--text-kpi)", { lineHeight: "1.75rem" }],
+      },
     },
   },
   plugins: [tailwindcssAnimate],

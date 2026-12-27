@@ -170,7 +170,7 @@ export function CatalogWorkbench({
         cell: ({ row }) => (
           <button
             type="button"
-            className="min-h-11 cursor-pointer text-left font-mono text-sm tabular-nums underline-offset-2 hover:underline"
+            className="min-h-11 cursor-pointer whitespace-nowrap text-left font-mono text-sm tabular-nums underline-offset-2 hover:underline"
             onClick={() => patch({ productId: row.original.id, new: undefined, tab: undefined })}
           >
             {row.original.sku}
@@ -184,7 +184,7 @@ export function CatalogWorkbench({
         cell: ({ row }) => {
           const p = row.original;
           return (
-            <span className="flex flex-col items-start gap-1">
+            <span className="flex flex-row flex-wrap items-center gap-1">
               <ItemTypeBadge itemKind={p.itemKind} isBundle={p.isBundle} />
               {p.variantOf ? <StatusBadge tone="neutral">{t("kindVariant")}</StatusBadge> : null}
               {p.isBundle || p.itemKind === "service" ? null : <StockingBadges product={p} />}
@@ -396,7 +396,7 @@ export function CatalogWorkbench({
         ) : null}
       </header>
 
-      <nav aria-label={t("sectionsLabel")} className="space-y-2">
+      <nav aria-label={t("sectionsLabel")} className="space-y-1">
         <div className="flex gap-1 border-b">
           {(["items", "products"] as const).map((id) => (
             <Link

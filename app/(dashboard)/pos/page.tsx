@@ -19,7 +19,7 @@ export default async function PosPage() {
     canSaveTaxOnItem ? listTaxProfileOptions() : [],
   ]);
   return (
-    <div className="mx-auto w-full max-w-6xl">
+    <div className="mx-auto w-full max-w-6xl" data-density="touch">
       <PosScreen
         registers={registers}
         warehouses={warehouses}

@@ -45,7 +45,7 @@ function Kpi({ label, value, children }: { label: string; value: string; childre
     <Card className="shadow-none">
       <CardHeader className="space-y-1 p-4 pb-2">
         <CardDescription className="text-xs font-medium uppercase tracking-wide">{label}</CardDescription>
-        <p className="text-2xl font-semibold tabular-nums">{value}</p>
+        <p className="text-kpi font-semibold tabular-nums" data-kpi>{value}</p>
       </CardHeader>
       {children ? <CardContent className="p-4 pt-0">{children}</CardContent> : null}
     </Card>
@@ -82,7 +82,7 @@ export default async function DashboardPage() {
     <div className="mx-auto w-full max-w-7xl space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0 space-y-1">
-          <h1 className="text-xl font-semibold tracking-tight">{t("title")}</h1>
+          <h1 className="text-page-title font-semibold tracking-tight">{t("title")}</h1>
           <p className="text-sm text-muted-foreground">{t("subtitle", { timezone: data.timezone })}</p>
         </div>
         {can(session.role, "dashboard.export") ? (

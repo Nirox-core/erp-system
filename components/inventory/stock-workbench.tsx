@@ -87,7 +87,7 @@ export function StockWorkbench({
         header: t("colSku"),
         cell: ({ row }) => (
           <span className="flex flex-col items-start gap-1">
-            <span className="font-mono text-sm tabular-nums">{row.original.sku}</span>
+            <span className="whitespace-nowrap font-mono text-sm tabular-nums">{row.original.sku}</span>
             {row.original.trackExpiry ? <StatusBadge tone="info">{tBatches("tracked")}</StatusBadge> : null}
           </span>
         ),
@@ -237,7 +237,7 @@ export function StockWorkbench({
               <tbody>
                 {virtualCombos.map((p) => (
                   <tr key={p.id} className="border-b">
-                    <td className="p-2 font-mono tabular-nums">{p.sku}</td>
+                    <td className="whitespace-nowrap p-2 font-mono tabular-nums">{p.sku}</td>
                     <td className="p-2">{p.name}</td>
                     <td className="p-2">
                       <span className="tabular-nums">{formatNumber(p.stock.available, locale)}</span>

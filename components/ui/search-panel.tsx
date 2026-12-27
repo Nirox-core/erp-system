@@ -179,7 +179,7 @@ export function SearchPanel({ search, options = NO_OPTIONS, label, placeholder =
     <div role="search" aria-label={t("label")}>
       <Popover open={open && !phone} onOpenChange={setOpen}>
         <PopoverAnchor asChild>
-          <div ref={bar} className="flex h-11 w-full min-w-0 items-center rounded-md border bg-background shadow-sm focus-within:ring-1 focus-within:ring-ring">
+          <div ref={bar} className="flex h-control min-h-control w-full min-w-0 items-center rounded-md border bg-background shadow-sm focus-within:ring-1 focus-within:ring-ring">
             <span className="flex w-10 shrink-0 items-center justify-center text-muted-foreground" aria-hidden="true">
               {pending ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : <Search className="size-4" />}
             </span>

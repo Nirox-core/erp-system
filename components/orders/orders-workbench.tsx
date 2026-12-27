@@ -143,7 +143,7 @@ export function OrdersWorkbench({
         id: "order",
         header: t("colOrder"),
         cell: ({ row }) => (
-          <button type="button" className="min-h-11 cursor-pointer text-left font-mono tabular-nums underline-offset-2 hover:underline" onClick={() => patch({ orderId: row.original.id, new: undefined })}>
+          <button type="button" className="min-h-11 cursor-pointer whitespace-nowrap text-left font-mono tabular-nums underline-offset-2 hover:underline" onClick={() => patch({ orderId: row.original.id, new: undefined })}>
             {row.original.orderNumber ?? row.original.externalOrderId ?? t("untitled")}
           </button>
         ),
@@ -177,7 +177,7 @@ export function OrdersWorkbench({
         cell: ({ row }) => {
           const tags = orderTags(row.original, nowMs);
           return (
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-nowrap gap-1">
               <StatusBadge tone={orderStatusTone(row.original.status)}>{t(`status.${orderStatusKey(row.original.status)}`)}</StatusBadge>
               {tags.includes("sla") ? <StatusBadge tone="warning">{t("tagSla")}</StatusBadge> : null}
               {tags.includes("overdue") ? <StatusBadge tone="danger">{t("tagOverdue")}</StatusBadge> : null}
@@ -204,12 +204,12 @@ export function OrdersWorkbench({
       {
         id: "placed",
         header: t("placed"),
-        cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.placedAt}>{formatDateTime(row.original.placedAt, locale, timeZone)}</time>,
+        cell: ({ row }) => <time className="whitespace-nowrap tabular-nums" dateTime={row.original.placedAt}>{formatDateTime(row.original.placedAt, locale, timeZone)}</time>,
       },
       {
         id: "sla",
         header: t("slaDue"),
-        cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.slaDueAt ?? undefined}>{formatDateTime(row.original.slaDueAt, locale, timeZone)}</time>,
+        cell: ({ row }) => <time className="whitespace-nowrap tabular-nums" dateTime={row.original.slaDueAt ?? undefined}>{formatDateTime(row.original.slaDueAt, locale, timeZone)}</time>,
       }
     );
     if (canFulfil) {

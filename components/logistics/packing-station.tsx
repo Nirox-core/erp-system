@@ -484,7 +484,7 @@ function PackOrder({ initial, onAnother, onPacked }: { initial: OrderPackingDeta
 
       {/* Not window.confirm: the Enter of the next scan would accept it. Here it presses Back. */}
       <Dialog open={ask !== null} onOpenChange={(open) => !open && setAsk(null)}>
-        <DialogContent className="space-y-4 p-5" onCloseAutoFocus={(e) => { e.preventDefault(); field.current?.focus(); }}>
+        <DialogContent data-density="touch" className="space-y-4 p-5" onCloseAutoFocus={(e) => { e.preventDefault(); field.current?.focus(); }}>
           <DialogTitle className="text-base font-semibold">{t("startOverConfirm")}</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">{t("startOverHint")}</DialogDescription>
           <div className="flex flex-wrap justify-end gap-2">
