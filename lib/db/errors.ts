@@ -22,6 +22,8 @@ export type AppErrorCode =
   | "insufficient_stock"
   | "idempotency_conflict"
   | "product_in_use"
+  | "item_type_locked"
+  | "item_type_not_allowed"
   | "transfer_closed"
   | "not_stockable"
   | "stock_count_state"
@@ -124,6 +126,8 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM020: "product_in_use",
   OM021: "transfer_closed",
   OM022: "not_stockable",
+  OM023: "item_type_locked",
+  OM024: "item_type_not_allowed",
   OM030: "channel_inactive",
   OM031: "listing_conflict",
   OM032: "channel_not_disconnected",

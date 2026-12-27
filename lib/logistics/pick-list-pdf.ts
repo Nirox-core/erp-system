@@ -9,7 +9,7 @@ const RIGHT = A4.w - 40;
 const BOTTOM = A4.h - 50;
 const COLS = { bin: LEFT + 4, sku: 100, barcode: 270, batch: 365, expiry: 455, qty: 535, tick: 545 } as const;
 
-export function renderCombinedPickList(list: Pick<CombinedPickList, "number" | "status" | "warehouseCode" | "warehouseName" | "createdAt" | "orders" | "lines" | "manualItems">): Uint8Array {
+export function renderCombinedPickList(list: Pick<CombinedPickList, "number" | "status" | "warehouseCode" | "warehouseName" | "createdAt" | "orders" | "lines" | "manualItems" | "associatedItems">): Uint8Array {
   const doc = new PdfDocument(`Pick list ${list.number}`);
   let page!: PdfPage;
   let y = 0;
@@ -94,6 +94,18 @@ export function renderCombinedPickList(list: Pick<CombinedPickList, "number" | "
     y += 14;
     for (const m of list.manualItems) {
       const text = wrapText(`${m.quantity} x ${m.name}${m.sku ? ` (${m.sku})` : ""} - order ${m.orderNumber}`, RIGHT - LEFT, 8);
+      room(text.length * 10 + 4);
+      text.forEach((v, i) => page.text(LEFT, y + i * 10, v, { size: 8 }));
+      y += text.length * 10 + 4;
+    }
+  }
+  if (list.associatedItems.length > 0) {
+    room(40);
+    y += 6;
+    page.text(LEFT, y, "Take along for packing (no scan needed)", { size: 10, font: "bold" });
+    y += 14;
+    for (const a of list.associatedItems) {
+      const text = wrapText(`${a.quantityNeeded} x ${a.name} (${a.sku})`, RIGHT - LEFT, 8);
       room(text.length * 10 + 4);
       text.forEach((v, i) => page.text(LEFT, y + i * 10, v, { size: 8 }));
       y += text.length * 10 + 4;

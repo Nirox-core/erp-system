@@ -43,8 +43,10 @@ import {
   stockLevelFiltersSchema,
   transferListFiltersSchema,
   type AlertListFilters,
+  type ItemKind,
   type LedgerFilters,
   type ProductListFilters,
+  type ProductPurpose,
   type StockLevelFilters,
   type TransferListFilters,
 } from "./schemas";
@@ -53,6 +55,7 @@ import { loadTaxCodes, UNKNOWN_TAX_CODE } from "@/lib/tax/codes";
 import { normalizeTaxCode, regimeUsesTaxCodes } from "@/lib/tax/engine";
 import { readTaxRates, type TaxCodeTable } from "@/lib/tax/rates";
 
+import { catalogRowType } from "./csv-import";
 import type { DimensionUnit, WeightUnit } from "./units";
 
 export class CatalogForbiddenError extends Error {
@@ -119,30 +122,35 @@ const AVAILABLE_EXPR = sql`(case when p.is_bundle then app.bundle_available_qty(
 function productSelect(costVisible: boolean): SQL {
   // cost_price is only reachable through app.product_costs() (role-checked in SQL; other roles get
   // no rows). Roles without catalog.view_cost never even call it.
-  // Bundles without their own cost_price use the derived sum(component cost x qty)
-  // (app.bundle_component_costs, admin / ops only); an explicit bundle cost wins.
+  // It answers the full cost of items and Products alike (app.product_full_costs is the one definition).
   const cost = costVisible ? sql`pc.cost_price::text` : sql`null::text`;
-  const componentCost = costVisible ? sql`bc.component_cost::text` : sql`null::text`;
-  const effective = sql`coalesce(pc.cost_price, bc.component_cost)`;
+  const purchaseCost = costVisible ? sql`pc.purchase_cost::text` : sql`null::text`;
+  const componentCost = costVisible ? sql`pc.component_cost::text` : sql`null::text`;
+  const extraCost = costVisible ? sql`pc.extra_cost::text` : sql`null::text`;
+  const extraCosts = costVisible ? sql`xc.lines` : sql`null::jsonb`;
   const margin = costVisible
-    ? sql`case when p.selling_price > 0 and ${effective} is not null
-            then round((p.selling_price - ${effective}) / p.selling_price * 100, 2)::text end`
+    ? sql`case when p.selling_price > 0 and pc.cost_price is not null
+            then round((p.selling_price - pc.cost_price) / p.selling_price * 100, 2)::text end`
     : sql`null::text`;
   const costJoin = costVisible
     ? sql`left join lateral app.product_costs(array[p.id]) pc on true
-          left join lateral app.bundle_component_costs(array[p.id]) bc on p.is_bundle`
+          left join lateral app.product_extra_cost_lines(array[p.id]) xc on true`
     : sql``;
   return sql`
     select
       p.id, p.sku, p.name, p.description, p.brand, p.category, p.barcode, p.barcode_type, p.uom,
       ${cost} as cost_price,
+      ${purchaseCost} as purchase_cost,
       ${componentCost} as component_cost,
+      ${extraCost} as extra_cost,
+      ${extraCosts} as extra_costs,
       ${margin} as margin_pct,
       p.mrp::text as mrp, p.selling_price::text as selling_price,
       p.weight_kg::text as weight_kg, p.length_cm::text as length_cm,
       p.width_cm::text as width_cm, p.height_cm::text as height_cm,
       p.hsn_sac, p.tax_code, p.tax_profile_id, p.reorder_point, p.variant_of, p.variant_attributes,
-      p.is_bundle, p.track_inventory, p.track_expiry, p.expiry_warning_days, p.replenishment_mode,
+      p.is_bundle, p.item_kind, p.is_sellable, p.is_transport_service, p.service_tax_mode,
+      p.track_inventory, p.track_expiry, p.expiry_warning_days, p.replenishment_mode,
       coalesce(s.expired, 0)::text as expired,
       ${AVAILABLE_EXPR}::text as available,
       coalesce(s.reserved, 0)::text as reserved,
@@ -165,6 +173,15 @@ function productSelect(costVisible: boolean): SQL {
   `;
 }
 
+/** Which products can be picked for a purpose; the database refuses the rest again on save. */
+const PURPOSE_WHERE: Record<ProductPurpose, SQL> = {
+  sell: sql`p.is_sellable`,
+  purchase: sql`not p.is_bundle and p.item_kind in ('goods', 'associated')`,
+  stock: sql`p.track_inventory`,
+  component: sql`not p.is_bundle and p.item_kind in ('goods', 'associated')`,
+  publish: sql`p.item_kind = 'goods'`,
+};
+
 function productWhere(f: ProductListFilters): SQL {
   const parts: SQL[] = [sql`p.deleted_at is null`];
   if (f.q) {
@@ -179,6 +196,10 @@ function productWhere(f: ProductListFilters): SQL {
   const hasChildren = sql`exists (
     select 1 from public.products c
     where c.tenant_id = p.tenant_id and c.variant_of = p.id and c.deleted_at is null)`;
+  if (f.section) parts.push(f.section === "products" ? sql`p.is_bundle` : sql`not p.is_bundle`);
+  // Products carry item_kind 'goods' too; a type names items only.
+  if (f.itemKind) parts.push(sql`not p.is_bundle and p.item_kind = ${f.itemKind}`);
+  if (f.purpose) parts.push(PURPOSE_WHERE[f.purpose]);
   if (f.kind === "bundle") parts.push(sql`p.is_bundle`);
   if (f.kind === "variant") parts.push(sql`p.variant_of is not null`);
   if (f.kind === "parent") parts.push(hasChildren);
@@ -236,14 +257,14 @@ export async function listProducts(input: Partial<Record<keyof ProductListFilter
   });
 }
 
-/** Scanner / quick lookup by exact barcode or SKU (live products only). */
-export async function findProductByCode(code: string): Promise<ProductDTO | null> {
+/** Scanner / quick lookup by exact barcode or SKU (live products only), among those the purpose allows. */
+export async function findProductByCode(code: string, purpose: ProductPurpose = "sell"): Promise<ProductDTO | null> {
   const value = code.trim();
   if (value.length === 0 || value.length > 128) return null;
   return withCatalogRead("catalog.view", async (tx, ctx) => {
     const rows = await tx.execute<ProductRow>(sql`
       ${productSelect(ctx.costVisible)}
-      where p.deleted_at is null and (p.barcode = ${value} or p.sku = ${value})
+      where p.deleted_at is null and ${PURPOSE_WHERE[purpose]} and (p.barcode = ${value} or p.sku = ${value})
       order by (p.barcode = ${value}) desc
       limit 1
     `);
@@ -373,16 +394,18 @@ export async function getProductDetail(productId: string): Promise<ProductDetail
           component_product_id: string;
           sku: string;
           name: string;
+          item_kind: ItemKind;
+          track_inventory: boolean;
           quantity: string;
           available: string;
         }>(sql`
-          select bi.component_product_id, c.sku, c.name, bi.quantity::text as quantity,
+          select bi.component_product_id, c.sku, c.name, c.item_kind, c.track_inventory, bi.quantity::text as quantity,
                  coalesce((select sum(app.stock_sellable(b.tenant_id, b.warehouse_id, b.product_id)) from public.stock_balances b
                            where b.tenant_id = c.tenant_id and b.product_id = c.id), 0)::text as available
           from public.product_bundle_items bi
           join public.products c on c.tenant_id = bi.tenant_id and c.id = bi.component_product_id
           where bi.bundle_product_id = ${id}
-          order by c.sku
+          order by (c.item_kind = 'associated'), c.sku
         `)
       : [];
 
@@ -421,6 +444,8 @@ export async function getProductDetail(productId: string): Promise<ProductDetail
         componentProductId: b.component_product_id,
         sku: b.sku,
         name: b.name,
+        itemKind: b.item_kind,
+        trackInventory: b.track_inventory,
         quantity: b.quantity,
         available: b.available,
       })),
@@ -911,10 +936,10 @@ export async function exportProductsCsv(
     const header = [
       "sku", "name", "barcode", "barcode_type", "uom", "brand", "category", "hsn_sac", "tax_code",
       "currency", "mrp", "selling_price",
-      ...(ctx.costVisible ? ["cost_price", "margin_pct"] : []),
+      ...(ctx.costVisible ? ["purchase_cost", "extra_cost", "cost_price", "margin_pct"] : []),
       "weight_kg", "length_cm", "width_cm", "height_cm", "reorder_point",
       "is_bundle", "parent_sku", "available", "reserved", "damaged", "in_transit",
-      "listed_on", "website_quantities", "stock_needs_attention", "expired", "track_expiry", "replenishment_mode",
+      "listed_on", "website_quantities", "stock_needs_attention", "expired", "track_expiry", "replenishment_mode", "type",
     ];
     const lines = [header.join(",")];
     for (const r of kept) {
@@ -923,12 +948,13 @@ export async function exportProductsCsv(
           textCell(r.sku), textCell(r.name), textCell(r.barcode), textCell(r.barcode_type), textCell(r.uom),
           textCell(r.brand), textCell(r.category), textCell(r.hsn_sac), textCell(r.tax_code),
           textCell(meta.currency), numericCell(r.mrp), numericCell(r.selling_price),
-          ...(ctx.costVisible ? [numericCell(r.cost_price), numericCell(r.margin_pct)] : []),
+          ...(ctx.costVisible ? [numericCell(r.purchase_cost), numericCell(r.extra_cost), numericCell(r.cost_price), numericCell(r.margin_pct)] : []),
           numericCell(r.weight_kg), numericCell(r.length_cm), numericCell(r.width_cm), numericCell(r.height_cm),
           numericCell(r.reorder_point ?? 0), r.is_bundle ? "true" : "false", textCell(r.parent_sku),
           numericCell(r.available), numericCell(r.reserved), numericCell(r.damaged), numericCell(r.in_transit),
           textCell(r.listed_on), textCell(r.website_quantities), r.stock_attention ? "true" : "false",
           numericCell(r.expired), r.track_expiry ? "true" : "false", textCell(r.replenishment_mode),
+          catalogRowType(r.is_bundle, r.item_kind),
         ].join(",")
       );
     }
@@ -944,7 +970,7 @@ export async function exportProductsCsv(
         row_cap: CATALOG_EXPORT_ROW_CAP,
         truncated,
         cost_included: ctx.costVisible,
-        filters: { q: f.q ?? null, category: f.category ?? null, brand: f.brand ?? null, kind: f.kind, tax: f.tax ?? null, store: f.store ?? null, listing: f.listing ?? null, stock_attention: f.stockAttention, low_stock_only: f.lowStockOnly },
+        filters: { q: f.q ?? null, category: f.category ?? null, brand: f.brand ?? null, kind: f.kind, section: f.section ?? null, item_kind: f.itemKind ?? null, tax: f.tax ?? null, store: f.store ?? null, listing: f.listing ?? null, stock_attention: f.stockAttention, low_stock_only: f.lowStockOnly },
       },
     });
     return { csv: lines.join("\r\n") + "\r\n", rowCount: kept.length, truncated };

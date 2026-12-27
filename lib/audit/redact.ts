@@ -53,8 +53,9 @@ export function changedAuditFields(
 
 /** snake_case, so costPrice and cost_price are the same name. */
 const snake = (key: string) => key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
-// cost_price, unit_cost, margin_pct, freight_charge ... margin_status only says whether an approval is needed.
-const COST_FIELD = /(^|_)(costs?|margins?|cogs|profit|freight)(_(?!status$)|$)/;
+// cost_price, purchase_cost, extra_costs, cost_breakdown, unit_cost, margin_pct, freight_charge ... margin_status only says whether
+// an approval is needed.
+const COST_FIELD = /(^|_)(costs?|purchase_costs?|extra_costs?|cost_breakdown|margins?|cogs|profit|freight)(_(?!status$)|$)/;
 // Order and document money, for readers without orders.view_money. Catalog prices (mrp, selling_price) are not order money.
 const MONEY_FIELD = /(^|_)(totals?|subtotal|amounts?|balance_due|unit_price|line_price|discount|refund)(_|$)/;
 

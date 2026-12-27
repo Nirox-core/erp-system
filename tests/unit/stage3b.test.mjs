@@ -220,7 +220,9 @@ describe("combined pick list", () => {
 
   it("prints every line on as many pages as needed, without money", () => {
     const lines = combinePickRows(Array.from({ length: 120 }, (_, i) => pick({ productId: `p${i}`, sku: `SKU-${String(i).padStart(3, "0")}`, name: "A long product name that wraps over more than one line", expired: i === 5, orderNumber: `SO-${i}` })));
-    const pdf = Buffer.from(renderCombinedPickList({ number: "PL-0001", status: "open", warehouseCode: "W1", warehouseName: "Main", createdAt: "2026-12-26T00:00:00Z", orders: [{ orderId: "o", orderNumber: "SO-1", channel: "manual", status: "confirmed", excluded: false }], lines, manualItems: [{ orderId: "o", orderNumber: "SO-1", name: "Custom", sku: null, quantity: "1" }] })).toString("latin1");
+    const pdf = Buffer.from(renderCombinedPickList({ number: "PL-0001", status: "open", warehouseCode: "W1", warehouseName: "Main", createdAt: "2026-12-26T00:00:00Z", orders: [{ orderId: "o", orderNumber: "SO-1", channel: "manual", status: "confirmed", excluded: false }], lines, manualItems: [{ orderId: "o", orderNumber: "SO-1", name: "Custom", sku: null, quantity: "1" }], associatedItems: [{ productId: "b", sku: "BOX-1", name: "Gift box", uom: "ea", quantityNeeded: "2" }] })).toString("latin1");
+    assert.match(pdf, /Take along for packing/);
+    assert.match(pdf, /2 x Gift box/);
     assert.ok(pdf.startsWith("%PDF-") && /Page 3/.test(pdf) && pdf.includes("SKU-119") && pdf.includes("EXPIRED BATCH"));
     assert.ok(!/\b(price|cost|total|INR|Rs)\b/i.test(pdf.replace(/\/\w+/g, "")), "no money word");
   });

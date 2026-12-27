@@ -11,7 +11,7 @@ import { withOrdersRead } from "@/lib/orders/queries";
 import type { Paged } from "./dto";
 import type { PackingItem } from "./packing-scan";
 import { combinePickRows, type PickListStatus, type PickRow } from "./pick-list-core";
-import type { CombinedPickList, ManualItem, OrderPackingDetail, PackingLookup, PickListItem, PickListOrder, PickListProblem, ReadyOrder } from "./pick-pack-dto";
+import type { AssociatedItem, CombinedPickList, ManualItem, OrderPackingDetail, PackingLookup, PickListItem, PickListOrder, PickListProblem, ReadyOrder } from "./pick-pack-dto";
 import { packingLookupSchema, PICK_LIST_MAX_ORDERS, pickListFiltersSchema } from "./pick-pack-schemas";
 
 /**
@@ -69,6 +69,16 @@ export async function listPickLists(input: z.input<typeof pickListFiltersSchema>
   });
 }
 
+/** Read off the snapshot taken with the order, so a later recipe change does not alter it. */
+async function loadAssociatedItems(tx: DbTx, orderIds: readonly string[]): Promise<AssociatedItem[]> {
+  const rows = await tx.execute<{ product_id: string; sku: string; name: string; uom: string; quantity: string }>(sql`
+    select a.product_id, p.sku, p.name, p.uom, sum(a.quantity_needed)::text as quantity
+    from public.order_associated_items a join public.products p on p.tenant_id = a.tenant_id and p.id = a.product_id
+    where a.tenant_id = app.current_tenant_id() and a.order_id in (select x::uuid from jsonb_array_elements_text(${JSON.stringify(orderIds)}::jsonb) x)
+    group by a.product_id, p.sku, p.name, p.uom order by p.sku`);
+  return rows.map((r) => ({ productId: r.product_id, sku: r.sku, name: r.name, uom: r.uom, quantityNeeded: plain(r.quantity) }));
+}
+
 /** For a transaction that already checked orders.fulfil (the PDF route). */
 export async function loadCombinedPickList(tx: DbTx, pickListId: string): Promise<CombinedPickList | null> {
   const [head] = await tx.execute<HeadRow>(sql`
@@ -113,6 +123,7 @@ export async function loadCombinedPickList(tx: DbTx, pickListId: string): Promis
     orders,
     lines,
     manualItems: manual.map((m): ManualItem => ({ orderId: m.order_id, orderNumber: m.number, name: m.name, sku: m.sku, quantity: plain(m.quantity) })),
+    associatedItems: await loadAssociatedItems(tx, orders.filter((o) => !o.excluded).map((o) => o.orderId)),
     hasExpiredBatches: lines.some((l) => l.reservedBatchExpired),
   };
 }
@@ -211,6 +222,7 @@ async function loadPackingDetail(tx: DbTx, orderId: string): Promise<OrderPackin
     channel: o.channel,
     requiredItems,
     manualItems: manual.map((m) => ({ name: m.name, sku: m.sku, quantity: plain(m.quantity) })),
+    associatedItems: await loadAssociatedItems(tx, [o.id]),
     blocked,
     verifiedAt: o.verified && o.packed_at !== null ? toIso(o.packed_at) : null,
   };

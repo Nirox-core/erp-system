@@ -8,7 +8,8 @@ import type { AuditActor } from "../audit/actor.ts";
 import type { DbTimestamp } from "../db/timestamps.ts";
 import { toIso } from "../db/timestamps.ts";
 import type { BarcodeType } from "./barcode";
-import type { LedgerMovementType, ReplenishmentMode } from "./schemas.ts";
+import type { ExtraCostLine } from "./cost-math.ts";
+import type { ItemKind, LedgerMovementType, ReplenishmentMode, ServiceTaxMode } from "./schemas.ts";
 import type { DimensionUnit, WeightUnit } from "./units";
 
 export type StockTotals = {
@@ -43,7 +44,13 @@ type ProductCommon = {
   reorderPoint: number;
   variantOf: string | null;
   variantAttributes: Record<string, string>;
+  /** true = a Product (put together from items); false = an item, typed by itemKind. */
   isBundle: boolean;
+  itemKind: ItemKind;
+  /** false for associated items: never on orders, quotes, POS, price lists or marketplaces. */
+  isSellable: boolean;
+  isTransportService: boolean;
+  serviceTaxMode: ServiceTaxMode;
   trackInventory: boolean;
   /** Stock is kept in batches with an expiry date. Fixed while any stock is on hand. */
   trackExpiry: boolean;
@@ -59,18 +66,27 @@ type ProductCommon = {
 
 export type ProductStaffDTO = ProductCommon & {
   costVisible: true;
+  /** Items only: what it costs to buy. The editable figure. */
+  purchaseCost: string | null;
+  extraCosts: ExtraCostLine[];
+  /** All extra lines together; null when the base cost is unknown. */
+  extraCost: string | null;
+  /** Calculated full cost: purchase cost (Products: componentCost) + extraCost. Never typed in. */
   costPrice: string | null;
-  /** Bundles only: sum(component cost x qty); null when a component has no cost. */
+  /** Products only: sum(full cost of each component x qty); null when a component has no cost. */
   componentCost: string | null;
-  /** costPrice ?? componentCost: the cost used for marginPct. */
+  /** Same as costPrice; kept for the current product drawer. */
   effectiveCost: string | null;
-  /** (selling - effectiveCost) / selling * 100, 2 dp; null when either price is missing. */
+  /** (selling - costPrice) / selling * 100, 2 dp; null when either price is missing. */
   marginPct: string | null;
 };
 
 export type ProductRestrictedDTO = ProductCommon & { costVisible: false };
 
 export type ProductDTO = ProductStaffDTO | ProductRestrictedDTO;
+
+/** Lines that prefill a new item or Product. updatedAt goes back with the save; null = none saved yet. */
+export type DefaultExtraCostsDTO = { lines: ExtraCostLine[]; updatedAt: string | null };
 
 export type CatalogMeta = {
   /** Tenant base currency (ISO 4217) for all prices; never assumed. */
@@ -103,6 +119,9 @@ export type BundleComponentDTO = {
   componentProductId: string;
   sku: string;
   name: string;
+  /** goods (sold inside the Product) or associated (box, tape). */
+  itemKind: ItemKind;
+  trackInventory: boolean;
   quantity: string;
   available: string;
 };
@@ -286,7 +305,10 @@ export type ProductRow = {
   barcode_type: string | null;
   uom: string;
   cost_price: string | null;
+  purchase_cost: string | null;
   component_cost: string | null;
+  extra_cost: string | null;
+  extra_costs: ExtraCostLine[] | null;
   margin_pct: string | null;
   mrp: string | null;
   selling_price: string | null;
@@ -301,6 +323,10 @@ export type ProductRow = {
   variant_of: string | null;
   variant_attributes: Record<string, unknown> | null;
   is_bundle: boolean;
+  item_kind: ItemKind;
+  is_sellable: boolean;
+  is_transport_service: boolean;
+  service_tax_mode: ServiceTaxMode;
   track_inventory: boolean;
   track_expiry: boolean;
   expiry_warning_days: number;
@@ -357,6 +383,10 @@ export function toProductDTO(row: ProductRow, costVisible: boolean): ProductDTO 
     variantOf: row.variant_of,
     variantAttributes: stringRecord(row.variant_attributes),
     isBundle: row.is_bundle,
+    itemKind: row.item_kind,
+    isSellable: row.is_sellable,
+    isTransportService: row.is_transport_service,
+    serviceTaxMode: row.service_tax_mode,
     trackInventory: row.track_inventory,
     trackExpiry: row.track_expiry,
     expiryWarningDays: Number(row.expiry_warning_days),
@@ -376,9 +406,12 @@ export function toProductDTO(row: ProductRow, costVisible: boolean): ProductDTO 
   return {
     ...common,
     costVisible: true,
+    purchaseCost: row.purchase_cost,
+    extraCosts: (row.extra_costs ?? []).map((l) => ({ label: l.label, basis: l.basis, value: l.value, sortOrder: l.sortOrder })),
+    extraCost: row.extra_cost,
     costPrice: row.cost_price,
     componentCost: row.component_cost,
-    effectiveCost: row.cost_price ?? row.component_cost,
+    effectiveCost: row.cost_price,
     marginPct: row.margin_pct,
   };
 }

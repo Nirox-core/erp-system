@@ -48,8 +48,15 @@ export const products = pgTable("products", {
   variantOf: uuid("variant_of"),
   variantAttributes: jsonb("variant_attributes").notNull(),
   isBundle: boolean("is_bundle").notNull(),
+  itemKind: text("item_kind").notNull(),
+  isSellable: boolean("is_sellable").notNull(),
+  isTransportService: boolean("is_transport_service").notNull(),
+  serviceTaxMode: text("service_tax_mode").notNull(),
   trackInventory: boolean("track_inventory").notNull(),
   uom: text("uom").notNull(),
+  /** What it costs to buy; not column-readable by app_runtime (app.product_costs). */
+  purchaseCost: numeric("purchase_cost", { precision: 14, scale: 4 }),
+  /** Calculated: purchase cost plus extras. */
   costPrice: numeric("cost_price", { precision: 14, scale: 4 }),
   mrp: numeric("mrp", { precision: 14, scale: 4 }),
   sellingPrice: numeric("selling_price", { precision: 14, scale: 4 }),

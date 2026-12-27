@@ -21,6 +21,8 @@ import {
   binCreateSchema,
   binUpdateSchema,
   bundleItemsSchema,
+  defaultExtraCostsSchema,
+  PRODUCT_PURPOSES,
   productCreateSchema,
   productDeleteSchema,
   productImageOrderSchema,
@@ -29,6 +31,9 @@ import {
   productUpdateSchema,
   warehouseCreateSchema,
   warehouseUpdateSchema,
+  type DefaultExtraCostsInput,
+  type ItemKind,
+  type ServiceTaxMode,
 } from "@/lib/catalog/schemas";
 import { CatalogForbiddenError, findProductByCode, listAvailabilityAt, listProducts } from "@/lib/catalog/queries";
 import {
@@ -42,7 +47,8 @@ import {
   type CatalogImportRowResult,
   type CatalogImportRowWarningCode,
 } from "@/lib/catalog/csv-import";
-import type { ProductDTO } from "@/lib/catalog/dto";
+import type { ExtraCostLine } from "@/lib/catalog/cost-math";
+import type { DefaultExtraCostsDTO, ProductDTO } from "@/lib/catalog/dto";
 import { PRODUCT_IMAGE_MAX_BYTES, PRODUCT_IMAGE_MAX_COUNT } from "@/lib/catalog/images";
 import { toCm, toKg } from "@/lib/catalog/units";
 import { withTenant, type DbTx } from "@/lib/db";
@@ -64,6 +70,8 @@ type ProductColumns = {
   barcode_type: string | null;
   uom: string;
   cost_price: string | null;
+  purchase_cost: string | null;
+  extra_costs: ExtraCostLine[];
   mrp: string | null;
   selling_price: string | null;
   weight_kg: string | null;
@@ -80,8 +88,13 @@ type ProductColumns = {
   track_expiry: boolean;
   expiry_warning_days: number;
   replenishment_mode: string;
+  item_kind: ItemKind;
+  is_transport_service: boolean;
+  service_tax_mode: ServiceTaxMode;
 };
-type StockingColumns = "track_expiry" | "expiry_warning_days" | "replenishment_mode";
+/** Columns whose new value can depend on the saved row, or is calculated (cost_price). */
+type ResolvedColumns =
+  | "track_expiry" | "expiry_warning_days" | "replenishment_mode" | "item_kind" | "is_transport_service" | "service_tax_mode" | "cost_price" | "extra_costs";
 
 type ProductFieldsInput = z.infer<typeof productUpdateSchema>;
 
@@ -89,7 +102,9 @@ const sameTaxCode = (a: string | null, b: string | null): boolean =>
   a === b || (a !== null && b !== null && normalizeTaxCode(a) === normalizeTaxCode(b));
 
 /** Validated input -> DB columns (weights / dimensions converted to canonical kg / cm). */
-function toColumns(v: Omit<ProductFieldsInput, "productId" | "expectedUpdatedAt" | "trackExpiry" | "expiryWarningDays" | "replenishmentMode">): Omit<ProductColumns, StockingColumns> {
+function toColumns(
+  v: Omit<ProductFieldsInput, "productId" | "expectedUpdatedAt" | "trackExpiry" | "expiryWarningDays" | "replenishmentMode" | "itemKind" | "isTransportService" | "serviceTaxMode" | "extraCosts">
+): Omit<ProductColumns, ResolvedColumns> {
   return {
     sku: v.sku,
     name: v.name,
@@ -99,7 +114,7 @@ function toColumns(v: Omit<ProductFieldsInput, "productId" | "expectedUpdatedAt"
     barcode: v.barcode,
     barcode_type: v.barcode ? v.barcodeType : null,
     uom: v.uom,
-    cost_price: v.costPrice,
+    purchase_cost: v.purchaseCost === undefined ? v.costPrice : v.purchaseCost,
     mrp: v.mrp,
     selling_price: v.sellingPrice,
     weight_kg: v.weight === null ? null : toKg(v.weight, v.weightUnit),
@@ -117,10 +132,10 @@ function toColumns(v: Omit<ProductFieldsInput, "productId" | "expectedUpdatedAt"
 }
 
 const COLUMN_KEYS = [
-  "sku", "name", "description", "brand", "category", "barcode", "barcode_type", "uom", "cost_price",
+  "sku", "name", "description", "brand", "category", "barcode", "barcode_type", "uom", "purchase_cost", "extra_costs", "cost_price",
   "mrp", "selling_price", "weight_kg", "length_cm", "width_cm", "height_cm", "hsn_sac", "tax_code",
   "tax_profile_id", "reorder_point", "variant_of", "variant_attributes", "track_inventory",
-  "track_expiry", "expiry_warning_days", "replenishment_mode",
+  "track_expiry", "expiry_warning_days", "replenishment_mode", "item_kind", "is_transport_service", "service_tax_mode",
 ] as const satisfies readonly (keyof ProductColumns)[];
 
 /** Audit snapshot with an explicit column list (lock metadata like updated_at is excluded). */
@@ -130,15 +145,18 @@ function pickColumns(row: ProductColumns): Record<string, unknown> {
   return out;
 }
 
-// cost_price is not column-readable by app_runtime (Phase 5A boundary); catalog writers read it
-// through app.product_costs(), which answers only tenant_admin / operations_manager.
+// No cost is column-readable by app_runtime (Phase 5A boundary); catalog writers read them
+// through app.product_costs() and app.product_extra_cost_lines(), which answer only tenant_admin / operations_manager.
 const PRODUCT_COLUMNS_SQL = sql`
   sku, name, description, brand, category, barcode, barcode_type, uom,
   (select pc.cost_price::text from app.product_costs(array[id]) pc) as cost_price,
+  (select pc.purchase_cost::text from app.product_costs(array[id]) pc) as purchase_cost,
+  coalesce((select x.lines from app.product_extra_cost_lines(array[id]) x), '[]'::jsonb) as extra_costs,
   mrp::text as mrp, selling_price::text as selling_price,
   weight_kg::text as weight_kg, length_cm::text as length_cm, width_cm::text as width_cm,
   height_cm::text as height_cm, hsn_sac, tax_code, tax_profile_id, reorder_point, variant_of,
-  variant_attributes, track_inventory, track_expiry, expiry_warning_days, replenishment_mode
+  variant_attributes, track_inventory, track_expiry, expiry_warning_days, replenishment_mode,
+  item_kind, is_transport_service, service_tax_mode
 `;
 
 function revalidateCatalog(): void {
@@ -158,12 +176,7 @@ export async function createProductAction(
   const parsed = productCreateSchema.safeParse(input);
   if (!parsed.success) return invalidInput(parsed.error);
   const v = parsed.data;
-  const c: ProductColumns = {
-    ...toColumns(v),
-    track_expiry: v.trackExpiry,
-    expiry_warning_days: v.expiryWarningDays,
-    replenishment_mode: v.replenishmentMode,
-  };
+  const c = toColumns(v);
 
   let productId: string;
   try {
@@ -174,17 +187,19 @@ export async function createProductAction(
       const rows = await tx.execute<{ id: string }>(sql`
         insert into public.products (
           tenant_id, sku, name, description, brand, category, barcode, barcode_type, uom,
-          cost_price, mrp, selling_price, weight_kg, length_cm, width_cm, height_cm,
+          purchase_cost, mrp, selling_price, weight_kg, length_cm, width_cm, height_cm,
           hsn_sac, tax_code, tax_profile_id, reorder_point, variant_of, variant_attributes,
-          is_bundle, track_inventory, track_expiry, expiry_warning_days, replenishment_mode
+          is_bundle, item_kind, is_sellable, is_transport_service, service_tax_mode,
+          track_inventory, track_expiry, expiry_warning_days, replenishment_mode
         ) values (
           app.current_tenant_id(), ${c.sku}, ${c.name}, ${c.description}, ${c.brand}, ${c.category},
           ${c.barcode}, ${c.barcode_type}, ${c.uom},
-          ${c.cost_price}::numeric, ${c.mrp}::numeric, ${c.selling_price}::numeric,
+          ${v.isBundle ? null : c.purchase_cost}::numeric, ${c.mrp}::numeric, ${c.selling_price}::numeric,
           ${c.weight_kg}::numeric, ${c.length_cm}::numeric, ${c.width_cm}::numeric, ${c.height_cm}::numeric,
           ${c.hsn_sac}, ${c.tax_code}, ${c.tax_profile_id}::uuid, ${c.reorder_point}, ${c.variant_of}::uuid,
-          ${JSON.stringify(c.variant_attributes)}::jsonb, ${v.isBundle}, ${c.track_inventory},
-          ${c.track_expiry}, ${c.expiry_warning_days}, ${c.replenishment_mode}
+          ${JSON.stringify(c.variant_attributes)}::jsonb, ${v.isBundle},
+          ${v.itemKind}, ${v.itemKind !== "associated"}, ${v.isTransportService}, ${v.serviceTaxMode},
+          ${c.track_inventory}, ${v.trackExpiry}, ${v.expiryWarningDays}, ${v.replenishmentMode}
         )
         returning id
       `);
@@ -196,12 +211,17 @@ export async function createProductAction(
           values (app.current_tenant_id(), ${id}::uuid, ${item.componentProductId}::uuid, ${item.quantity}::numeric)
         `);
       }
+      if (v.isBundle) await checkRecipe(tx);
+      if (v.extraCosts.length > 0) await saveExtraCosts(tx, id, v.extraCosts);
+      // Read back: the database works out the full cost.
+      const created = await lockLiveProduct(tx, id);
+      if (!created) throwNotFound();
       await logAction(tx, {
         action: AUDIT_ACTIONS.catalogProductCreated,
         entityType: "product",
         entityId: id,
         summary: `Product created: ${c.sku}`,
-        after: { ...c, is_bundle: v.isBundle, bundle_items: v.bundleItems },
+        after: { ...pickColumns(created), is_bundle: v.isBundle, bundle_items: v.bundleItems },
       });
       return id;
     });
@@ -210,6 +230,36 @@ export async function createProductAction(
   }
   revalidateCatalog();
   return { ok: true, data: { productId } };
+}
+
+/** The "at least one selling item" rule waits for the end of the transaction; run it now, so a refusal is a typed error. */
+async function checkRecipe(tx: DbTx): Promise<void> {
+  await tx.execute(sql`set constraints public.product_bundle_items_selling_item immediate`);
+}
+
+/** Replaces every extra cost line; the database recalculates cost_price in the same transaction. */
+async function saveExtraCosts(tx: DbTx, productId: string, lines: readonly ExtraCostLine[]): Promise<void> {
+  await tx.execute(sql`select app.rpc_product_extra_costs_set(${productId}::uuid, ${JSON.stringify(lines)}::jsonb)`);
+}
+
+/** Type columns after an edit: what the form leaves out stays, and service settings go when the item is no longer a service. */
+function resolveItemType(
+  v: Pick<ProductFieldsInput, "itemKind" | "isTransportService" | "serviceTaxMode" | "purchaseCost">,
+  before: Pick<ProductColumns, "item_kind" | "is_transport_service" | "service_tax_mode"> & { is_bundle: boolean }
+): Pick<ProductColumns, "item_kind" | "is_transport_service" | "service_tax_mode"> {
+  const kind = v.itemKind ?? before.item_kind;
+  const service = kind === "service";
+  if ((before.is_bundle && kind !== "goods") || (!service && (v.isTransportService || v.serviceTaxMode === "same_as_goods"))) {
+    throw Object.assign(new Error("Item type does not allow this"), { code: "22023", detail: "item_kind" });
+  }
+  if (before.is_bundle && v.purchaseCost) {
+    throw Object.assign(new Error("The cost of a Product is calculated"), { code: "22023", detail: "purchase_cost" });
+  }
+  return {
+    item_kind: kind,
+    is_transport_service: service && (v.isTransportService ?? before.is_transport_service),
+    service_tax_mode: service ? v.serviceTaxMode ?? before.service_tax_mode : "standard",
+  };
 }
 
 async function lockLiveProduct(tx: DbTx, productId: string): Promise<(ProductColumns & { updated_at: string; is_bundle: boolean }) | null> {
@@ -252,22 +302,27 @@ export async function updateProductAction(
         c.tax_code = findTaxCode(c.tax_code);
         if (c.tax_code === null) throw new UnknownTaxCodeError();
       }
+      const type = resolveItemType(v, before);
+      const service = type.item_kind === "service";
       await tx.execute(sql`
         update public.products set
           sku = ${c.sku}, name = ${c.name}, description = ${c.description}, brand = ${c.brand},
           category = ${c.category}, barcode = ${c.barcode}, barcode_type = ${c.barcode_type}, uom = ${c.uom},
-          cost_price = ${c.cost_price}::numeric, mrp = ${c.mrp}::numeric, selling_price = ${c.selling_price}::numeric,
+          purchase_cost = ${before.is_bundle ? null : c.purchase_cost}::numeric, mrp = ${c.mrp}::numeric, selling_price = ${c.selling_price}::numeric,
           weight_kg = ${c.weight_kg}::numeric, length_cm = ${c.length_cm}::numeric,
           width_cm = ${c.width_cm}::numeric, height_cm = ${c.height_cm}::numeric,
           hsn_sac = ${c.hsn_sac}, tax_code = ${c.tax_code}, tax_profile_id = ${c.tax_profile_id}::uuid,
           reorder_point = ${c.reorder_point}, variant_of = ${c.variant_of}::uuid,
           variant_attributes = ${JSON.stringify(c.variant_attributes)}::jsonb,
-          track_inventory = ${c.track_inventory},
-          track_expiry = ${v.trackExpiry ?? before.track_expiry},
+          item_kind = ${type.item_kind}, is_sellable = ${type.item_kind !== "associated"},
+          is_transport_service = ${type.is_transport_service}, service_tax_mode = ${type.service_tax_mode},
+          track_inventory = ${c.track_inventory && !service},
+          track_expiry = ${service ? false : v.trackExpiry ?? before.track_expiry},
           expiry_warning_days = ${v.expiryWarningDays ?? before.expiry_warning_days},
           replenishment_mode = ${v.replenishmentMode ?? before.replenishment_mode}
         where id = ${v.productId}::uuid and deleted_at is null
       `);
+      if (v.extraCosts) await saveExtraCosts(tx, v.productId, v.extraCosts);
       const rows = await tx.execute<ProductColumns & { updated_at: DbTimestamp }>(sql`
         select ${PRODUCT_COLUMNS_SQL}, updated_at from public.products where id = ${v.productId}::uuid
       `);
@@ -379,6 +434,62 @@ export async function deleteProductAction(input: z.input<typeof productDeleteSch
   return { ok: true };
 }
 
+/**
+ * Extra cost lines offered on every new item and Product (admins and operations managers). They prefill the form only:
+ * changing them never touches the cost of an existing product.
+ */
+export async function getTenantDefaultExtraCosts(): Promise<ActionResultWith<DefaultExtraCostsDTO>> {
+  const guard = await guardTenantAction("catalog.manage", "catalog.default_extra_costs.view");
+  if (!guard.ok) return guard.failure;
+  try {
+    return { ok: true, data: await withTenant(readDefaultExtraCosts) };
+  } catch (err) {
+    return catalogFailure(err, "catalog-default-extra-costs-read");
+  }
+}
+
+async function readDefaultExtraCosts(tx: DbTx): Promise<DefaultExtraCostsDTO> {
+  const rows = await tx.execute<{ r: DefaultExtraCostsDTO }>(sql`select app.tenant_default_extra_cost_lines() as r`);
+  if (!rows[0]?.r) throw new Error("Default extra costs returned no row");
+  return rows[0].r;
+}
+
+export async function saveTenantDefaultExtraCostsAction(
+  lines: DefaultExtraCostsInput["lines"],
+  expectedUpdatedAt: DefaultExtraCostsInput["expectedUpdatedAt"]
+): Promise<ActionResultWith<DefaultExtraCostsDTO>> {
+  const guard = await guardTenantAction("catalog.manage", "catalog.default_extra_costs.update");
+  if (!guard.ok) return guard.failure;
+  const parsed = defaultExtraCostsSchema.safeParse({ lines, expectedUpdatedAt });
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+
+  let saved: DefaultExtraCostsDTO;
+  try {
+    saved = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, CATALOG_WRITERS);
+      const before = await readDefaultExtraCosts(tx);
+      // Refuses a stale list (OM041) under a lock, so `before` is what this save replaces.
+      const rows = await tx.execute<{ r: DefaultExtraCostsDTO }>(sql`
+        select app.rpc_tenant_default_extra_costs_set(${JSON.stringify(v.lines)}::jsonb, ${v.expectedUpdatedAt}::timestamptz) as r
+      `);
+      if (!rows[0]?.r) throw new Error("Default extra costs save returned no row");
+      await logAction(tx, {
+        action: AUDIT_ACTIONS.catalogDefaultExtraCostsUpdated,
+        entityType: "tenant",
+        summary: `Default extra costs updated: ${v.lines.length} line(s)`,
+        before: { extra_costs: before.lines },
+        after: { extra_costs: rows[0].r.lines },
+      });
+      return rows[0].r;
+    });
+  } catch (err) {
+    return catalogFailure(err, "catalog-default-extra-costs-update");
+  }
+  revalidateCatalog();
+  return { ok: true, data: saved };
+}
+
 export async function setBundleItemsAction(input: z.input<typeof bundleItemsSchema>): Promise<ActionResult> {
   const guard = await guardTenantAction("catalog.manage", "catalog.bundle.update");
   if (!guard.ok) return guard.failure;
@@ -405,6 +516,7 @@ export async function setBundleItemsAction(input: z.input<typeof bundleItemsSche
                   ${item.quantity}::numeric)
         `);
       }
+      await checkRecipe(tx);
       await logAction(tx, {
         action: AUDIT_ACTIONS.catalogBundleUpdated,
         entityType: "product",
@@ -773,6 +885,10 @@ export type ProductSearchHit = {
   available: string;
   uom: string;
   isBundle: boolean;
+  itemKind: ItemKind;
+  isTransportService: boolean;
+  /** false: nothing is counted, so `available` says nothing (services, uncounted boxes). Products are counted by component. */
+  trackInventory: boolean;
   /** Stock forms ask for a batch when this product comes in or is counted. */
   trackExpiry: boolean;
 };
@@ -783,6 +899,8 @@ const productSearchSchema = z.object({
     (value) => (value === "" || value === undefined ? undefined : value),
     z.guid().optional()
   ),
+  /** Which item types fit where the product is used; selling places by default. */
+  purpose: z.enum(PRODUCT_PURPOSES).default("sell"),
 });
 
 function toSearchHit(product: ProductDTO, currency: string | null, available?: string): ProductSearchHit {
@@ -796,6 +914,9 @@ function toSearchHit(product: ProductDTO, currency: string | null, available?: s
     available: available ?? product.stock.available,
     uom: product.uom,
     isBundle: product.isBundle,
+    itemKind: product.itemKind,
+    isTransportService: product.isTransportService,
+    trackInventory: product.trackInventory,
     trackExpiry: product.trackExpiry,
   };
 }
@@ -815,7 +936,7 @@ export async function searchProductsAction(
   const parsed = productSearchSchema.safeParse(input);
   if (!parsed.success) return invalidInput(parsed.error);
   try {
-    const list = await listProducts({ q: parsed.data.q, page: 1, pageSize: 20 });
+    const list = await listProducts({ q: parsed.data.q, purpose: parsed.data.purpose, page: 1, pageSize: 20 });
     const stock = await availabilityFor(
       parsed.data.warehouseId,
       list.rows.map((row) => row.id)
@@ -837,6 +958,8 @@ const lookupSchema = z.object({
     (value) => (value === "" || value === undefined ? undefined : value),
     z.guid().optional()
   ),
+  /** Which item types fit where the product is used; selling places by default. */
+  purpose: z.enum(PRODUCT_PURPOSES).default("sell"),
 });
 
 /** Exact barcode or SKU lookup for the POS scanner and order lines. */
@@ -848,7 +971,7 @@ export async function lookupProductAction(
   const parsed = lookupSchema.safeParse(input);
   if (!parsed.success) return invalidInput(parsed.error);
   try {
-    const product = await findProductByCode(parsed.data.code);
+    const product = await findProductByCode(parsed.data.code, parsed.data.purpose);
     if (!product) return { ok: true, data: null };
     const stock = await availabilityFor(parsed.data.warehouseId, [product.id]);
     const meta = await listProducts({ q: product.sku, page: 1, pageSize: 1 });

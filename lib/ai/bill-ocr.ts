@@ -78,8 +78,8 @@ export async function extractBill(
     const tenantRow = await loadTenantAi(tx);
     const sampleRows = tenantRow.sandboxMode || process.env.AI_PROVIDER === "sandbox" || process.env.AI_LIGHT_PROVIDER === "sandbox"
       ? await tx.execute<{ sku: string; name: string; hsn_sac: string | null; cost: string | null }>(sql`
-          with p as (select id, sku, name, hsn_sac from public.products where deleted_at is null and not is_bundle order by sku limit 20)
-          select p.sku, p.name, p.hsn_sac, c.cost_price::text as cost from p left join app.product_costs(array(select id from p)) c on c.product_id = p.id order by p.sku`)
+          with p as (select id, sku, name, hsn_sac from public.products where deleted_at is null and not is_bundle and item_kind <> 'service' order by sku limit 20)
+          select p.sku, p.name, p.hsn_sac, c.purchase_cost::text as cost from p left join app.product_costs(array(select id from p)) c on c.product_id = p.id order by p.sku`)
       : [];
     return { tenant: tenantRow, suppliers: [...(await loadSuppliers(tx))], samples: [...sampleRows] };
   });
@@ -106,8 +106,8 @@ export async function extractBill(
 
     return withSessionTenant(session, async (tx) => {
       const products = await tx.execute<{ id: string; sku: string; name: string; barcode: string | null; is_bundle: boolean; cost: string | null }>(sql`
-        with p as (select id, sku, name, barcode, is_bundle from public.products where deleted_at is null order by updated_at desc, id limit ${MAX_PRODUCTS})
-        select p.*, c.cost_price::text as cost from p left join app.product_costs(array(select id from p)) c on c.product_id = p.id`);
+        with p as (select id, sku, name, barcode, is_bundle from public.products where deleted_at is null and item_kind <> 'service' order by updated_at desc, id limit ${MAX_PRODUCTS})
+        select p.*, c.purchase_cost::text as cost from p left join app.product_costs(array(select id from p)) c on c.product_id = p.id`);
       const links = supplier
         ? await tx.execute<{ product_id: string; supplier_sku: string | null; default_price: string | null }>(sql`
             select product_id, supplier_sku, default_price::text as default_price from public.supplier_products where supplier_id = ${supplier.id}::uuid`)

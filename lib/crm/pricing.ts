@@ -301,20 +301,7 @@ export async function previewMargin(tx: DbTx, quote: PricedQuote): Promise<Quote
   if (ids.length) {
     const list = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
     const rows = await tx.execute<{ id: string; cost: string | null }>(sql`
-      with parts as (
-        select b.bundle_product_id, b.component_product_id, b.quantity from public.product_bundle_items b
-        where b.tenant_id = app.current_tenant_id() and b.bundle_product_id in (${list})
-      ), costs as materialized (
-        select c.product_id, c.cost_price
-        from app.product_costs(array(select unnest(array[${list}]) union select component_product_id from parts)) c
-      )
-      select p.id, coalesce(
-          (select c.cost_price from costs c where c.product_id = p.id),
-          case when p.is_bundle then (
-            select case when count(*) = count(c.cost_price) then sum(c.cost_price * x.quantity) end
-            from parts x left join costs c on c.product_id = x.component_product_id where x.bundle_product_id = p.id) end
-        )::numeric(14,4)::text as cost
-      from public.products p where p.tenant_id = app.current_tenant_id() and p.id in (${list})
+      select c.product_id as id, c.cost_price::numeric(14,4)::text as cost from app.product_costs(array[${list}]) c
     `);
     for (const r of rows) costs.set(r.id, r.cost);
   }

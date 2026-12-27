@@ -42,11 +42,11 @@ async function assertTarget(tx: DbTx, o: OrderImportOptions): Promise<void> {
 
 async function loadProducts(tx: DbTx, skus: readonly string[]): Promise<ImportProduct[]> {
   const rows = await tx.execute<{
-    id: string; sku: string; deleted: boolean; is_bundle: boolean; track_inventory: boolean; components: { product_id: string; quantity: string }[] | null;
+    id: string; sku: string; deleted: boolean; is_bundle: boolean; is_associated: boolean; track_inventory: boolean; components: { product_id: string; quantity: string }[] | null;
   }>(sql`
-    select p.id, p.sku, p.deleted_at is not null as deleted, p.is_bundle, p.track_inventory,
+    select p.id, p.sku, p.deleted_at is not null as deleted, p.is_bundle, p.item_kind = 'associated' as is_associated, p.track_inventory,
            (select jsonb_agg(jsonb_build_object('product_id', b.component_product_id, 'quantity', b.quantity::text))
-            from public.product_bundle_items b join public.products c on c.tenant_id = b.tenant_id and c.id = b.component_product_id and c.track_inventory
+            from public.product_bundle_items b join public.products c on c.tenant_id = b.tenant_id and c.id = b.component_product_id and c.track_inventory and c.item_kind = 'goods'
             where p.is_bundle and b.tenant_id = p.tenant_id and b.bundle_product_id = p.id) as components
     from public.products p
     where p.tenant_id = app.current_tenant_id() and lower(p.sku) in (select lower(x) from jsonb_array_elements_text(${JSON.stringify(skus)}::jsonb) x)`);
@@ -55,6 +55,7 @@ async function loadProducts(tx: DbTx, skus: readonly string[]): Promise<ImportPr
     sku: r.sku,
     deleted: r.deleted,
     isBundle: r.is_bundle,
+    isAssociated: r.is_associated,
     trackInventory: r.track_inventory,
     components: (r.components ?? []).map((c) => ({ productId: c.product_id, quantity: c.quantity })),
   }));

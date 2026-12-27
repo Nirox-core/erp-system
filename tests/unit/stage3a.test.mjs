@@ -31,7 +31,7 @@ describe("expiry and FEFO", () => {
 
 const fact = (over) => ({
   productId: id(1), sku: "A", name: "A", uom: "ea", mode: "buy_when_ordered", trackExpiry: false, warehouseId: id(9), warehouseCode: "W1",
-  demandQty: "0.0000", comboDemandQty: "0.0000", reservedQty: "0.0000", orderCount: 0, availableQty: "0.0000", expiredQty: "0.0000", onOrderQty: "0.0000",
+  demandQty: "0.0000", comboDemandQty: "0.0000", packingDemandQty: "0.0000", reservedQty: "0.0000", orderCount: 0, availableQty: "0.0000", expiredQty: "0.0000", onOrderQty: "0.0000",
   draftQty: "0.0000", reorderPoint: "0.0000", reorderQty: null, supplierId: null, supplierName: null, supplierSku: null, leadTimeDays: null,
   supplierCurrency: null, supplierPrice: null, unitCost: "12.5000", ...over,
 });

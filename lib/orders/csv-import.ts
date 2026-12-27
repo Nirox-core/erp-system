@@ -479,6 +479,8 @@ export type ImportProduct = {
   sku: string;
   deleted: boolean;
   isBundle: boolean;
+  /** Boxes, tape: bought and used up, never sold. */
+  isAssociated: boolean;
   trackInventory: boolean;
   /** Combo parts that hold stock. */
   components: readonly { productId: string; quantity: string }[];
@@ -532,6 +534,10 @@ export function evaluateOrderImport(input: {
       const product = find(line.sku);
       if (typeof product === "string") {
         out.errors.push({ row: line.row, field: "sku", code: product });
+        continue;
+      }
+      if (product.isAssociated) {
+        out.errors.push({ row: line.row, field: "sku", code: "associated_item" });
         continue;
       }
       if (product.isBundle && product.components.length === 0) {

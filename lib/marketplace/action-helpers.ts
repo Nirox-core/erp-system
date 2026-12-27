@@ -19,6 +19,8 @@ const UNIQUE_FIELD: Record<string, string> = {
 
 /** DETAIL values our own RAISEs use (safe to show; Postgres FK / CHECK DETAIL never is). */
 const OUR_DETAILS = new Set([
+  "associated_item",
+  "service_item",
   "channel_connection_id",
   "product_id",
   "sku_mapping_id",

@@ -8,6 +8,7 @@ import type { ActionFailure } from "@/lib/db/errors";
 export const KNOWN_DETAILS = [
   "active_payments",
   "allocation_missing",
+  "associated_item",
   "already_counted",
   "already_credited",
   "already_in_pick_list",
@@ -56,6 +57,8 @@ export const KNOWN_DETAILS = [
   "reserved_batch_expired",
   "return_status",
   "rto_in_progress",
+  "selling_item_required",
+  "service_item",
   "session_closed",
   "session_currency",
   "stock_moved",
@@ -70,6 +73,9 @@ export const KNOWN_DETAILS = [
   "warehouse_mismatch",
   "wrong_batch",
 ] as const;
+/** What stops a type change (OM023). Kept apart: a word like "stock" means something else in other refusals. */
+const TYPE_LOCKS = ["open_orders", "open_quotations", "live_listings", "stock", "open_purchase_orders", "bundle_component", "component_untracked"] as const;
+const isTypeLock = (detail: string | null | undefined): detail is (typeof TYPE_LOCKS)[number] => (TYPE_LOCKS as readonly string[]).includes(detail ?? "");
 const isKnownDetail = (detail: string | null | undefined): detail is (typeof KNOWN_DETAILS)[number] =>
   (KNOWN_DETAILS as readonly string[]).includes(detail ?? "");
 
@@ -79,7 +85,7 @@ export function useActionMessage() {
   return useCallback(
     (failure: ActionFailure) =>
       // Refusals the user can act on have their own sentence; other details are appended to the general message.
-      isKnownDetail(failure.detail) ? t(`detail.${failure.detail}`) : t(failure.error, { detail: failure.detail ? ` (${failure.detail})` : "" }),
+      failure.error === "item_type_locked" && isTypeLock(failure.detail) ? t(`itemTypeLocked.${failure.detail}`) : isKnownDetail(failure.detail) ? t(`detail.${failure.detail}`) : t(failure.error, { detail: failure.detail ? ` (${failure.detail})` : "" }),
     [t]
   );
 }

@@ -19,6 +19,8 @@ export type BuyingFacts = {
   warehouseCode: string;
   demandQty: string;
   comboDemandQty: string;
+  /** Associated items (boxes, tape) that open orders will use up. Never reserved, so it is counted against the stock. */
+  packingDemandQty: string;
   reservedQty: string;
   orderCount: number;
   availableQty: string;
@@ -38,13 +40,13 @@ export type BuyingFacts = {
 
 type SuggestInput = Pick<
   BuyingFacts,
-  "mode" | "demandQty" | "reservedQty" | "availableQty" | "onOrderQty" | "draftQty" | "reorderPoint" | "reorderQty"
+  "mode" | "demandQty" | "packingDemandQty" | "reservedQty" | "availableQty" | "onOrderQty" | "draftQty" | "reorderPoint" | "reorderQty"
 >;
 
 /**
  * Units to buy; "0" = nothing.
  * - buy_when_ordered: ordered units not yet reserved, less unexpired stock and units on open or draft purchase orders.
- * - keep_in_stock: once unexpired stock plus incoming units fall below the reorder point, the reorder quantity, or the
+ * - keep_in_stock: once unexpired stock plus incoming units, less what open orders will use for packing, fall below the reorder point, the reorder quantity, or the
  *   shortfall when that is larger (or no quantity is set).
  */
 export function suggestBuy(f: SuggestInput): string {
@@ -53,7 +55,7 @@ export function suggestBuy(f: SuggestInput): string {
     const need = parseUnits(f.demandQty) - parseUnits(f.reservedQty) - cover;
     return formatUnits(need > ZERO ? need : ZERO, 4);
   }
-  const shortfall = parseUnits(f.reorderPoint) - cover;
+  const shortfall = parseUnits(f.reorderPoint) + parseUnits(f.packingDemandQty) - cover;
   if (shortfall <= ZERO) return formatUnits(ZERO, 4);
   const reorder = f.reorderQty === null ? ZERO : parseUnits(f.reorderQty);
   return formatUnits(reorder > shortfall ? reorder : shortfall, 4);
@@ -87,7 +89,7 @@ function toLine(f: BuyingFacts, suggestedQty: string, costVisible: boolean): Buy
   // Explicit fields: a new cost fact can never slip into a line for warehouse staff.
   const line = {
     productId: f.productId, sku: f.sku, name: f.name, uom: f.uom, mode: f.mode, trackExpiry: f.trackExpiry, warehouseId: f.warehouseId, warehouseCode: f.warehouseCode,
-    demandQty: f.demandQty, comboDemandQty: f.comboDemandQty, reservedQty: f.reservedQty, orderCount: f.orderCount, availableQty: f.availableQty, expiredQty: f.expiredQty,
+    demandQty: f.demandQty, comboDemandQty: f.comboDemandQty, packingDemandQty: f.packingDemandQty, reservedQty: f.reservedQty, orderCount: f.orderCount, availableQty: f.availableQty, expiredQty: f.expiredQty,
     onOrderQty: f.onOrderQty, draftQty: f.draftQty, reorderPoint: f.reorderPoint, reorderQty: f.reorderQty, supplierSku: f.supplierSku, leadTimeDays: f.leadTimeDays,
   };
   if (!costVisible) return { ...line, suggestedQty };

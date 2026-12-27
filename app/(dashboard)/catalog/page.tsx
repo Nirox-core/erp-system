@@ -83,7 +83,7 @@ export default async function CatalogPage({ searchParams }: PageProps) {
   }
 
   const pickerProducts = canManage
-    ? (await listProducts({ page: 1, pageSize: 100, kind: "simple" })).rows.map((p) => ({ id: p.id, sku: p.sku, name: p.name }))
+    ? (await listProducts({ page: 1, pageSize: 100, purpose: "component" })).rows.map((p) => ({ id: p.id, sku: p.sku, name: p.name }))
     : [];
   const created = pickOne(raw.created);
   const justCreated = canManage && detail && (created === "saved" || created === "images_pending") ? created : null;

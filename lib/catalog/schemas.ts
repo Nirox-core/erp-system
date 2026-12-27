@@ -9,6 +9,7 @@ import { z } from "zod";
 import { BARCODE_TYPES, isValidGtin } from "./barcode.ts";
 import { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS } from "./bundle-limits.ts";
 import { CATEGORY_MAX_LENGTH, normalizeCategory } from "./category.ts";
+import { EXTRA_COST_BASES, EXTRA_COST_MAX_LINES, EXTRA_COST_MAX_PERCENT } from "./cost-math.ts";
 import { STORE_REF_PATTERN } from "../marketplace/store-ref.ts";
 import { DIMENSION_UNITS, WEIGHT_UNITS } from "./units.ts";
 
@@ -34,6 +35,13 @@ export const nonNegativeQuantitySchema = decimal(/^\d{1,10}(\.\d{1,4})?$/);
 
 export const REPLENISHMENT_MODES = ["keep_in_stock", "buy_when_ordered"] as const;
 export type ReplenishmentMode = (typeof REPLENISHMENT_MODES)[number];
+
+/** Items: sold (goods), used up in packing (associated) or work done (service). A Product (is_bundle) is always `goods`. */
+export const ITEM_KINDS = ["goods", "associated", "service"] as const;
+export type ItemKind = (typeof ITEM_KINDS)[number];
+/** same_as_goods: taxed like the goods on the same document (transport). */
+export const SERVICE_TAX_MODES = ["standard", "same_as_goods"] as const;
+export type ServiceTaxMode = (typeof SERVICE_TAX_MODES)[number];
 
 /** Client-generated per-submission key: a double-click or retry replays instead of duplicating. */
 export const idempotencyKeySchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{7,119}$/);
@@ -70,6 +78,28 @@ const bundleItemSchema = z.object({
   quantity: bundleQuantitySchema,
 });
 
+const extraCostLineSchema = z
+  .object({
+    label: z.string().trim().min(1, "required").max(80),
+    basis: z.enum(EXTRA_COST_BASES),
+    value: moneySchema,
+    /** Left out = the order of the list. */
+    sortOrder: z.coerce.number().int().min(0).max(999).optional(),
+  })
+  .refine((l) => l.basis !== "percent" || Number(l.value) <= EXTRA_COST_MAX_PERCENT, { path: ["value"], message: "percent_too_high" });
+
+/** Extra cost lines of one item or Product, or the workspace defaults. The database rounds and adds them up. */
+export const extraCostsSchema = z
+  .array(extraCostLineSchema)
+  .max(EXTRA_COST_MAX_LINES, "too_many")
+  .transform((lines) => lines.map((l, i) => ({ ...l, sortOrder: l.sortOrder ?? i })));
+
+export const defaultExtraCostsSchema = z.object({
+  lines: extraCostsSchema,
+  /** updatedAt the list was loaded with; null = it was empty. */
+  expectedUpdatedAt: z.string().datetime({ offset: true }).nullable(),
+});
+
 const taxCodeSchema = emptyToNull(z.string().trim().regex(/^[A-Za-z0-9._ -]{1,40}$/));
 
 const productFields = {
@@ -82,7 +112,10 @@ const productFields = {
   barcode: emptyToNull(z.string().trim().regex(/^[\x20-\x7E]{1,128}$/, "invalid_barcode")),
   barcodeType: emptyToNull(z.enum(BARCODE_TYPES)),
   uom: z.string().trim().toLowerCase().regex(/^[a-z]{1,10}$/, "invalid_uom").default("ea"),
+  /** Older name of purchaseCost, used when purchaseCost is left out. The full cost is calculated, never typed in. */
   costPrice: emptyToNull(moneySchema),
+  /** What the item costs to buy, before extra costs. Not for Products: their cost comes from the components. */
+  purchaseCost: z.preprocess((v) => (v === "" ? null : v), moneySchema.nullable().optional()),
   mrp: emptyToNull(moneySchema),
   sellingPrice: emptyToNull(moneySchema),
   weight: emptyToNull(measurementSchema),
@@ -107,6 +140,20 @@ const stockingFields = {
   replenishmentMode: z.enum(REPLENISHMENT_MODES).default("keep_in_stock"),
 };
 
+type ItemTypeFields = { itemKind?: ItemKind; isTransportService?: boolean; serviceTaxMode?: ServiceTaxMode; trackExpiry?: boolean };
+
+/** Same rules as the CHECKs on public.products. Skipped when the form leaves the type unchanged: the action knows the saved one. */
+function checkItemType(value: ItemTypeFields, ctx: z.RefinementCtx): void {
+  if (value.itemKind === undefined) return;
+  const issue = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+  if (value.itemKind !== "service") {
+    if (value.isTransportService) issue("isTransportService", "service_only");
+    if (value.serviceTaxMode === "same_as_goods") issue("serviceTaxMode", "service_only");
+  } else if (value.trackExpiry) {
+    issue("trackExpiry", "service_holds_no_stock");
+  }
+}
+
 type BarcodeFields = { barcode: string | null; barcodeType: (typeof BARCODE_TYPES)[number] | null };
 
 function checkBarcode(value: BarcodeFields, ctx: z.RefinementCtx): void {
@@ -122,11 +169,22 @@ export const productCreateSchema = z
   .object({
     ...productFields,
     ...stockingFields,
+    itemKind: z.enum(ITEM_KINDS).default("goods"),
+    isTransportService: z.boolean().default(false),
+    serviceTaxMode: z.enum(SERVICE_TAX_MODES).default("standard"),
+    extraCosts: extraCostsSchema.default([]),
     isBundle: z.boolean().default(false),
     bundleItems: z.array(bundleItemSchema).max(BUNDLE_MAX_COMPONENTS).default([]),
   })
   .superRefine((value, ctx) => {
     checkBarcode(value, ctx);
+    checkItemType(value, ctx);
+    if (value.isBundle && value.itemKind !== "goods") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["itemKind"], message: "product_is_goods" });
+    }
+    if (value.isBundle && value.purchaseCost) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["purchaseCost"], message: "product_cost_calculated" });
+    }
     if (value.isBundle && value.bundleItems.length === 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bundleItems"], message: "required" });
     }
@@ -138,15 +196,15 @@ export const productCreateSchema = z
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bundleItems"], message: "duplicate_component" });
     }
     // Combos hold no stock: their components are the ones with batches.
-    if (value.trackExpiry && (value.isBundle || !value.trackInventory)) {
+    if (value.trackExpiry && value.itemKind !== "service" && (value.isBundle || !value.trackInventory)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["trackExpiry"], message: value.isBundle ? "bundle_cannot_track_expiry" : "needs_stock_tracking" });
     }
     if (value.isBundle && value.variantOf) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["variantOf"], message: "bundle_cannot_be_variant" });
     }
   })
-  // Bundles are virtual: availability is derived from components.
-  .transform((value) => ({ ...value, trackInventory: value.isBundle ? false : value.trackInventory }));
+  // Bundles are virtual: availability is derived from components. Services hold no stock.
+  .transform((value) => ({ ...value, trackInventory: value.isBundle || value.itemKind === "service" ? false : value.trackInventory }));
 
 export const BULK_TAX_CODE_MAX = 100;
 
@@ -170,10 +228,16 @@ export const productUpdateSchema = z
     trackExpiry: z.boolean().optional(),
     expiryWarningDays: expiryWarningDaysSchema.optional(),
     replenishmentMode: z.enum(REPLENISHMENT_MODES).optional(),
+    itemKind: z.enum(ITEM_KINDS).optional(),
+    isTransportService: z.boolean().optional(),
+    serviceTaxMode: z.enum(SERVICE_TAX_MODES).optional(),
+    /** The whole list; [] removes every line. */
+    extraCosts: extraCostsSchema.optional(),
   })
   .superRefine(checkBarcode)
+  .superRefine(checkItemType)
   .superRefine((v, ctx) => {
-    if (v.trackExpiry && !v.trackInventory) ctx.addIssue({ code: "custom", path: ["trackExpiry"], message: "needs_stock_tracking" });
+    if (v.trackExpiry && v.itemKind !== "service" && !v.trackInventory) ctx.addIssue({ code: "custom", path: ["trackExpiry"], message: "needs_stock_tracking" });
   });
 
 export const productDeleteSchema = z.object({
@@ -446,11 +510,22 @@ const flagSchema = z.preprocess((v) => v === true || v === "true" || v === "1", 
 
 export const PRODUCT_SORTS = ["sku", "name", "updatedAt", "available"] as const;
 
+/**
+ * What a product is being picked for. sell: orders, quotes, POS and price lists; purchase: purchase orders and supplier returns;
+ * stock: counts and transfers; component: the recipe of a Product; publish: marketplaces.
+ */
+export const PRODUCT_PURPOSES = ["sell", "purchase", "stock", "component", "publish"] as const;
+export type ProductPurpose = (typeof PRODUCT_PURPOSES)[number];
+
 export const productListFiltersSchema = z.object({
   q: z.string().trim().max(200).optional(),
   category: z.string().trim().max(120).optional(),
   brand: z.string().trim().max(120).optional(),
   kind: z.enum(["all", "simple", "parent", "variant", "bundle"]).default("all"),
+  /** Items (bought or made) or Products (put together from items). */
+  section: z.enum(["items", "products"]).optional(),
+  itemKind: z.enum(ITEM_KINDS).optional(),
+  purpose: z.enum(PRODUCT_PURPOSES).optional(),
   /** "none" = no code, "unknown" = a code without a rate, "code:GST5" = that code (capitals ignored). */
   tax: z.string().trim().regex(/^(none|unknown|code:[A-Za-z0-9._ -]{1,40})$/, "invalid_tax_filter").optional(),
   /** `manual:<id>` or `channel:<id>`: narrows `listing` and `stockAttention` to one store. */
@@ -512,6 +587,7 @@ export const alertListFiltersSchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(100),
 });
 
+export type DefaultExtraCostsInput = z.input<typeof defaultExtraCostsSchema>;
 export type ProductCreateInput = z.input<typeof productCreateSchema>;
 export type ProductUpdateInput = z.input<typeof productUpdateSchema>;
 export type ProductListFilters = z.infer<typeof productListFiltersSchema>;

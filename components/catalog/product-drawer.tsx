@@ -131,6 +131,14 @@ export function ProductDrawer({
       barcode: t("fieldBarcode"),
       barcodeType: t("fieldBarcodeType"),
       costPrice: t("fieldCost"),
+      purchaseCost: t("fieldPurchaseCost"),
+      itemKind: t("fieldItemKind"),
+      isTransportService: t("fieldTransportService"),
+      serviceTaxMode: t("fieldServiceTaxMode"),
+      extraCosts: t("fieldExtraCosts"),
+      "extraCosts.*.label": t("fieldExtraCostLabel"),
+      "extraCosts.*.basis": t("fieldExtraCostBasis"),
+      "extraCosts.*.value": t("fieldExtraCostValue"),
       mrp: t("fieldMrp"),
       sellingPrice: t("fieldSell"),
       weight: t("fieldWeight", { unit: displayWeightUnit }),
@@ -601,7 +609,7 @@ export function ProductDrawer({
                           id="pf-cost"
                           name="costPrice"
                           inputMode="decimal"
-                          defaultValue={product.costPrice ?? ""}
+                          defaultValue={product.purchaseCost ?? ""}
                           className="min-h-11 tabular-nums"
                         />
                       </div>
@@ -633,7 +641,7 @@ export function ProductDrawer({
                         id="pf-cost"
                         name="costPrice"
                         inputMode="decimal"
-                        defaultValue={product && product.costVisible ? product.costPrice ?? "" : ""}
+                        defaultValue={product && product.costVisible ? product.purchaseCost ?? "" : ""}
                         className="min-h-11 tabular-nums"
                       />
                     </div>
@@ -1165,6 +1173,7 @@ function BundleEditor({
           <p className="font-mono text-xs tabular-nums">{labels[line.componentProductId] ?? t("pickComponent")}</p>
           <SkuCombobox
             label={t("pickComponent")}
+            purpose="component"
             excludeBundles
             excludeProductIds={excludeIds.filter((id) => id !== line.componentProductId)}
             forBundleProductId={bundleProductId}

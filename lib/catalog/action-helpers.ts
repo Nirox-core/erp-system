@@ -51,6 +51,9 @@ export function invalidInput(error: ZodError): ActionFailure {
   return { ok: false, error: "invalid_input", fieldErrors: error.flatten().fieldErrors as Record<string, string[]> };
 }
 
+/** DETAIL names a column; these forms call it something else. */
+const FORM_FIELD: Record<string, string> = { extra_costs: "extraCosts", item_kind: "itemKind", purchase_cost: "purchaseCost" };
+
 /** Unique-index name -> form field, so duplicates show next to the right input. */
 const UNIQUE_FIELD: Record<string, string> = {
   products_tenant_sku_live_key: "sku",
@@ -97,7 +100,7 @@ export function catalogFailure(err: unknown, context: string): ActionFailure {
   // violations put the whole failing row (cost price included) in DETAIL.
   if (failure.error === "invalid_input" && failure.detail && /^[a-z_]{1,40}$/.test(failure.detail)) {
     // Our 22023 RAISEs name the offending field in DETAIL (e.g. "reason", "quantity").
-    return { ok: false, error: "invalid_input", fieldErrors: { [failure.detail]: ["invalid"] } };
+    return { ok: false, error: "invalid_input", fieldErrors: { [FORM_FIELD[failure.detail] ?? failure.detail]: ["invalid"] } };
   }
   if (failure.error === "conflict" && failure.detail === "base_currency_changed") return failure;
   if (!OUR_DETAIL_CODES.has(failure.error)) return { ok: false, error: failure.error };
@@ -114,6 +117,8 @@ const OUR_DETAIL_CODES = new Set<ActionFailure["error"]>([
   "batch_invalid",
   "expiry_tracking_locked",
   "product_in_use",
+  "item_type_locked",
+  "item_type_not_allowed",
   "transfer_closed",
   "plan_too_small",
   "invalid_transition",

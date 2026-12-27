@@ -55,6 +55,17 @@
     "insufficient_stock": "Not enough stock in that bucket ({detail}).",
     "idempotency_conflict": "This request was already submitted with different values. Refresh and try again.",
     "product_in_use": "This product can't be deleted while it still has {detail}.",
+    "item_type_locked": "This item's type can't be changed yet{detail}.",
+    "item_type_not_allowed": "This type of item can't be used here{detail}.",
+    "itemTypeLocked": {
+      "open_orders": "This item is on an order that isn't delivered yet. Deliver or cancel that order, then change the type.",
+      "open_quotations": "This item is on an open quotation. Convert or cancel that quotation, then change the type.",
+      "live_listings": "This item is listed on a sales channel or store. End that listing, then change the type.",
+      "stock": "This item still has stock. Bring its stock to zero, then change the type.",
+      "open_purchase_orders": "This item is on an open purchase order. Receive or cancel that order, then change the type.",
+      "bundle_component": "A product is made with this item and wouldn't work with the new type. Take the item out of that product first.",
+      "component_untracked": "A product is made with this item, so its stock has to be tracked. Turn on stock tracking first."
+    },
     "transfer_closed": "This transfer is already {detail}.",
     "not_stockable": "Bundles and non-tracked items don't hold stock.",
     "stale": "This item changed since you opened it. Reload to see the latest version.",
@@ -187,7 +198,10 @@
       "unknown_tax_code": "That tax code has no rate any more. Pick another one from the list.",
       "variance_exceeds_available": "Some missing units are reserved for orders, so nothing was posted. Release or reallocate those orders first, or count again.",
       "warehouse_mismatch": "One of these orders ships from another location. A pick list covers one location.",
-      "wrong_batch": "This batch isn't the one reserved for the order. Pack the reserved batch."
+      "wrong_batch": "This batch isn't the one reserved for the order. Pack the reserved batch.",
+      "associated_item": "Boxes, tape and other associated items can't be sold or listed. Pick a selling item, a service or a product.",
+      "service_item": "Services can't be used here. They hold no stock and are never bought, counted, moved or listed.",
+      "selling_item_required": "A product needs at least one selling item, not only boxes and tape."
     },
     "tax_code_in_use": "Products still use a code you removed{detail}. Put the code back, or give those products another code first.",
     "field": {
@@ -308,7 +322,12 @@
       "unknown_tax_code": "This tax code has no rate in your tax settings.",
       "unsupported_type": "This file type can't be used.",
       "wrong_item": "This product is not on the order.",
-      "zero": "Enter more than 0."
+      "zero": "Enter more than 0.",
+      "percent_too_high": "Use a percentage up to 1000.",
+      "product_cost_calculated": "The cost of a product comes from its items. Leave this empty.",
+      "product_is_goods": "A product made from items can't be a service or an associated item.",
+      "service_holds_no_stock": "A service holds no stock, so it can't track expiry dates.",
+      "service_only": "This is only for services."
     },
     "pack_mismatch": "The scan doesn't match the order. Scan it again.",
     "pick_list_state": "This pick list can't do that right now. Reload it and try again.",
@@ -1723,6 +1742,14 @@
     "sectionTax": "Tax",
     "sectionVariantsBundles": "Variants & bundles",
     "sectionImages": "Images",
+    "fieldPurchaseCost": "Purchase cost",
+    "fieldItemKind": "Item type",
+    "fieldTransportService": "Transport service",
+    "fieldServiceTaxMode": "Service tax",
+    "fieldExtraCosts": "Extra costs",
+    "fieldExtraCostLabel": "Extra cost name",
+    "fieldExtraCostBasis": "Percent or amount",
+    "fieldExtraCostValue": "Extra cost value",
     "fieldCost": "Cost price",
     "fieldMrp": "MRP / list price",
     "fieldSell": "Selling price",
@@ -1951,12 +1978,20 @@
         "mfg_after_expiry": "The manufacturing date is after the expiry date.",
         "mfg_date_mismatch": "This batch is already saved with another manufacturing date.",
         "component_not_found": "No product or earlier row has this component SKU.",
-        "unknown_tax_code": "This tax code has no rate. Add it in Settings, Tax rates, or leave the cell blank."
+        "unknown_tax_code": "This tax code has no rate. Add it in Settings, Tax rates, or leave the cell blank.",
+        "invalid_type": "Use selling, associated, service or product.",
+        "type_change": "This SKU already exists with another type. The file can't change it.",
+        "type_has_no_components": "Only a product can have bundle_items. Use type product, or clear the cell.",
+        "bundle_items_required": "A product needs bundle_items, e.g. SKU_A:1|SKU_B:2.",
+        "selling_item_required": "A product needs at least one selling item, not only associated items.",
+        "component_is_service": "A service can't be part of a product.",
+        "service_not_stockable": "Services hold no stock. Leave stock_qty blank."
       },
       "rowWarnings": {
         "metadata_ignored": "Existing SKU: product details in this row were ignored, only stock is added.",
         "no_stock_qty": "Existing SKU with no stock quantity: nothing to do.",
-        "bundle_unchanged": "Bundle recipe is unchanged: nothing to do."
+        "bundle_unchanged": "Bundle recipe is unchanged: nothing to do.",
+        "bundle_cost_calculated": "The cost of a product comes from its items, so cost_price was ignored."
       }
     },
     "imageErrors": {
@@ -2751,7 +2786,7 @@
       "barcode": "Barcode / GTIN",
       "bin_id": "Bin",
       "bundle_items": "Combo items",
-      "cost_price": "Cost price",
+      "cost_price": "Full cost",
       "country_code": "Country",
       "credit_note_id": "Credit note",
       "expiry_warning_days": "Expiry warning (days)",
@@ -2776,7 +2811,12 @@
       "variant_of": "Variant of",
       "website_qty": "Quantity on the site",
       "weight_kg": "Weight (kg)",
-      "width_cm": "Width (cm)"
+      "width_cm": "Width (cm)",
+      "extra_costs": "Extra costs",
+      "purchase_cost": "Purchase cost",
+      "item_kind": "Item type",
+      "is_transport_service": "Transport service",
+      "service_tax_mode": "Service tax"
     }
   },
   "crm": {
@@ -4833,7 +4873,8 @@
       "too_many_lines": "An order can have 200 lines at most.",
       "unknown_payment": "Use prepaid or cod.",
       "unknown_sku": "No product has this SKU.",
-      "unknown_state": "The state isn't recognised, so the tax can't be worked out."
+      "unknown_state": "The state isn't recognised, so the tax can't be worked out.",
+      "associated_item": "This is an associated item (box, tape). It can't be sold."
     },
     "skip": {
       "already_shipped": "Already shipped",

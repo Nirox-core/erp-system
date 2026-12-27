@@ -89,7 +89,7 @@ describe("parseCatalogImport", () => {
     assert.deepEqual(Object.keys(rpc[0]).sort(), [
       "barcode", "category", "cost_price", "mrp", "name", "reason", "row", "selling_price", "sku",
       "stock_qty", "tax_code", "uom", "warehouse_code", "weight_kg",
-    ].concat("bundle_items", "batch_number", "expiry_date", "mfg_date").sort());
+    ].concat("bundle_items", "batch_number", "expiry_date", "mfg_date", "type").sort());
   });
 
   it("accepts a header subset in any order (sku required)", () => {
@@ -153,8 +153,8 @@ describe("parseCatalogImport", () => {
     const text = [HEADER, ...sample.map((r) => CATALOG_IMPORT_HEADERS.map((h) => r[h]).join(","))].join("\r\n");
     const out = parseCatalogImport("\uFEFF" + text);
     assert.equal(out.invalid.length, 0);
-    // 6.6 adds a 4th sample row: a virtual combo (bundle_items, no stock_qty).
-    assert.equal(out.rows.length, 4);
+    // Selling items, a stock-only row, an associated item, a service and a Product.
+    assert.equal(out.rows.length, 6);
     const stockOnly = out.rows[2];
     assert.equal(stockOnly.name, null);
     assert.equal(stockOnly.stock_qty, "40");

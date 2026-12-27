@@ -26,11 +26,15 @@ export type PickListOrder = {
 };
 /** A line without a catalog product: picked by its name. */
 export type ManualItem = { orderId: string; orderNumber: string; name: string; sku: string | null; quantity: string };
+/** Boxes, tape and other packing material to take along. A reminder: never scanned, never blocks packing. */
+export type AssociatedItem = { productId: string; sku: string; name: string; uom: string; quantityNeeded: string };
 export type CombinedPickList = PickListItem & {
   warehouseName: string;
   orders: PickListOrder[];
   lines: PickLine[];
   manualItems: ManualItem[];
+  /** Added up over the orders still on the list. */
+  associatedItems: AssociatedItem[];
   /** Some line holds a batch that has expired: reallocate the order before packing. */
   hasExpiredBatches: boolean;
 };
@@ -50,6 +54,7 @@ export type OrderPackingDetail = {
   channel: string;
   requiredItems: PackingItem[];
   manualItems: Omit<ManualItem, "orderId" | "orderNumber">[];
+  associatedItems: AssociatedItem[];
   /** Null: the order can be packed now. */
   blocked: PackingBlock | null;
   /** The last packing scan that still matches the order. */

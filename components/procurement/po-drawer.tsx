@@ -378,7 +378,7 @@ export function PoDrawer({
                     const path = line.productId ? `lines.${lines.slice(0, index).filter((l) => l.productId).length}` : null;
                     return (
                     <div key={line.key} className="space-y-2 rounded-md border p-3">
-                      <SkuCombobox label={t("pickProduct")} onPick={(hit) => pickProduct(line.key, hit)} excludeBundles />
+                      <SkuCombobox label={t("pickProduct")} purpose="purchase" onPick={(hit) => pickProduct(line.key, hit)} excludeBundles />
                       {line.sku ? (
                         <p className="text-sm">
                           <span className="font-mono tabular-nums">{line.sku}</span> · <span className="text-muted-foreground">{line.name}</span>

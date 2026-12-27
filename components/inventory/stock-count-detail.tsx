@@ -520,7 +520,7 @@ function FoundItem({ isCounted, onListed, sessionId, warehouseId, disabled, onSa
       <h2 id={`${id}-title`} className="text-sm font-medium">{t("foundTitle")}</h2>
       <ErrorForm form={fields} onSubmit={(e) => e.preventDefault()}>
       <fieldset disabled={pending || disabled} className="min-w-0 space-y-3">
-        <SkuCombobox label={t("foundSearch")} warehouseId={warehouseId} excludeBundles onPick={pick} />
+        <SkuCombobox label={t("foundSearch")} purpose="stock" warehouseId={warehouseId} excludeBundles onPick={pick} />
         {hit ? (
           <>
             <p className="text-sm"><span className="font-mono tabular-nums">{hit.sku}</span> · {hit.name}</p>

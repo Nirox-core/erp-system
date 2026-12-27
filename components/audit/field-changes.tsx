@@ -5,9 +5,9 @@ import { fieldChanges, formatAuditValue, humanizeKey, type FieldChange } from "@
 
 /** Fields whose name does not read well on its own. */
 const LABELLED = [
-  "assigned_user_id", "awb", "barcode", "bin_id", "bundle_items", "cost_price", "country_code", "credit_note_id", "expiry_warning_days",
-  "gstin", "height_cm", "hsn_sac", "is_active", "is_bundle", "is_default", "is_retail_store", "item_url", "length_cm", "margin_pct", "mrp",
-  "price_list_id", "selling_price", "sku", "skus", "tax_id", "tax_profile_id", "uom", "variant_of", "website_qty", "weight_kg", "width_cm",
+  "assigned_user_id", "awb", "barcode", "bin_id", "bundle_items", "cost_price", "country_code", "credit_note_id", "expiry_warning_days", "extra_costs",
+  "gstin", "height_cm", "hsn_sac", "is_active", "is_bundle", "is_default", "is_retail_store", "is_transport_service", "item_kind", "item_url", "length_cm", "margin_pct", "mrp",
+  "price_list_id", "purchase_cost", "selling_price", "service_tax_mode", "sku", "skus", "tax_id", "tax_profile_id", "uom", "variant_of", "website_qty", "weight_kg", "width_cm",
 ] as const;
 const isLabelled = (key: string): key is (typeof LABELLED)[number] => (LABELLED as readonly string[]).includes(key);
 

@@ -110,11 +110,13 @@ describe("phase 6.5 part 1", () => {
     assert.match(res.headers.get("content-disposition") ?? "", /attachment; filename="catalog-import-sample.csv"/);
     const text = await res.text();
     const lines = text.replace(/^\uFEFF/, "").trim().split("\r\n");
-    // 6.6 appends bundle_items, stage 3A the batch columns.
-    assert.equal(lines[0], `${HEADER},bundle_items,batch_number,expiry_date,mfg_date`);
-    assert.equal(lines.length, 5);
+    // 6.6 appends bundle_items, stage 3A the batch columns, ops step 2A the type.
+    assert.equal(lines[0], `${HEADER},bundle_items,batch_number,expiry_date,mfg_date,type`);
+    assert.equal(lines.length, 7);
     assert.ok(lines[3]!.startsWith(`EXISTING-SKU-001,,,,,,,,,,${whCode},40,`), lines[3]);
-    assert.ok(lines[4]!.startsWith("COMBO-TEE-MUG,") && lines[4]!.endsWith(",TSHIRT-BLK-M:1|MUG-CER-350:1,,,"), lines[4]);
+    const combo = lines.find((l) => l.startsWith("COMBO-TEE-MUG,"));
+    assert.ok(combo?.endsWith(",TSHIRT-BLK-M:1|MUG-CER-350:1|GIFT-BOX-S:1,,,,product"), combo);
+    assert.deepEqual(lines.slice(1).map((l) => l.split(",").at(-1)).sort(), ["", "associated", "product", "selling", "selling", "service"]);
   });
 
   it("CSV import: preview, rejected commit, commit, replay and redacted audit row", async () => {

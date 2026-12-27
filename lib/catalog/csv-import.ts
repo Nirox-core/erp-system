@@ -12,13 +12,16 @@
  * (SQL applies simple rows first, then bundles, in one transaction).
  *   - batch_number + expiry_date (YYYY-MM-DD): required for stock of a SKU with expiry tracking; a new
  *     SKU whose first row has a batch is created with expiry tracking on. One row per batch.
+ *   - type: selling | associated | service | product. Blank = the type an existing SKU has; for a new SKU
+ *     product when bundle_items is filled, else selling. The type of an existing SKU is never changed here.
+ *   - cost_price is what the item costs to buy (extra costs are added in the app, not in the file).
  * This module only checks shape: formula injection, decimals, formats, caps, duplicate pairs.
  */
 import { z } from "zod";
 
 import { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS } from "./bundle-limits.ts";
 import { CATEGORY_MAX_LENGTH, normalizeCategory } from "./category.ts";
-import { calendarDaySchema } from "./schemas.ts";
+import { calendarDaySchema, type ItemKind } from "./schemas.ts";
 
 export { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS };
 
@@ -43,8 +46,19 @@ export const CATALOG_IMPORT_HEADERS = [
   "batch_number",
   "expiry_date",
   "mfg_date",
+  // Last, so a file filled in by column position still fits.
+  "type",
 ] as const;
 export type CatalogImportHeader = (typeof CATALOG_IMPORT_HEADERS)[number];
+
+export const CATALOG_ROW_TYPES = ["selling", "associated", "service", "product"] as const;
+export type CatalogRowType = (typeof CATALOG_ROW_TYPES)[number];
+
+/** The `type` cell of an export: the same words the import reads. */
+export function catalogRowType(isBundle: boolean, itemKind: ItemKind): CatalogRowType {
+  if (isBundle) return "product";
+  return itemKind === "goods" ? "selling" : itemKind;
+}
 
 /** Columns that describe the product; ignored (warning) on rows for an existing SKU. */
 export const CATALOG_IMPORT_METADATA_COLUMNS = [
@@ -233,6 +247,12 @@ export const catalogImportRowSchema = z
       .transform((v) => v.trim())
       .pipe(z.string().min(1, "required").regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/, "invalid_sku")),
     name: optional(safeText(200)),
+    type: optional(
+      z
+        .string()
+        .transform((v) => v.trim().toLowerCase())
+        .pipe(z.enum(CATALOG_ROW_TYPES, "invalid_type"))
+    ),
     category: optional(safeText(CATEGORY_MAX_LENGTH).transform((v) => normalizeCategory(v))),
     barcode: optional(
       z
@@ -420,6 +440,12 @@ export type CatalogImportRowErrorCode =
   | "quota_exceeded"
   | "bundle_not_stockable"
   | "bundle_type_change"
+  | "type_change"
+  | "type_has_no_components"
+  | "bundle_items_required"
+  | "selling_item_required"
+  | "component_is_service"
+  | "service_not_stockable"
   | "component_self"
   | "component_duplicate"
   | "component_ambiguous"
@@ -444,7 +470,7 @@ export type CatalogImportBundleShapeCode =
   | "bundle_items_duplicate"
   | "bundle_items_self";
 
-export type CatalogImportRowWarningCode = "metadata_ignored" | "no_stock_qty" | "bundle_unchanged";
+export type CatalogImportRowWarningCode = "metadata_ignored" | "no_stock_qty" | "bundle_unchanged" | "bundle_cost_calculated";
 
 /** A resolved recipe line; productId is null in a preview for a SKU created by the same file. */
 export type CatalogImportBundleItem = { sku: string; productId: string | null; quantity: number };
@@ -495,6 +521,7 @@ export function toRpcRows(rows: CatalogImportRow[]): CatalogImportRpcRow[] {
     row: r.row,
     sku: r.sku,
     name: r.name,
+    type: r.type,
     category: r.category,
     barcode: r.barcode,
     uom: r.unit_of_measure,
@@ -518,15 +545,17 @@ export function toRpcRows(rows: CatalogImportRow[]): CatalogImportRpcRow[] {
 // ---------------------------------------------------------------------------
 /**
  * Template rows: a new SKU with opening stock, a new SKU without stock, a stock-in for an
- * existing SKU (only sku / warehouse_code / stock_qty / reason filled) and a combo built from the
- * two new SKUs of the same file. Currency-neutral prices; tax_code is left blank because codes
+ * existing SKU (only sku / warehouse_code / stock_qty / reason filled), an associated item, a service and a
+ * Product built from two new SKUs and the associated item of the same file. Currency-neutral prices; tax_code is left blank because codes
  * come from the tenant's own tax profile.
  */
 export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogImportHeader, string>[] {
+  const blank = Object.fromEntries(CATALOG_IMPORT_HEADERS.map((h) => [h, ""])) as Record<CatalogImportHeader, string>;
   return [
     {
       sku: "TSHIRT-BLK-M",
       name: "Cotton T-Shirt Black (M)",
+      type: "selling",
       category: "Men's Wear",
       barcode: "",
       unit_of_measure: "ea",
@@ -546,6 +575,7 @@ export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogIm
     {
       sku: "MUG-CER-350",
       name: "Ceramic Mug 350ml",
+      type: "selling",
       category: "Home & Kitchen",
       barcode: "",
       unit_of_measure: "ea",
@@ -565,6 +595,7 @@ export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogIm
     {
       sku: "EXISTING-SKU-001",
       name: "",
+      type: "",
       category: "",
       barcode: "",
       unit_of_measure: "",
@@ -582,8 +613,30 @@ export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogIm
       mfg_date: "",
     },
     {
+      ...blank,
+      sku: "GIFT-BOX-S",
+      name: "Gift Box Small",
+      type: "associated",
+      category: "Packaging",
+      unit_of_measure: "ea",
+      cost_price: "12.00",
+      warehouse_code: warehouseCode,
+      stock_qty: "50",
+      reason: "Opening stock",
+    },
+    {
+      ...blank,
+      sku: "SVC-GIFT-WRAP",
+      name: "Gift Wrapping",
+      type: "service",
+      category: "Services",
+      unit_of_measure: "ea",
+      selling_price: "49.00",
+    },
+    {
       sku: "COMBO-TEE-MUG",
       name: "T-Shirt + Mug Combo",
+      type: "product",
       category: "Gift Sets",
       barcode: "",
       unit_of_measure: "ea",
@@ -595,7 +648,7 @@ export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogIm
       warehouse_code: "",
       stock_qty: "",
       reason: "",
-      bundle_items: "TSHIRT-BLK-M:1|MUG-CER-350:1",
+      bundle_items: "TSHIRT-BLK-M:1|MUG-CER-350:1|GIFT-BOX-S:1",
       batch_number: "",
       expiry_date: "",
       mfg_date: "",

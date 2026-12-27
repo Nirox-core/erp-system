@@ -10,12 +10,14 @@ import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import type { ProductPurpose } from "@/lib/catalog/schemas";
 import { formatNumber } from "@/lib/format";
 
 export function SkuCombobox({
   id,
   label,
   warehouseId,
+  purpose = "sell",
   onPick,
   autoFocus,
   placeholder,
@@ -28,6 +30,8 @@ export function SkuCombobox({
   id?: string;
   label: string;
   warehouseId?: string | null;
+  /** What the product is picked for: decides which item types are offered. */
+  purpose?: ProductPurpose;
   onPick: (hit: ProductSearchHit) => void;
   autoFocus?: boolean;
   placeholder?: string;
@@ -92,7 +96,7 @@ export function SkuCombobox({
     }
     const timer = setTimeout(() => {
       startTransition(async () => {
-        const result = await searchProductsAction({ q: query, warehouseId: warehouseId ?? undefined });
+        const result = await searchProductsAction({ q: query, warehouseId: warehouseId ?? undefined, purpose });
         if (seq !== searchSeq.current) return;
         if (!result.ok) {
           setError(message(result));
@@ -114,7 +118,7 @@ export function SkuCombobox({
     }, 250);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a search reruns on query / warehouse, not on each new onPick
-  }, [q, warehouseId, message, excludeBundles, forBundleProductId, excluded]);
+  }, [q, warehouseId, purpose, message, excludeBundles, forBundleProductId, excluded]);
 
   return (
     <div className="space-y-1.5">

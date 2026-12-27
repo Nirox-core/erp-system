@@ -206,7 +206,7 @@ function NewCountSheet({ warehouses, onClose }: { warehouses: Warehouse[]; onClo
               </NativeSelect>
             </div>
             <div className="space-y-2">
-              <SkuCombobox label={t("onlyProducts")} warehouseId={warehouseId} excludeBundles excludeProductIds={products.map((p) => p.id)} onPick={(hit) => setProducts((prev) => [...prev, { id: hit.id, sku: hit.sku, name: hit.name }])} />
+              <SkuCombobox label={t("onlyProducts")} purpose="stock" warehouseId={warehouseId} excludeBundles excludeProductIds={products.map((p) => p.id)} onPick={(hit) => setProducts((prev) => [...prev, { id: hit.id, sku: hit.sku, name: hit.name }])} />
               <p className="text-xs text-muted-foreground">{t("onlyProductsHint")}</p>
               {products.length > 0 ? (
                 <ul className="divide-y rounded-md border text-sm">

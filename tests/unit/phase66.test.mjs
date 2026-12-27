@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS } from "../../lib/catalog/bundle-limits.ts";
-import { bundleSetsAcrossWarehouses, bundleSetsBuildable, derivedBundleCost } from "../../lib/catalog/bundle-math.ts";
+import { bundleSetsAcrossWarehouses, bundleSetsBuildable } from "../../lib/catalog/bundle-math.ts";
+import { componentsCost } from "../../lib/catalog/cost-math.ts";
 import {
   CATALOG_IMPORT_HEADERS,
   parseBundleItems,
@@ -154,23 +155,14 @@ describe("computePushQuantity for bundle listings", () => {
   });
 });
 
-describe("derived bundle cost", () => {
+describe("components cost", () => {
   it("sums component cost x qty with exact decimals", () => {
-    assert.equal(
-      derivedBundleCost(null, [
-        { cost: "120.5", quantity: "1" },
-        { cost: "0.3333", quantity: "3" },
-      ]),
-      "121.4999"
-    );
-    assert.equal(derivedBundleCost(null, [{ cost: "0.1", quantity: "3" }]), "0.3000");
-  });
-  it("an explicit bundle cost wins", () => {
-    assert.equal(derivedBundleCost("99", [{ cost: "500", quantity: "1" }]), "99.0000");
+    assert.equal(componentsCost([{ cost: "120.5", quantity: "1" }, { cost: "0.3333", quantity: "3" }]), "121.4999");
+    assert.equal(componentsCost([{ cost: "0.1", quantity: "3" }]), "0.3000");
   });
   it("unknown when any component cost is missing or the recipe is empty", () => {
-    assert.equal(derivedBundleCost(null, [{ cost: "1", quantity: "1" }, { cost: null, quantity: "1" }]), null);
-    assert.equal(derivedBundleCost(null, []), null);
+    assert.equal(componentsCost([{ cost: "1", quantity: "1" }, { cost: null, quantity: "1" }]), null);
+    assert.equal(componentsCost([]), null);
   });
 });
 

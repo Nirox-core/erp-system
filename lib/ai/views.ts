@@ -14,7 +14,7 @@ export const AI_VIEWS: Readonly<Record<AiAllowlistedView, AiViewDef>> = {
     description: "One row per SKU, combos included. Last 30 days of sales, in the workspace base currency.",
     columns: {
       product_id: ["id", "product"], sku: ["text", "SKU code"], name: ["text", "product name"],
-      cost_price: ["money", "weighted average unit cost; combos use the sum of their components"], selling_price: ["money", "list price"],
+      cost_price: ["money", "full unit cost: purchase cost plus extra costs; products made of other items add up their components"], selling_price: ["money", "list price"],
       margin_pct: ["percent", "list-price margin before freight"], is_bundle: ["boolean", "true for a virtual combo"], currency: ["text", "base currency"],
       units_sold_30d: ["number", "units sold less returns"], revenue_30d: ["money", "net of tax, discount and returns"], cogs_30d: ["money", "cost of units sold"],
       freight_30d: ["money", "courier charges allocated to the SKU"], net_profit_30d: ["money", "revenue less cost less freight; null when cost is unknown"],

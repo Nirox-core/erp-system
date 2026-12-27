@@ -250,7 +250,8 @@ export async function listReturnableLines(orderId: string): Promise<ReturnableLi
         from public.orders o
         join public.order_items i on i.tenant_id = o.tenant_id and i.order_id = o.id
         left join public.order_item_components c on c.tenant_id = i.tenant_id and c.order_item_id = i.id
-        where o.id = ${orderId}::uuid and o.deleted_at is null and o.status in ('shipped', 'delivered', 'return_rto')) l
+        where o.id = ${orderId}::uuid and o.deleted_at is null and o.status in ('shipped', 'delivered', 'return_rto')
+          and not app.product_is_service(i.tenant_id, i.product_id)) l
       where l.open_qty::numeric > 0 order by l.line_no, l.sku`);
     return rows.map((r) => ({
       orderItemId: r.order_item_id, componentProductId: r.component_id, sku: r.sku, name: r.name, comboName: r.combo_name, returnableQty: r.open_qty,

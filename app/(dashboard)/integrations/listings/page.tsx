@@ -69,7 +69,7 @@ export default async function IntegrationsListingsPage({ searchParams }: PagePro
   const catalogByConnector = new Map(catalog.map((c) => [c.id, c]));
 
   const products = canManage
-    ? await listProducts({ page: 1, pageSize: 20, kind: "simple" }).then((r) =>
+    ? await listProducts({ page: 1, pageSize: 20, kind: "simple", purpose: "publish" }).then((r) =>
         r.rows.map((p) => ({
           id: p.id,
           sku: p.sku,

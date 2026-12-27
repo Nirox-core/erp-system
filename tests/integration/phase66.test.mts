@@ -203,7 +203,7 @@ describe("phase 6.6 virtual bundles (real sessions, real DB)", () => {
     assert.ok(detail && detail.product.costVisible);
     assert.equal(Number(detail.product.componentCost), 60);
     assert.equal(Number(detail.product.effectiveCost), 60);
-    assert.equal(detail.product.costPrice, null);
+    assert.equal(Number(detail.product.costPrice), 60, "the cost of a Product is calculated");
     await as("sales");
     const rep = await catalogQueries.getProductDetail(P.csku1.id);
     assert.ok(rep);

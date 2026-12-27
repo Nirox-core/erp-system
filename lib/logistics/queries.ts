@@ -536,7 +536,7 @@ export async function getRtoCandidate(awb: string): Promise<RtoCandidateDto | nu
       select i.id, i.product_id, coalesce(p.track_expiry, false) as track_expiry, i.sku, i.name, i.fulfilled_qty::text as shipped,
         i.returned_qty::text as received, (i.fulfilled_qty - i.returned_qty)::text as remaining
       from public.order_items i left join public.products p on p.tenant_id = i.tenant_id and p.id = i.product_id
-      where i.order_id = ${r.order_id}::uuid order by i.line_no`);
+      where i.order_id = ${r.order_id}::uuid and p.item_kind is distinct from 'service' order by i.line_no`);
     // Combo lines: shipped component units = fulfilled sets x qty per set (same rule as app.order_stock_apply).
     const comps = await tx.execute<{
       id: string;

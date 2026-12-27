@@ -262,6 +262,7 @@ export function CrossListingWizard({
           <div className="space-y-3">
             <SkuCombobox
               id="wiz-product"
+              purpose="publish"
               label={t("wizardPickSku")}
               onPick={(hit: ProductSearchHit) => {
                 setPicked({
