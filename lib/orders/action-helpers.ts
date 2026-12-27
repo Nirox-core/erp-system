@@ -29,6 +29,10 @@ export function ordersFailure(err: unknown, context: string): ActionFailure {
       case "tax_override":
         console.warn(`[${context}] tax override refused`);
         return { ok: false, error: "forbidden", detail: "tax_override" };
+      case "tax_code_save":
+        return { ok: false, error: "forbidden", detail: "tax_code_save" };
+      case "tax_code_conflict":
+        return { ok: false, error: "invalid_input", fieldErrors: { lines: ["tax_code_conflict"] } };
       case "tax_code_unknown":
         return { ok: false, error: "invalid_input", detail: "unknown_tax_code" };
     }

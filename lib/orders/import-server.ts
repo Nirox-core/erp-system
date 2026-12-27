@@ -3,8 +3,9 @@ import "server-only";
 import { sql } from "drizzle-orm";
 
 import type { DbTx } from "@/lib/db";
-import { formatUnits, MoneyError, parseUnits, sumUnits } from "@/lib/money/decimal";
+import { formatUnits, isCurrencyExact, MoneyError, parseUnits, sumUnits } from "@/lib/money/decimal";
 import { TaxEngineError } from "@/lib/tax/engine";
+import { loadDefaultTransport } from "@/lib/tax/transport";
 
 import {
   evaluateOrderImport,
@@ -112,8 +113,9 @@ export async function analyseOrderImport(tx: DbTx, parsed: OrderImportParse, opt
   const errors: OrderImportIssue[] = [...parsed.errors, ...checked.errors];
   const warnings: OrderImportIssue[] = [...parsed.warnings, ...checked.warnings];
 
-  const lineInputs = [...checked.products.values()].map((p) => ({
-    productId: p.id, description: null, quantity: "1", hsnSac: null, taxCode: null, taxReason: null,
+  const transport = parsed.orders.some((o) => o.shippingFee !== null) ? await loadDefaultTransport(tx) : null;
+  const lineInputs = [...[...checked.products.values()].map((p) => p.id), ...(transport ? [transport.id] : [])].map((productId) => ({
+    productId, description: null, quantity: "1", hsnSac: null, taxCode: null, taxReason: null, saveTaxCodeOnItem: false,
   }));
   const priced = await loadPricedProducts(tx, lineInputs);
   // Marketplace files hold what the buyer paid. Where sales tax is added on top (US, Canada) their prices are net.
@@ -143,7 +145,19 @@ export async function analyseOrderImport(tx: DbTx, parsed: OrderImportParse, opt
         productId: product.id, description: null, quantity: line.quantity, unitPrice: price.unitPrice ?? undefined, discount: price.discount, hsnSac: null, taxCode: null, taxReason: null,
       });
     }
-    if (lines.length > 0 && lines.length === order.lines.length && !place.error) {
+    const complete = lines.length > 0 && lines.length === order.lines.length;
+    let shippingFee: string | null = null;
+    if (order.shippingFee !== null) {
+      if (!transport) warnings.push({ row, field: "shipping_fee", code: "shipping_service_missing" });
+      else if (!isCurrencyExact(parseUnits(order.shippingFee), currency)) fail("shipping_fee", "too_many_decimals");
+      else {
+        shippingFee = order.shippingFee;
+        lines.push({
+          productId: transport.id, description: null, quantity: "1", unitPrice: shippingFee, discount: "0", hsnSac: null, taxCode: null, taxReason: null,
+        });
+      }
+    }
+    if (complete && !place.error) {
       try {
         const doc = priceDocument({
           profile,
@@ -183,11 +197,11 @@ export async function analyseOrderImport(tx: DbTx, parsed: OrderImportParse, opt
         fail(issue.field, issue.code);
       }
     }
-    return { order, grandTotal };
+    return { order, grandTotal, shippingFee };
   });
 
   const errorRows = new Set(errors.map((e) => e.row));
-  const previews = orders.map(({ order, grandTotal }) => {
+  const previews = orders.map(({ order, grandTotal, shippingFee }) => {
     const bad = order.rows.some((r) => errorRows.has(r));
     return {
       ref: order.ref,
@@ -196,6 +210,7 @@ export async function analyseOrderImport(tx: DbTx, parsed: OrderImportParse, opt
       customerName: order.customerName,
       orderDate: order.orderDate ?? order.placedAt,
       paymentType: order.paymentType,
+      shippingFee,
       grandTotal: bad ? null : grandTotal,
       status: bad ? ("error" as const) : ("ready" as const),
       existingOrder: existing.get(order.ref.toLowerCase()) ?? null,

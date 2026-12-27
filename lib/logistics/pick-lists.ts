@@ -22,6 +22,8 @@ import { packingLookupSchema, PICK_LIST_MAX_ORDERS, pickListFiltersSchema } from
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EXCLUDED = ["cancelled", "return_rto"];
 const plain = (v: string): string => formatUnits(parseUnits(v));
+/** For `order_items i`: typed-in goods, which nobody can scan. A typed-in service (SAC, chapter 99) is not in the parcel. */
+const UNCOUNTED_ITEM = sql`i.product_id is null and coalesce(i.hsn_sac, '') not like '99%'`;
 const orderNumber = sql`coalesce(o.order_number, o.external_order_id, o.store_order_ref, o.id::text)`;
 
 type HeadRow = {
@@ -106,7 +108,7 @@ export async function loadCombinedPickList(tx: DbTx, pickListId: string): Promis
     where o.tenant_id = app.current_tenant_id() and o.id in (select x::uuid from jsonb_array_elements_text(${active}::jsonb) x)`);
   const manual = await tx.execute<{ order_id: string; number: string; name: string; sku: string | null; quantity: string }>(sql`
     select o.id as order_id, ${orderNumber} as number, i.name, coalesce(i.external_sku, i.sku) as sku, i.quantity::text as quantity
-    from public.orders o join public.order_items i on i.tenant_id = o.tenant_id and i.order_id = o.id and i.product_id is null
+    from public.orders o join public.order_items i on i.tenant_id = o.tenant_id and i.order_id = o.id and ${UNCOUNTED_ITEM}
     where o.tenant_id = app.current_tenant_id() and o.id in (select x::uuid from jsonb_array_elements_text(${active}::jsonb) x)
     order by number, i.line_no`);
   const lines = combinePickRows(
@@ -190,7 +192,7 @@ async function loadPackingDetail(tx: DbTx, orderId: string): Promise<OrderPackin
     order by p.sku, s.expiry_date, s.batch_number, s.id`);
   const manual = await tx.execute<{ name: string; sku: string | null; quantity: string }>(sql`
     select i.name, coalesce(i.external_sku, i.sku) as sku, i.quantity::text as quantity from public.order_items i
-    where i.tenant_id = app.current_tenant_id() and i.order_id = ${orderId}::uuid and i.product_id is null order by i.line_no`);
+    where i.tenant_id = app.current_tenant_id() and i.order_id = ${orderId}::uuid and ${UNCOUNTED_ITEM} order by i.line_no`);
   const items = new Map<string, PackingItem>();
   for (const r of rows) {
     const item = items.get(r.product_id) ?? {

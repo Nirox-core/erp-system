@@ -17,6 +17,7 @@ import { ordersFailure } from "@/lib/orders/action-helpers";
 import { priceForDocument } from "@/lib/orders/pricing";
 import { taxNotesForAudit, validateSplitPayments } from "@/lib/orders/pricing-core";
 import { openSessionCurrency } from "@/lib/orders/queries";
+import { prepareTaxCodeSaves } from "@/lib/orders/save-tax-codes";
 import {
   posCheckoutSchema,
   posRegisterCreateSchema,
@@ -42,7 +43,7 @@ export type PosCheckoutResult = {
 };
 
 /**
- * One POS bill: price on the server (catalog price; overrides only with pos.override_price),
+ * One POS bill: price on the server (catalog price; overrides only with pos.override_price, except the price of a service),
  * pre-check split payments, then app.rpc_pos_checkout atomically creates the delivered order,
  * the `sale` stock legs, the POS-series tax invoice and one receipt per tender.
  * A retry of a finished sale is answered first: the register may have been closed since, or prices changed.
@@ -89,7 +90,7 @@ export async function posCheckoutAction(
         taxExempt: false,
         cashRounding: true,
         allowPriceOverride,
-        allowTaxOverride: false,
+        allowTaxOverride: can(guard.session.role, "tax.override"),
       });
       validateSplitPayments(priced.totals.grand_total, v.payments, currency);
       const payload = {
@@ -114,6 +115,7 @@ export async function posCheckoutAction(
           reference: p.reference,
         })),
       };
+      const saveTaxCodes = await prepareTaxCodeSaves(tx, guard.session.role, v.lines);
       const rows = await tx.execute<{
         order_id: string;
         invoice_id: string;
@@ -142,6 +144,7 @@ export async function posCheckoutAction(
             ...(taxNotes.length ? { tax_notes: taxNotes } : {}),
           },
         });
+        await saveTaxCodes(`POS bill ${row.invoice_number}`);
       }
       return {
         orderId: row.order_id,

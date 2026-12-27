@@ -9,6 +9,8 @@ import { can, type Permission } from "@/lib/auth/rbac";
 import { NoTenantSessionError, withTenant, type DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { loadOversoldStores } from "@/lib/marketplace/store-queries";
+import { parseUnits } from "@/lib/money/decimal";
+import { normalizeTaxCode, regimeUsesTaxCodes } from "@/lib/tax/engine";
 import { TRANSPORT_MODES, VEHICLE_TYPES } from "@/lib/tax/eway-bill";
 import { isMembershipRole, type MembershipRole } from "@/types";
 
@@ -35,7 +37,9 @@ import {
   type PosSessionDto,
   type StoreSalesDto,
   type TaxComponentDto,
+  type TransportRateHint,
 } from "./dto";
+import { highestGoodsTax, isServiceLine } from "./pricing-core";
 import type { OrderListFilters } from "./schemas";
 
 export class OrdersForbiddenError extends Error {
@@ -110,7 +114,7 @@ type OrderRow = {
 
 /** For `orders o`. RLS hides every note from warehouse staff, so it is false for them. */
 const TAX_TO_CHECK = sql`exists (select 1 from public.document_tax_notes n
-  where n.tenant_id = o.tenant_id and n.order_id = o.id and n.reviewed_at is null)`;
+  where n.tenant_id = o.tenant_id and n.order_id = o.id and n.kind = 'fallback' and n.reviewed_at is null)`;
 
 const ORDER_LIST_COLUMNS = sql`
   o.id, o.order_number, o.external_order_id, o.channel, o.source, o.status, o.payment_status,
@@ -315,7 +319,29 @@ type OrderItemRow = {
   line_total: string;
   tax_components: unknown;
   tax_code: string | null;
+  item_kind: string | null;
+  is_transport_service: boolean;
+  service_tax_mode: string | null;
 };
+
+/** The first service taxed like the goods whose saved rate is no longer theirs. A rate someone chose on purpose is not stale. */
+function staleServiceRate(
+  regime: string | null,
+  items: readonly OrderItemRow[],
+  notes: ReadonlyMap<number, { kind: string; tax_code: string; rate_used: string }>
+): TransportRateHint | null {
+  if (!regime || !regimeUsesTaxCodes(regime)) return null;
+  const goods = highestGoodsTax(items.map((i) => ({ service: isServiceLine(i.item_kind, i.hsn_sac), rate: i.tax_rate, code: i.tax_code })));
+  if (!goods) return null;
+  const same = (a: string, b: string) => parseUnits(a) === parseUnits(b);
+  for (const i of items) {
+    if (i.item_kind !== "service" || i.service_tax_mode !== "same_as_goods" || same(i.tax_rate, goods.rate)) continue;
+    const note = notes.get(i.line_no);
+    const chosen = note?.kind === "override" && same(note.rate_used, i.tax_rate) && normalizeTaxCode(note.tax_code) === normalizeTaxCode(i.tax_code ?? "");
+    if (!chosen) return { lineNo: i.line_no, savedRate: i.tax_rate, goodsRate: goods.rate, goodsTaxCode: goods.code };
+  }
+  return null;
+}
 
 /** Order with lines. Read inside an existing tenant transaction (documents / exports reuse it). */
 export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersReadContext): Promise<OrderDetail | null> {
@@ -334,16 +360,18 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
   const r = rows[0];
   if (!r) return null;
   const items = await tx.execute<OrderItemRow>(sql`
-    select id, line_no, product_id, sku, name, hsn_sac, uom, quantity::text as quantity,
+    select oi.id, oi.line_no, oi.product_id, oi.sku, oi.name, oi.hsn_sac, oi.uom, oi.quantity::text as quantity,
+      p.item_kind, coalesce(p.is_transport_service, false) as is_transport_service, p.service_tax_mode,
       reserved_qty::text as reserved_qty, fulfilled_qty::text as fulfilled_qty, returned_qty::text as returned_qty,
       unit_price::text as unit_price, discount::text as discount, taxable_value::text as taxable_value,
-      tax_rate::text as tax_rate, tax_amount::text as tax_amount, line_total::text as line_total, tax_components, tax_code
-    from public.order_items where order_id = ${orderId}::uuid order by line_no
+      tax_rate::text as tax_rate, tax_amount::text as tax_amount, line_total::text as line_total, tax_components, oi.tax_code
+    from public.order_items oi left join public.products p on p.tenant_id = oi.tenant_id and p.id = oi.product_id
+    where oi.order_id = ${orderId}::uuid order by oi.line_no
   `);
   const m = ctx.canViewMoney;
   const notes = m
-    ? await tx.execute<{ id: string; line_no: number; kind: "fallback" | "override"; reason: string | null; reviewed_at: DbTimestamp | null }>(sql`
-        select id, line_no, kind, reason, reviewed_at from public.document_tax_notes
+    ? await tx.execute<{ id: string; line_no: number; kind: "fallback" | "override"; reason: string | null; tax_code: string; rate_used: string; reviewed_at: DbTimestamp | null }>(sql`
+        select id, line_no, kind, reason, tax_code, rate_used::text as rate_used, reviewed_at from public.document_tax_notes
         where order_id = ${orderId}::uuid order by created_at, id
       `)
     : [];
@@ -404,7 +432,8 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
     placeOfSupply: r.place_of_supply,
     taxProfileId: r.tax_profile_id,
     taxState: invoiced ? "invoiced" : fixed ? "fixed" : shipped[0]?.booked ? "shipped" : "editable",
-    uncheckedTaxNoteIds: notes.filter((n) => n.reviewed_at === null).map((n) => n.id),
+    uncheckedTaxNoteIds: notes.filter((n) => n.kind === "fallback" && n.reviewed_at === null).map((n) => n.id),
+    transportRateHint: m ? staleServiceRate(r.tax_regime, items, noteByLine) : null,
     taxRegime: r.tax_regime,
     pricesIncludeTax: r.prices_include_tax === true,
     subtotal: money(r.subtotal, m),
@@ -431,6 +460,9 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
         id: i.id,
         lineNo: i.line_no,
         productId: i.product_id,
+        itemKind: i.item_kind,
+        isTransportService: i.is_transport_service,
+        serviceTaxMode: i.service_tax_mode,
         sku: i.sku,
         name: i.name,
         hsnSac: i.hsn_sac,

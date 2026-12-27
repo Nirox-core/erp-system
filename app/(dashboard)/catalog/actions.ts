@@ -56,8 +56,9 @@ import type { ActionFailure, ActionResult, ActionResultWith } from "@/lib/db/err
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { formatUnits, parseUnits } from "@/lib/money/decimal";
 import { sniffImage } from "@/lib/storage/image-sniff";
-import { assignableTaxCode, lockedTaxCodeFinder, UnknownTaxCodeError } from "@/lib/tax/codes";
+import { assignableTaxCode, loadTaxCodes, lockedTaxCodeFinder, UnknownTaxCodeError } from "@/lib/tax/codes";
 import { normalizeTaxCode } from "@/lib/tax/engine";
+import { taxCodeState } from "@/lib/tax/rates";
 import { removeProductImageObjects, uploadProductImageObject } from "@/lib/supabase/storage";
 
 type ProductColumns = {
@@ -908,12 +909,15 @@ export type ProductSearchHit = {
   isBundle: boolean;
   itemKind: ItemKind;
   isTransportService: boolean;
+  serviceTaxMode: ServiceTaxMode;
   /** false: nothing is counted, so `available` says nothing (services, uncounted boxes). Products are counted by component. */
   trackInventory: boolean;
   /** Stock forms ask for a batch when this product comes in or is counted. */
   trackExpiry: boolean;
   /** Full cost of one unit, only when picking the items of a Product and only for roles with catalog.view_cost. */
   costPrice?: string | null;
+  /** Only for purchases: the rate of the item's tax code, or the workspace's default rate. A starting value, null when there is none. */
+  defaultTaxRate?: string | null;
 };
 
 const productSearchSchema = z.object({
@@ -939,6 +943,7 @@ function toSearchHit(product: ProductDTO, currency: string | null, available?: s
     isBundle: product.isBundle,
     itemKind: product.itemKind,
     isTransportService: product.isTransportService,
+    serviceTaxMode: product.serviceTaxMode,
     trackInventory: product.trackInventory,
     trackExpiry: product.trackExpiry,
   };
@@ -948,6 +953,16 @@ function toSearchHit(product: ProductDTO, currency: string | null, available?: s
 async function availabilityFor(warehouseId: string | undefined, productIds: string[]): Promise<Map<string, string>> {
   if (!warehouseId || productIds.length === 0) return new Map();
   return listAvailabilityAt(warehouseId, productIds);
+}
+
+/** Rate a purchase line starts with. An item whose code has no rate gets the default rate, as on a bill. */
+async function purchaseTaxRates(purpose: string, products: readonly ProductDTO[]): Promise<(p: ProductDTO) => { defaultTaxRate?: string | null }> {
+  if (purpose !== "purchase" || products.length === 0) return () => ({});
+  const table = await withTenant(loadTaxCodes);
+  return (p) => {
+    const state = taxCodeState(p.taxCode, table);
+    return { defaultTaxRate: state.kind === "known" ? state.rate : (table?.defaultRate ?? null) };
+  };
 }
 
 /** Server-side SKU / name search for comboboxes. No cost or margin, except the cost of items while building a Product (cost roles). */
@@ -964,10 +979,12 @@ export async function searchProductsAction(
       parsed.data.warehouseId,
       list.rows.map((row) => row.id)
     );
+    const taxRate = await purchaseTaxRates(parsed.data.purpose, list.rows);
     return {
       ok: true,
       data: list.rows.map((row) => ({
         ...toSearchHit(row, list.meta.currency, stock.get(row.id)),
+        ...taxRate(row),
         ...(parsed.data.purpose === "component" && row.costVisible ? { costPrice: row.costPrice } : {}),
       })),
     };
@@ -1001,7 +1018,8 @@ export async function lookupProductAction(
     if (!product) return { ok: true, data: null };
     const stock = await availabilityFor(parsed.data.warehouseId, [product.id]);
     const meta = await listProducts({ q: product.sku, page: 1, pageSize: 1 });
-    return { ok: true, data: toSearchHit(product, meta.meta.currency, stock.get(product.id)) };
+    const taxRate = await purchaseTaxRates(parsed.data.purpose, [product]);
+    return { ok: true, data: { ...toSearchHit(product, meta.meta.currency, stock.get(product.id)), ...taxRate(product) } };
   } catch (err) {
     if (err instanceof CatalogForbiddenError) return { ok: false, error: "forbidden" };
     console.error("[catalog-lookup] lookup failed", err);

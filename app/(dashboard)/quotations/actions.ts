@@ -26,6 +26,7 @@ import { generateQuoteToken, quoteLinkPath } from "@/lib/crm/token";
 import type { ActionResultWith } from "@/lib/db/errors";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { taxNotesForAudit } from "@/lib/orders/pricing-core";
+import { prepareTaxCodeSaves } from "@/lib/orders/save-tax-codes";
 
 const PATHS = ["/quotations", "/crm"] as const;
 
@@ -77,6 +78,7 @@ export async function saveQuotationAction(input: z.input<typeof quoteSaveSchema>
         revise: v.revise,
         change_summary: v.changeSummary,
       };
+      const saveTaxCodes = await prepareTaxCodeSaves(tx, role, v.lines);
       const r = one(
         await tx.execute<{
           quotation_id: string;
@@ -109,6 +111,7 @@ export async function saveQuotationAction(input: z.input<typeof quoteSaveSchema>
           after: { status: r.status, revision: r.revision, grand_total: total, margin_status: r.margin_status },
           ...(taxNotes.length ? { metadata: { tax_notes: taxNotes } } : {}),
         });
+        await saveTaxCodes(`quote ${r.quote_number}`);
       }
       return {
         quotationId: r.quotation_id,

@@ -10,6 +10,8 @@ import { isMembershipRole } from "@/types";
 
 import { normalizeTaxCode, regimeUsesTaxCodes } from "./engine";
 import { readTaxRates, type TaxCodeRate } from "./rates";
+import { listServices, loadDefaultTransport } from "./transport";
+import type { TransportSettingsDTO } from "./transport-schemas";
 
 export type TaxRatesDTO = {
   name: string;
@@ -65,5 +67,19 @@ export async function getTaxRates(): Promise<TaxRatesDTO | null> {
       unknownCodes: used.filter((u) => !known.has(u.key)).map((u) => ({ code: u.code, products: u.n })),
       updatedAt: toIso(profile.updated_at),
     };
+  });
+}
+
+/** The default transport item and the services to choose from. Whoever writes bills needs it, so catalog.view decides. */
+export async function getTransportSettings(): Promise<TransportSettingsDTO | null> {
+  return withTenant(async (tx) => {
+    const roleRows = await tx.execute<{ role: string | null }>(sql`select app.current_role() as role`);
+    const role = roleRows[0]?.role ?? null;
+    if (!isMembershipRole(role) || !can(role, "catalog.view")) throw new SettingsForbiddenError();
+    const rows = await tx.execute<{ updated_at: DbTimestamp }>(sql`
+      select updated_at from public.tax_profiles where is_default order by created_at limit 1
+    `);
+    if (!rows[0]) return null;
+    return { defaultService: await loadDefaultTransport(tx), services: await listServices(tx), updatedAt: toIso(rows[0].updated_at) };
   });
 }

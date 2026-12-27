@@ -5,12 +5,14 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
+import type { z } from "zod";
+
 import { createWarehouseAction } from "@/app/(dashboard)/catalog/actions";
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction, toActionFailure } from "@/lib/auth/guards";
-import { assertFresh, catalogFailure, invalidInput, requireRoleLocked, StaleRecordError } from "@/lib/catalog/action-helpers";
-import { withTenant } from "@/lib/db";
+import { assertFresh, CATALOG_WRITERS, catalogFailure, invalidInput, requireRoleLocked, StaleRecordError } from "@/lib/catalog/action-helpers";
+import { withTenant, type DbTx } from "@/lib/db";
 import type { ActionFailure, ActionResult, ActionResultWith } from "@/lib/db/errors";
 import {
   businessProfileUpdateSchema,
@@ -21,6 +23,8 @@ import {
 import { lockTaxCodes } from "@/lib/tax/codes";
 import { normalizeTaxCode, regimeUsesTaxCodes } from "@/lib/tax/engine";
 import { mergeRateCategories, readTaxRates, removedTaxCodes, taxRateFieldErrors, taxRatesUpdateSchema, type TaxRatesUpdateInput } from "@/lib/tax/rates";
+import { loadDefaultTransport } from "@/lib/tax/transport";
+import { transportServiceCreateSchema, transportSettingsSchema } from "@/lib/tax/transport-schemas";
 import { validateTaxRegistration } from "@/lib/tenant/tax-registration";
 import { brandingSchema } from "@/lib/tenant/workspace-schemas";
 import { sniffImage } from "@/lib/storage/image-sniff";
@@ -435,6 +439,107 @@ export async function updateTaxRatesAction(input: TaxRatesUpdateInput): Promise<
     if (err instanceof ProfileFieldError) return { ok: false, error: "invalid_input", fieldErrors: err.fieldErrors };
     if (err instanceof TaxCodeInUseError) return { ok: false, error: "tax_code_in_use", detail: err.detail };
     return catalogFailure(err, "settings-tax-rates");
+  }
+}
+
+/** One key of the tax profile (app.rpc_transport_default_set); the rates beside it are never sent, so they cannot be lost. */
+async function setDefaultTransport(tx: DbTx, productId: string | null, expectedUpdatedAt: string): Promise<string> {
+  const before = await loadDefaultTransport(tx);
+  const rows = await tx.execute<{ tax_profile_id: string; old_product_id: string; new_product_id: string; updated_at: string }>(sql`
+    select * from app.rpc_transport_default_set(${productId}::uuid, ${expectedUpdatedAt}::timestamptz)
+  `);
+  const row = rows[0];
+  if (!row) throw new Error("rpc_transport_default_set returned no row");
+  if (row.old_product_id !== row.new_product_id) {
+    const after = await loadDefaultTransport(tx);
+    // "" = none: the audit redaction in SQL stores a nested null as {}.
+    await logAction(tx, {
+      action: AUDIT_ACTIONS.taxProfileUpdated,
+      entityType: "tax_profile",
+      entityId: row.tax_profile_id,
+      summary: "Default transport item changed",
+      before: { default_transport_item: before?.sku ?? row.old_product_id },
+      after: { default_transport_item: after?.sku ?? "" },
+    });
+  }
+  return new Date(row.updated_at).toISOString();
+}
+
+/** Settings -> Tax rates: which Service item is the transport charge (null = none). Admin and operations. */
+export async function saveTransportSettingsAction(
+  input: z.input<typeof transportSettingsSchema>
+): Promise<ActionResultWith<{ updatedAt: string }>> {
+  const guard = await guardTenantAction("catalog.manage", "settings.transport");
+  if (!guard.ok) return guard.failure;
+  const parsed = transportSettingsSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  try {
+    const updatedAt = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, CATALOG_WRITERS);
+      return setDefaultTransport(tx, parsed.data.productId, parsed.data.expectedUpdatedAt);
+    });
+    revalidatePath("/", "layout");
+    return { ok: true, data: { updatedAt } };
+  } catch (err) {
+    return catalogFailure(err, "settings-transport");
+  }
+}
+
+const TRANSPORT_SKU = "SRV-TRANSPORT";
+/** SAC for goods transport in India. Other countries have no code for it. */
+const TRANSPORT_SAC_INDIA = "9965";
+
+/**
+ * One click: the "Transport charge" service, made the default. An item from an earlier click is used again. A double click
+ * sends the same expectedUpdatedAt twice: the second one waits for the lock, is refused as `stale` and creates nothing.
+ */
+export async function createDefaultTransportServiceAction(
+  input: z.input<typeof transportServiceCreateSchema>
+): Promise<ActionResultWith<{ productId: string; sku: string; updatedAt: string }>> {
+  const guard = await guardTenantAction("catalog.manage", "settings.transport_create");
+  if (!guard.ok) return guard.failure;
+  const parsed = transportServiceCreateSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  try {
+    const data = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, CATALOG_WRITERS);
+      await lockTaxCodes(tx, "edit");
+      const profiles = await tx.execute<{ tax_regime: string; updated_at: string }>(sql`
+        select tax_regime, updated_at from public.tax_profiles where is_default order by created_at limit 1
+      `);
+      if (!profiles[0]) throw Object.assign(new Error("Default tax profile not found"), { code: "OM002" });
+      assertFresh(profiles[0].updated_at, parsed.data.expectedUpdatedAt);
+      const taken = await tx.execute<{ id: string; sku: string; transport: boolean }>(sql`
+        select id, sku, item_kind = 'service' and is_transport_service as transport from public.products
+        where deleted_at is null and lower(sku) ~ ${`^${TRANSPORT_SKU.toLowerCase()}(-[0-9]+)?$`} order by created_at, id
+      `);
+      let item = taken.find((p) => p.transport);
+      if (!item) {
+        const used = new Set(taken.map((p) => p.sku.toLowerCase()));
+        let sku = TRANSPORT_SKU;
+        for (let n = 2; used.has(sku.toLowerCase()); n += 1) sku = `${TRANSPORT_SKU}-${n}`;
+        const hsnSac = profiles[0].tax_regime === "IN_GST" ? TRANSPORT_SAC_INDIA : null;
+        const created = await tx.execute<{ id: string }>(sql`
+          insert into public.products (tenant_id, sku, name, uom, selling_price, hsn_sac, item_kind, is_sellable, is_transport_service, service_tax_mode, track_inventory)
+          values (app.current_tenant_id(), ${sku}, 'Transport charge', 'ea', 0, ${hsnSac}, 'service', true, true, 'same_as_goods', false)
+          returning id
+        `);
+        if (!created[0]) throw new Error("Transport service insert returned no id");
+        item = { id: created[0].id, sku, transport: true };
+        await logAction(tx, {
+          action: AUDIT_ACTIONS.catalogProductCreated,
+          entityType: "product",
+          entityId: item.id,
+          summary: `Product created: ${sku}`,
+          after: { sku, name: "Transport charge", hsn_sac: hsnSac ?? "", item_kind: "service", is_transport_service: true, service_tax_mode: "same_as_goods" },
+        });
+      }
+      return { productId: item.id, sku: item.sku, updatedAt: await setDefaultTransport(tx, item.id, parsed.data.expectedUpdatedAt) };
+    });
+    revalidatePath("/", "layout");
+    return { ok: true, data };
+  } catch (err) {
+    return catalogFailure(err, "settings-transport-create");
   }
 }
 

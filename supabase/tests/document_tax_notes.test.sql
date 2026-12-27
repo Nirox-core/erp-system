@@ -137,7 +137,8 @@ BEGIN
   FOR c IN SELECT * FROM (VALUES
     ('a rate that is not the code''s', public.td_override(5, 'GST12', 5), 'OM047', 'tax_rate'),
     ('an unknown override code', public.td_override(5, 'NOPE', 18), '22023', 'tax_code'),
-    ('an override without a reason', public.td_override(5, 'GST12', 12, '  '), '22023', 'tax_reason'),
+    ('an override with a one-letter reason', public.td_override(5, 'GST12', 12, 'x'), '22023', 'tax_reason'),
+    ('a free rate on the line''s own code', public.td_line(5, 12, '{"tax_code": "gst5"}'), 'OM047', 'tax_rate'),
     ('another code without a note', public.td_line(5, 12, '{"tax_code": "GST12"}'), 'OM047', 'tax_code'),
     ('a fallback for a code that has a rate', public.td_line(5, 18, '{"tax_code": "gst5", "tax_note": {"kind": "fallback"}}'), 'OM047', 'tax_rate'),
     ('a fallback at another rate', public.td_line(1, 5, '{"tax_code": "OLDVAT", "tax_note": {"kind": "fallback"}}'), 'OM047', 'tax_rate'),
@@ -339,13 +340,13 @@ BEGIN
   PERFORM public.td_is(public.td_notes(r.order_id), '1:fallback:OLDVAT:18:-', 'POS fallback note');
   PERFORM app.rpc_pos_checkout(public.td_doc(jsonb_build_array(public.td_fallback()), h), 'dtn-pos-0001');
   PERFORM public.td_is(public.td_notes(r.order_id), '1:fallback:OLDVAT:18:-', 'POS replay');
-  PERFORM public.td_fails(format('SELECT app.rpc_pos_checkout(%L, ''dtn-pos-0002'')',
-    public.td_doc(jsonb_build_array(public.td_override(5, 'GST12', 12)), h || '{"payments": [{"method": "cash", "amount": "112"}]}')), '42501', 'an admin changes tax at the till', 'tax_override');
+  SELECT o.* INTO r FROM app.rpc_pos_checkout(public.td_doc(jsonb_build_array(public.td_override(5, 'GST12', 12, '')), h || '{"payments": [{"method": "cash", "amount": "112"}]}'), 'dtn-pos-0002') o;
+  PERFORM public.td_is(public.td_notes(r.order_id), '1:override:GST12:12:-', 'a manager changes tax at the till, without a reason');
   PERFORM public.td_fails(format('SELECT app.rpc_order_tax_override(%L, %L, %L, ''dtn-ovr-pos01'')', r.order_id, public.td_seen(r.order_id),
     public.td_line(1, 5, '{"line_no": 1, "tax_code": "GST5", "reason": "after sale"}') - 'product_id'), 'OM043', 'tax change on a counter sale', 'order_invoiced');
 END $$;
 RESET ROLE;
-SELECT ok(true, 'POS notes a fallback once and refuses overrides');
+SELECT ok(true, 'POS notes a fallback once and takes a manager''s change');
 
 -- ---------------------------------------------------------------------------
 -- 9. Quotations: a rep cannot add, change or copy an override, but keeps the saved one

@@ -481,7 +481,7 @@ describe("phase 5A orders, POS, billing and exports (real sessions, real DB)", (
       return (await res.text()).trim().split("\r\n").slice(1).map((r) => r.split(","));
     };
     const paise = (v: string | number | null | undefined) => Math.round(Number(v) * 100);
-    const hsn = `99${String(Date.now()).slice(-6)}`;
+    const hsn = `61${String(Date.now()).slice(-6)}`;
     const other = [{ productId: null, quantity: "2", unitPrice: "100", description: "GST export item", hsnSac: "9988", taxCode: null }];
     const sell = async (overrides: Record<string, unknown>) => {
       const order = ok(

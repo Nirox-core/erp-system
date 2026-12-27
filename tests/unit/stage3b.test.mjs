@@ -135,7 +135,8 @@ describe("order CSV: Amazon", () => {
     const [o] = r.orders;
     assert.deepEqual([o.placedAt, o.orderDate, o.customerName, o.paymentType, o.currency, o.address.countryCode, o.customerPhone], ["2026-12-24T20:15:00.000Z", null, "Asha", "cod", "INR", "IN", null]);
     assert.deepEqual([o.lines[0].unitPrice, o.lines[0].lineTotal], [null, "100"]);
-    assert.deepEqual(issues(r.warnings).sort(), ["2:customer_phone:phone_ignored", "2:shipping_fee:shipping_fee_ignored"]);
+    assert.deepEqual(issues(r.warnings).sort(), ["2:customer_phone:phone_ignored"]);
+    assert.equal(o.shippingFee, "40");
     for (const phone of ["+91+98000", "+1 ext. 1+cmd", "+91 98000 ext. 12|calc"]) assert.deepEqual(issues(file("amazon", H.join("\t"), row({ "ship-phone-number": phone }).join("\t")).errors), ["2:customer_phone:formula_injection"], phone);
   });
 

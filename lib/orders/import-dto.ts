@@ -10,6 +10,8 @@ export type OrderImportOrderPreview = {
   customerName: string | null;
   orderDate: string | null;
   paymentType: "prepaid" | "cod";
+  /** Shipping paid by the buyer that becomes a transport line; null when there is none, or no transport item is set up. */
+  shippingFee: string | null;
   /** Null when the order has errors. */
   grandTotal: string | null;
   status: "ready" | "error";

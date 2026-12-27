@@ -100,7 +100,10 @@ export const customerSchema = z
   })
   .prefault({});
 
+/** Never required; one that is given still says something. */
 export const taxReasonSchema = z.string().trim().min(3, "reason_too_short").max(300);
+/** "Also save this GST on the item": opt-in, and only for roles that may edit items. */
+const saveTaxCodeOnItem = z.boolean().default(false);
 
 /** A document line as entered. Unit price is optional: the catalog price is used when omitted. */
 export const documentLineSchema = z
@@ -112,13 +115,18 @@ export const documentLineSchema = z
     discount: moneySchema.optional(),
     hsnSac: nullable(z.string().trim().regex(/^[0-9]{2,8}$/, "invalid_hsn_sac")),
     uom: z.string().trim().toLowerCase().regex(/^[a-z]{1,10}$/).optional(),
-    /** Tax override: another code from the tenant's table, with the reason. Never a rate. */
+    /** Tax override: another code from the tenant's table, never a rate. The reason is optional. */
     taxCode: nullable(z.string().trim().regex(TAX_CODE_PATTERN)),
     taxReason: nullable(taxReasonSchema),
+    saveTaxCodeOnItem,
   })
   .superRefine((line, ctx) => {
-    if ((line.taxCode === null) !== (line.taxReason === null)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [line.taxCode ? "taxReason" : "taxCode"], message: "required" });
+    // A reason or "save on the item" without a chosen code would be lost silently.
+    if (line.taxCode === null && (line.taxReason !== null || line.saveTaxCodeOnItem)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["taxCode"], message: "required" });
+    }
+    if (line.saveTaxCodeOnItem && !line.productId) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["saveTaxCodeOnItem"], message: "needs_item" });
     }
     if (!line.productId && !line.description) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["description"], message: "required" });
@@ -174,7 +182,7 @@ export const orderListFiltersSchema = z.object({
   paymentType: z.enum(PAYMENT_TYPES).optional(),
   /** `due_soon` = dispatch deadline inside 4 hours; `overdue` = deadline already passed. */
   sla: z.enum(["due_soon", "overdue"]).optional(),
-  /** `check` = has a tax note nobody has checked. */
+  /** `check` = a line was charged the default rate and nobody has checked it. */
   tax: z.enum(["check"]).optional(),
   q: z.string().trim().max(200).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
@@ -219,10 +227,39 @@ export const orderLineTaxSchema = z.object({
   orderId: uuid,
   lineNo: z.number().int().min(1).max(500),
   taxCode: z.string().trim().regex(TAX_CODE_PATTERN),
-  reason: taxReasonSchema,
+  reason: nullable(taxReasonSchema),
+  saveTaxCodeOnItem,
   expectedUpdatedAt: iso,
   idempotencyKey: idempotencyKeySchema,
 });
+
+/** Adds, changes or removes one service line (transport by default) of an order without an issued invoice or a booked courier. */
+export const orderTransportSchema = z
+  .object({
+    orderId: uuid,
+    action: z.enum(["set", "remove"]),
+    /** The service line to change or remove; empty adds one. */
+    lineNo: z.number().int().min(1).max(500).nullable().default(null),
+    /** Empty: the line's own item, or the workspace's default transport item for a new line. */
+    productId: nullable(uuid),
+    /** Charge for the whole line, tax-inclusive when the order's prices are. */
+    amount: moneySchema.optional(),
+    /** Left out = keep the saved tax; null = work it out again; a code = change it. */
+    taxCode: z.string().trim().regex(TAX_CODE_PATTERN).nullable().optional(),
+    reason: nullable(taxReasonSchema),
+    saveTaxCodeOnItem,
+    expectedUpdatedAt: iso,
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .superRefine((v, ctx) => {
+    const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+    if (v.action === "remove") {
+      if (v.lineNo === null) issue("lineNo", "required");
+      return;
+    }
+    if (v.amount === undefined) issue("amount", "required");
+    if (!v.taxCode && (v.reason !== null || v.saveTaxCodeOnItem)) issue("taxCode", "required");
+  });
 
 /** Only the notes that were on screen are marked, so one added meanwhile stays on the list. */
 export const orderTaxCheckedSchema = z.object({

@@ -98,7 +98,7 @@
 - [Due: Launch] [From: Phase 5A Part 1] `rpc_sync_retry` can hit 23505 when an equivalent job was re-queued meanwhile; map it to a friendly "already queued" result.
 - [Due: Launch] [From: Phase 5A Part 1] A product soft-deleted while a listing job is in flight skips `listing_deactivate` for that listing; re-check after the in-flight job finishes.
 - [Due: Launch] [From: Phase 5A Part 1] `expectedUpdatedAt` is still optional on marketplace listing/connection schemas; make it required like products.
-- [Due: Launch] [From: Phase 5A Part 1] SQL `doc_validate_lines` / `doc_check_totals` verify tax arithmetic, not that the rate matches `tax_profiles`. Since migration 028 fallback and override lines are checked; add the same rate check in `app.doc_tax_lines` for lines taxed with the product's own code or without one.
+- [Due: Launch] [From: Phase 5A Part 1] `app.doc_tax_lines` checks the rate of every line since migration 041, except a line sent without the `tax_code` key (the app always sends it). Refuse such lines once no test calls the RPCs without it.
 - [Due: Launch] [From: Phase 5A Part 1] Returns / cancellations touching soft-deleted products are refused by the ledger trigger; decide whether to allow compensating movements for deleted SKUs.
 - [Due: Launch] [From: Phase 5A Part 1] Marketplace order poll: tune `MARKETPLACE_ORDER_POLL_SECONDS` per channel rate limits; add per-tenant fairness to `sync_schedule_order_polls`.
 - [Due: Launch] [From: Phase 5A] KNOWN BOUNDARY: the PDF renderer prints non-Latin-1 text (Indic, Arabic) as `?` and labels are English-only; embed Unicode fonts and localize document labels.
@@ -177,7 +177,6 @@
 - [Due: Launch] [From: Stage 3A Step 2] On Windows, `next build` fails in the prerender of `/_global-error` (`useContext` of null) when the working folder and the path `next` is started from differ in drive-letter case (d: / D:). `npm run build` is not affected; make `scripts/local-env.mjs` normalize the drive letter.
 - [Due: Launch] [From: Stage 3B Step 1] KNOWN BOUNDARY: the Flipkart and Amazon column names were written from their usual export layout, not from a real seller's file. Upload one current export of each and add any header that is refused.
 - [Due: Launch] [From: Stage 3B Step 1] Order upload matches rows by our own SKU only; use the saved marketplace SKU links when the seller SKU differs from ours.
-- [Due: Launch] [From: Stage 3B Step 1] The shipping charge in an Amazon order file is not added to the order (the preview warns); add it as a shipping line with its tax.
 - [Due: Launch] [From: Stage 3B Step 1] Combo parts without stock tracking are not stored with the order, so the pick list and the packing scan do not name them.
 - [Due: Launch] [From: Stage 3B Step 1] KNOWN BOUNDARY: when a connected marketplace itself reports an order as shipped, that is recorded without a packing scan (the parcel has already left).
 - [Due: Launch] [From: Stage 3B Step 1] Live setup: apply migration 037 and deploy the app together (it replaces the unique constraint on marketplace order numbers with a partial index that allows a cancelled upload to be uploaded again).
@@ -297,7 +296,6 @@
 - [Due: Launch] [From: Step 1] Action log: move the remaining fixed English texts to `messages/en.json`, choose the person from a list instead of typing an id, and add the name to the CSV export.
 - [Due: Launch] [From: Step 1] `catalog.test.mts` uses a fixed barcode, so it fails until the local database is reset when another test left a product with it.
 - [Due: Launch] [From: Step 1] `orders.test.mts` exports a whole month as a ZIP, so it gets 413 once the local database holds more than 200 documents for that month (about two days of repeated runs). Give the test its own date range or workspace.
-- [Due: Ops Step 4] [From: Ops Step 2A] `service_tax_mode = 'same_as_goods'` and `is_transport_service` are stored and validated only; tax is still worked out from the service's own tax code until Step 4.
 - [Due: Launch] [From: Ops Step 2A] Live setup: apply migration 040 and deploy the app together (the catalog queries read its new columns and functions). A cost typed by hand on an existing combo is no longer used: its cost is the sum of its items.
 - [Due: Launch] [From: Ops Step 2A] The catalog CSV has no columns for extra cost lines; the export shows only their total, and imported items start without extras.
 - [Due: Launch] [From: Ops Step 2A] The type-change guard counts a quotation past its expiry date as open, because it can still be revised, and names only the first reason. Show the order or quotation numbers that are in the way.
@@ -310,3 +308,8 @@
 - [Due: Launch] [From: Ops Step 2B] `ComboBadge` (inventory and RTO receiving) does the same as `ItemTypeBadge`; replace it and delete the file.
 - [Due: Launch] [From: Ops Step 2B] History shows the stored code of an item type (`goods`, `associated`, `service`) instead of its name.
 - [Due: Launch] [From: Ops Step 2B] Two-connection test for a type change against an order written at the same moment (both now take the `item_kind` lock before the product row; checked by reading the code, not reproduced).
+- [Due: Ops Step 4B] [From: Ops Step 4A] Build the screens: transport card on the order (`setOrderTransportAction`, `transportRateHint`), transport item in Settings -> Tax rates, service price for sales reps on POS and quotations, GST picker on POS, purchase order and debit note rate prefilled from `defaultTaxRate`; then Playwright and `npm run build`.
+- [Due: Ops Step 4B] [From: Ops Step 4A] `components/commerce/line-tax.tsx` still asks for a reason before it saves a changed GST. Make it optional and add the "Also save this GST on the item" checkbox (`saveTaxCodeOnItem`).
+- [Due: Launch] [From: Ops Step 4A] Live setup: apply migration 041 and deploy the app together (the app calls its new functions).
+- [Due: Launch] [From: Ops Step 4A] GSTR-1 lists services (SAC 99) with unit `NA` and quantity 0, and transport on a mixed bill takes the goods' highest rate. Confirm both with the accountant.
+- [Due: Launch] [From: Ops Step 4A] Transport can't be changed on POS bills or marketplace orders after they are saved (`channel_invoiced`); it needs a credit note.

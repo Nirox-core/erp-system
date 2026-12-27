@@ -9,15 +9,16 @@ import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction } from "@/lib/auth/guards";
 import { can, PERMISSIONS, type Permission } from "@/lib/auth/rbac";
 import { invalidInput, requireRoleLocked } from "@/lib/catalog/action-helpers";
-import { withTenant } from "@/lib/db";
+import { withTenant, type DbTx } from "@/lib/db";
 import type { ActionFailure, ActionResultWith } from "@/lib/db/errors";
 import { rpcDto } from "@/lib/db/json";
 import { orderReallocateSchema } from "@/lib/inventory/schemas";
 import { ordersFailure } from "@/lib/orders/action-helpers";
 import { toRpcAddress } from "@/lib/orders/dto";
-import { loadB2bBuyer, priceForDocument, repriceOrderLine, tenantBaseCurrency, type BuyerContext } from "@/lib/orders/pricing";
+import { loadB2bBuyer, priceForDocument, priceServiceLine, repriceOrderLine, tenantBaseCurrency, type BuyerContext } from "@/lib/orders/pricing";
 import { taxNotesForAudit } from "@/lib/orders/pricing-core";
 import { openSessionCurrency } from "@/lib/orders/queries";
+import { prepareTaxCodeSaves } from "@/lib/orders/save-tax-codes";
 import {
   channelFetchSchema,
   documentLineSchema,
@@ -26,7 +27,9 @@ import {
   orderSyncJobSchema,
   orderTaxCheckedSchema,
   orderTransitionSchema,
+  orderTransportSchema,
 } from "@/lib/orders/schemas";
+import { loadDefaultTransport } from "@/lib/tax/transport";
 
 /**
  * Orders: guard (RBAC) -> Zod -> withTenant (verified session, app.current_tenant_id, RLS) ->
@@ -116,6 +119,7 @@ export async function createOrderAction(
         lines: priced.lines,
         totals: priced.totals,
       };
+      const saveTaxCodes = await prepareTaxCodeSaves(tx, guard.session.role, v.lines);
       const rows = await tx.execute<{
         order_id: string;
         order_number: string;
@@ -145,6 +149,7 @@ export async function createOrderAction(
             ...(taxNotes.length ? { tax_notes: taxNotes } : {}),
           },
         });
+        await saveTaxCodes(`order ${row.order_number}`);
       }
       return {
         orderId: row.order_id,
@@ -216,7 +221,7 @@ export async function transitionOrderAction(
 }
 
 /**
- * Another configured tax code on one line of an order without an issued invoice. The browser sends the code and the
+ * Another configured tax code on one line of an order without an issued invoice. The browser sends the code and maybe a
  * reason; the line is priced here and app.rpc_order_tax_override re-checks role, version, invoice state and rate.
  */
 export async function overrideOrderLineTaxAction(
@@ -231,6 +236,7 @@ export async function overrideOrderLineTaxAction(
     const data = await withTenant(async (tx) => {
       await requireRoleLocked(tx, PERMISSIONS["tax.override"]);
       const line = await repriceOrderLine(tx, v.orderId, v.lineNo, v.taxCode);
+      const saveTaxCodes = await prepareTaxCodeSaves(tx, guard.session.role, v.saveTaxCodeOnItem ? [await savedLineItem(tx, v.orderId, v.lineNo, v.taxCode)] : []);
       const rows = await tx.execute<{
         order_id: string;
         order_number: string | null;
@@ -251,8 +257,9 @@ export async function overrideOrderLineTaxAction(
           summary: `Tax changed on line ${v.lineNo} of order ${row.order_number ?? row.order_id}`,
           before: row.before,
           after: row.after,
-          metadata: { line_no: v.lineNo, reason: v.reason },
+          metadata: { line_no: v.lineNo, ...(v.reason ? { reason: v.reason } : {}) },
         });
+        await saveTaxCodes(`order ${row.order_number ?? row.order_id}`);
       }
       return { orderId: row.order_id, replayed: row.replayed };
     });
@@ -261,6 +268,98 @@ export async function overrideOrderLineTaxAction(
   } catch (err) {
     return ordersFailure(err, "orders-tax-override");
   }
+}
+
+/** The item to put the code on. A line that is not in the catalog has none. */
+async function savedLineItem(tx: DbTx, orderId: string, lineNo: number, taxCode: string) {
+  const rows = await tx.execute<{ product_id: string | null }>(sql`
+    select product_id from public.order_items where order_id = ${orderId}::uuid and line_no = ${lineNo}
+  `);
+  const productId = rows[0]?.product_id ?? null;
+  if (!productId) throw Object.assign(new Error("the line has no item"), { code: "OM043", detail: "save_needs_item" });
+  return { productId, taxCode, saveTaxCodeOnItem: true };
+}
+
+export type OrderTransportResult = { orderId: string; lineNo: number; replayed: boolean };
+
+/**
+ * Adds, changes or removes a service line (the default transport item unless another is chosen) on a saved order. The browser
+ * sends the amount and maybe a tax code; the line is priced here and app.rpc_order_transport_set re-checks role, version,
+ * invoice / courier state, rate and arithmetic, then works out the totals of the order.
+ */
+export async function setOrderTransportAction(input: z.input<typeof orderTransportSchema>): Promise<ActionResultWith<OrderTransportResult>> {
+  const guard = await guardTenantAction("tax.override", "orders.transport");
+  if (!guard.ok) return guard.failure;
+  const parsed = orderTransportSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const v = parsed.data;
+  try {
+    const data = await withTenant(async (tx) => {
+      await requireRoleLocked(tx, PERMISSIONS["tax.override"]);
+      let change: Record<string, unknown> = { action: "remove", line_no: v.lineNo };
+      let saveTaxCodes: (document: string) => Promise<void> = async () => undefined;
+      if (v.action === "set" && v.amount !== undefined) {
+        const productId = v.productId ?? (await transportItem(tx, v.orderId, v.lineNo));
+        const tax = v.taxCode === undefined && v.lineNo !== null ? { mode: "keep" as const } : v.taxCode ? { mode: "override" as const, code: v.taxCode } : { mode: "auto" as const };
+        saveTaxCodes = await prepareTaxCodeSaves(tx, guard.session.role, [{ productId, taxCode: v.taxCode, saveTaxCodeOnItem: v.saveTaxCodeOnItem }]);
+        change = {
+          action: "set",
+          line_no: v.lineNo,
+          product_id: productId,
+          unit_price: v.amount,
+          tax_mode: tax.mode,
+          tax_code: tax.mode === "override" ? tax.code : null,
+          reason: v.reason,
+          priced: await priceServiceLine(tx, v.orderId, { lineNo: v.lineNo, productId, amount: v.amount, tax }),
+        };
+      }
+      const rows = await tx.execute<{
+        order_id: string;
+        order_number: string | null;
+        line_no: number;
+        before: Record<string, unknown> | null;
+        after: Record<string, unknown> | null;
+        replayed: boolean;
+      }>(sql`
+        select * from app.rpc_order_transport_set(${v.orderId}::uuid, ${v.expectedUpdatedAt}::timestamptz,
+          ${JSON.stringify(change)}::jsonb, ${v.idempotencyKey})
+      `);
+      const row = rows[0];
+      if (!row) throw new Error("rpc_order_transport_set returned no row");
+      if (!row.replayed) {
+        const order = `order ${row.order_number ?? row.order_id}`;
+        await logAction(tx, {
+          action: AUDIT_ACTIONS.orderTransportChanged,
+          entityType: "order",
+          entityId: row.order_id,
+          summary: `Service charge ${v.action === "remove" ? "removed from" : v.lineNo === null ? "added to" : "changed on"} ${order}`,
+          before: row.before,
+          after: row.after,
+          metadata: { line_no: row.line_no, ...(v.reason ? { reason: v.reason } : {}) },
+        });
+        await saveTaxCodes(order);
+      }
+      return { orderId: row.order_id, lineNo: row.line_no, replayed: row.replayed };
+    });
+    revalidateOrders();
+    return { ok: true, data };
+  } catch (err) {
+    return ordersFailure(err, "orders-transport");
+  }
+}
+
+async function transportItem(tx: DbTx, orderId: string, lineNo: number | null): Promise<string> {
+  if (lineNo === null) {
+    const service = await loadDefaultTransport(tx);
+    if (!service) throw Object.assign(new Error("no default transport item"), { code: "OM043", detail: "transport_not_configured" });
+    return service.id;
+  }
+  const rows = await tx.execute<{ product_id: string | null }>(sql`
+    select product_id from public.order_items where order_id = ${orderId}::uuid and line_no = ${lineNo}
+  `);
+  if (!rows[0]) throw Object.assign(new Error("order line not found"), { code: "OM002", detail: "line_no" });
+  if (!rows[0].product_id) throw Object.assign(new Error("this line is not a service"), { code: "OM043", detail: "not_a_service" });
+  return rows[0].product_id;
 }
 
 /** Takes an order off the "Check tax" list. Nothing is recalculated: only who checked it and when is written. */
@@ -283,7 +382,7 @@ export async function markOrderTaxCheckedAction(
       // A second click, or a colleague who was faster, finds nothing left to mark.
       const checked = await tx.execute<{ line_no: number; kind: string; tax_code: string; rate_used: string }>(sql`
         update public.document_tax_notes set reviewed_by = app.current_app_user_id(), reviewed_at = now()
-        where order_id = ${v.orderId}::uuid and id in (${ids}) and reviewed_at is null
+        where order_id = ${v.orderId}::uuid and id in (${ids}) and kind = 'fallback' and reviewed_at is null
         returning line_no, kind, tax_code, rate_used::text as rate_used
       `);
       if (checked.length > 0) {
@@ -451,7 +550,7 @@ export async function previewDocumentAction(
         taxExempt: buyer?.taxExempt ?? false,
         cashRounding: v.surface === "pos",
         allowPriceOverride,
-        allowTaxOverride: v.surface === "order" && can(guard.session.role, "tax.override"),
+        allowTaxOverride: can(guard.session.role, "tax.override"),
       });
       return {
         currency,

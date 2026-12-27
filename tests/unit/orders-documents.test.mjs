@@ -498,20 +498,20 @@ test("tax lines: own code, fallback and override each say how they were taxed", 
   assert.deepEqual([plain.tax_code, plain.tax_rate, plain.tax_note], [null, "18", null]);
   const doc = priceTax({}, [TAX_LINE, { ...TAX_LINE, taxCode: "gst5", taxReason: "Agreed" }], "OLDVAT");
   assert.deepEqual([doc.lines[0].tax_code, doc.lines[0].tax_rate, doc.lines[0].tax_note], ["OLDVAT", "18", { kind: "fallback" }]);
-  assert.deepEqual([doc.lines[1].tax_code, doc.lines[1].tax_rate, doc.lines[1].tax_note], ["GST5", "5", { kind: "override", reason: "Agreed" }]);
+  assert.deepEqual([doc.lines[1].tax_code, doc.lines[1].tax_rate, doc.lines[1].tax_note], ["GST5", "5", { kind: "override", reason: "Agreed", from_code: "OLDVAT", from_rate: "18" }]);
   assert.deepEqual(taxNotesForAudit(doc.lines), [
     { line_no: 1, kind: "fallback", tax_code: "OLDVAT", tax_rate: "18" },
-    { line_no: 2, kind: "override", tax_code: "GST5", tax_rate: "5", reason: "Agreed" },
+    { line_no: 2, kind: "override", tax_code: "GST5", tax_rate: "5", old_tax_code: "OLDVAT", old_tax_rate: "18", reason: "Agreed" },
   ]);
   assert.deepEqual(taxNotesForAudit(priceTax({}, [TAX_LINE], "GST5").lines), []);
   // An export charges nothing, so an unknown code is no problem there.
   assert.equal(priceTax({ context: { currency: "INR", buyerCountry: "US" } }, [TAX_LINE], "OLDVAT").lines[0].tax_note, null);
 });
 
-test("tax overrides need permission, a reason and a configured code", () => {
+test("tax overrides need permission and a configured code, not a reason", () => {
   const change = { ...TAX_LINE, taxCode: "GST5", taxReason: "Agreed" };
   assert.equal(pricingCode(() => priceTax({ allowTaxOverride: false }, [change])), "tax_override");
-  assert.equal(pricingCode(() => priceTax({}, [{ ...change, taxReason: null }])), "tax_override");
+  assert.equal(priceTax({}, [{ ...change, taxReason: null }]).lines[0].tax_note.reason, null);
   assert.equal(pricingCode(() => priceTax({}, [{ ...change, taxCode: "GST99" }])), "tax_code_unknown");
   assert.equal(pricingCode(() => priceTax({}, [{ ...change, taxCode: "constructor" }])), "tax_code_unknown");
 });
@@ -520,6 +520,8 @@ test("a sales rep keeps saved overrides but cannot add, change or copy one", () 
   const saved = [{ productId: "p1", taxCode: "GST5", reason: "Agreed" }];
   assert.equal(keepsSavedOverrides([], saved), true);
   assert.equal(keepsSavedOverrides([{ productId: "p1", taxCode: "gst5", reason: "Agreed" }], saved), true);
-  for (const patch of [{ productId: "p2" }, { taxCode: "GST12" }, { reason: "Mine" }]) assert.equal(keepsSavedOverrides([{ ...saved[0], ...patch }], saved), false);
+  for (const patch of [{ productId: "p2" }, { taxCode: "GST12" }, { reason: "Mine" }, { reason: null }]) assert.equal(keepsSavedOverrides([{ ...saved[0], ...patch }], saved), false);
   assert.equal(keepsSavedOverrides([saved[0], saved[0]], saved), false);
+  const silent = [{ ...saved[0], reason: null }];
+  assert.equal(keepsSavedOverrides(silent, silent), true, "a saved change without a reason is kept too");
 });

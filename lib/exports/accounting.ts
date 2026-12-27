@@ -379,11 +379,13 @@ export function gstr1Hsn(docs: readonly ExportDocument[], buyers: "b2b" | "b2c")
     const inr = (value: string) => sign * parseUnits(value) * d.rate;
     for (const l of d.lines) {
       const hsn = l.hsnSac ?? "";
-      const uqc = UQC[(l.uom ?? "ea").toLowerCase()] ?? "OTH-OTHERS";
+      // Services (SAC, chapter 99) have no unit and no quantity in table 12.
+      const service = hsn.startsWith("99");
+      const uqc = service ? "NA" : (UQC[(l.uom ?? "ea").toLowerCase()] ?? "OTH-OTHERS");
       const rate = formatUnits(parseUnits(l.taxRate));
       const key = `${hsn}|${uqc}|${rate}`;
       const row = agg.get(key) ?? { hsn, desc: l.description, uqc, rate, qty: BigInt(0), value: BigInt(0), taxable: BigInt(0), igst: BigInt(0), cgst: BigInt(0), sgst: BigInt(0) };
-      row.qty += sign * parseUnits(l.quantity);
+      if (!service) row.qty += sign * parseUnits(l.quantity);
       row.value += inr(l.lineTotal);
       row.taxable += inr(l.taxableValue);
       for (const c of l.components) {

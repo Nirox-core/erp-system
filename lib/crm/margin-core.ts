@@ -15,6 +15,7 @@ export type MarginLine = {
   taxRate: string;
   costPrice: string | null;
   catalogPrice: string | null;
+  service?: boolean;
 };
 
 export type MarginResult = {
@@ -49,6 +50,8 @@ export function evaluateMargin(input: {
     const rev = parseUnits(l.taxableValue) * rate;
     if (l.productId === null) return { costPrice: null, marginPct: null, belowFloor: false };
     if (l.costPrice === null) {
+      // The price of a service is agreed per bill; without a cost there is no margin to protect.
+      if (l.service) return { costPrice: null, marginPct: null, belowFloor: false };
       // Unknown cost: anything under the catalog price needs a manager (tolerance 0.01, as in SQL).
       if (l.catalogPrice === null) return { costPrice: null, marginPct: null, belowFloor: true };
       const hundred = BigInt(100) * pow(4);

@@ -35,7 +35,7 @@ export const GENERIC_ORDER_HEADERS = [
 type Field =
   | "order_ref" | "line_id" | "order_date" | "customer_name" | "buyer_name" | "customer_phone" | "shipping_address" | "address_2" | "address_3"
   | "city" | "state" | "postal_code" | "country" | "payment_type" | "is_cod" | "sku" | "quantity" | "unit_price" | "line_total" | "discount"
-  | "shipping_fee" | "status" | "fulfilment" | "currency";
+  | "shipping_fee" | "shipping_discount" | "status" | "fulfilment" | "currency";
 
 /** Normalised header -> field. The first alias of a field that the file has wins. */
 const ALIASES: Record<Exclude<OrderImportPreset, "generic">, Partial<Record<Field, readonly string[]>>> = {
@@ -81,6 +81,7 @@ const ALIASES: Record<Exclude<OrderImportPreset, "generic">, Partial<Record<Fiel
     line_total: ["item price"],
     discount: ["item promotion discount"],
     shipping_fee: ["shipping price"],
+    shipping_discount: ["ship promotion discount", "shipping promotion discount"],
     status: ["order status", "item status"],
     fulfilment: ["fulfillment channel", "fulfilment channel"],
     currency: ["currency"],
@@ -125,6 +126,8 @@ export type ParsedOrder = {
   paymentType: "prepaid" | "cod";
   currency: string | null;
   lines: ParsedOrderLine[];
+  /** What the buyer paid for shipping, all rows of the order together (Amazon); null when nothing. */
+  shippingFee: string | null;
 };
 export type OrderImportParse = {
   preset: OrderImportPreset;
@@ -274,7 +277,7 @@ export function parseOrderImport(text: string, preset: OrderImportPreset, today:
   if (body.length === 0) throw new OrderImportFileFailure("empty");
 
   const out: OrderImportParse = { preset, totalRows: body.length, orders: [], skipped: [], errors: [], warnings: [] };
-  type Group = { ref: string; rows: number[]; shared: Map<Field, string>; lines: ParsedOrderLine[]; seen: Set<string> };
+  type Group = { ref: string; rows: number[]; shared: Map<Field, string>; lines: ParsedOrderLine[]; seen: Set<string>; shipping: bigint };
   const groups = new Map<string, Group>();
 
   body.forEach((record, i) => {
@@ -320,7 +323,7 @@ export function parseOrderImport(text: string, preset: OrderImportPreset, today:
     }
     if (!/^[\x20-\x7E]+$/.test(ref)) return fail("order_ref", "invalid_reference");
     const key = ref.toLowerCase();
-    const group: Group = groups.get(key) ?? { ref, rows: [], shared: new Map(), lines: [], seen: new Set() };
+    const group: Group = groups.get(key) ?? { ref, rows: [], shared: new Map(), lines: [], seen: new Set(), shipping: BigInt(0) };
     groups.set(key, group);
     group.rows.push(row);
 
@@ -334,7 +337,7 @@ export function parseOrderImport(text: string, preset: OrderImportPreset, today:
 
     const sku = cells.get("sku");
     if (!sku && !broken) fail("sku", "required");
-    const decimal = (field: "quantity" | "unit_price" | "line_total" | "discount"): string | null => {
+    const decimal = (field: "quantity" | "unit_price" | "line_total" | "discount" | "shipping_fee" | "shipping_discount"): string | null => {
       const value = cells.get(field);
       if (value === undefined) return null;
       const plain = plainDecimal(value, preset);
@@ -357,8 +360,12 @@ export function parseOrderImport(text: string, preset: OrderImportPreset, today:
       fail(columns.has("unit_price") ? "unit_price" : "line_total", "required");
       return;
     }
-    if (preset === "amazon" && /[1-9]/.test(cells.get("shipping_fee") ?? "")) out.warnings.push({ row, field: "shipping_fee", code: "shipping_fee_ignored" });
     const one = parseUnits("1");
+    const shipping = parseUnits(decimal("shipping_fee") ?? "0") - parseUnits(decimal("shipping_discount") ?? "0");
+    if (shipping > MAX_LINE_AMOUNT * one) {
+      fail("shipping_fee", "amount_too_large");
+      broken = true;
+    }
     if (quantity !== null && parseUnits(quantity) * parseUnits(unitPrice ?? "1") > MAX_LINE_AMOUNT * one * one) {
       fail("quantity", "amount_too_large");
       broken = true;
@@ -373,6 +380,7 @@ export function parseOrderImport(text: string, preset: OrderImportPreset, today:
     if (group.seen.has(mark)) return fail(lineId ? "line_id" : "sku", "duplicate_line");
     group.seen.add(mark);
     group.lines.push({ row, lineId, sku, quantity, unitPrice, lineTotal, discount });
+    if (shipping > BigInt(0)) group.shipping += shipping;
   });
 
   for (const g of groups.values()) {
@@ -380,7 +388,8 @@ export function parseOrderImport(text: string, preset: OrderImportPreset, today:
     const get = (f: Field) => g.shared.get(f) ?? null;
     const fail = (field: Field, code: string) => out.errors.push({ row, field, code });
     const warn = (field: Field, code: string) => out.warnings.push({ row, field, code });
-    if (g.lines.length > ORDER_IMPORT_MAX_LINES) fail("sku", "too_many_lines");
+    // The shipping charge becomes a line too.
+    if (g.lines.length + (g.shipping > BigInt(0) ? 1 : 0) > ORDER_IMPORT_MAX_LINES) fail("sku", "too_many_lines");
 
     const date = get("order_date") === null ? null : parseOrderDate(get("order_date")!);
     if (get("order_date") !== null) {
@@ -419,6 +428,7 @@ export function parseOrderImport(text: string, preset: OrderImportPreset, today:
       paymentType: payment ?? "prepaid",
       currency,
       lines: g.lines,
+      shippingFee: g.shipping > BigInt(0) ? formatUnits(g.shipping) : null,
     });
   }
   if (out.orders.length === 0 && out.errors.length === 0 && out.skipped.length === 0) throw new OrderImportFileFailure("empty");

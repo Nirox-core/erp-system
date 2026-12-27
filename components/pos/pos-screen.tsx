@@ -28,7 +28,8 @@ import type { ActionFailure } from "@/lib/db/errors";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import { countsStock } from "@/lib/catalog/stock-counted";
 import { formatMoney, formatNumber } from "@/lib/format";
-import { currencyMinorUnits, formatUnits, isPlainDecimal, lineGross, parseUnits, shareOf, sumUnits } from "@/lib/money/decimal";
+import { currencyMinorUnits, formatUnits, isPlainDecimal, parseUnits, sumUnits } from "@/lib/money/decimal";
+import { spreadCartDiscount } from "@/lib/orders/cart-discount";
 import type { PosRegisterDto } from "@/lib/orders/dto";
 import { POS_PAYMENT_METHODS, posCheckoutSchema, posRegisterCreateSchema, posRegisterUpdateSchema, posSessionCloseSchema, posSessionOpenSchema } from "@/lib/orders/schemas";
 
@@ -41,6 +42,8 @@ type CartLine = {
   discount: string;
   /** null: nothing is counted for this line (a service). */
   available: string | null;
+  isService: boolean;
+  isTransportService: boolean;
 };
 
 type Tender = { method: (typeof POS_PAYMENT_METHODS)[number]; amount: string; tendered: string; reference: string };
@@ -204,6 +207,8 @@ export function PosScreen({
             unitPrice: hit.sellingPrice ?? "",
             discount: "0",
             available: countsStock(hit) ? hit.available : null,
+            isService: hit.itemKind === "service",
+            isTransportService: hit.isTransportService,
           },
         ];
       });
@@ -630,38 +635,16 @@ function emptyTender(method: Tender["method"] = "cash"): Tender {
 }
 
 function documentLines(lines: CartLine[], cartDiscount: string, allowOverride: boolean, minorUnits: number) {
-  const discounts = allocate(lines, allowOverride ? cartDiscount : "0", minorUnits);
+  const discounts = spreadCartDiscount(lines, allowOverride ? cartDiscount : "0", minorUnits);
   return lines.map((line, index) => ({
     productId: line.productId,
     quantity: line.quantity,
-    unitPrice: allowOverride && line.unitPrice ? line.unitPrice : undefined,
+    unitPrice: (allowOverride || line.isService) && line.unitPrice ? line.unitPrice : undefined,
     discount: allowOverride ? discounts[index] : undefined,
     description: null,
     hsnSac: null,
     taxCode: null,
   }));
-}
-
-function allocate(lines: CartLine[], cartDiscount: string, minorUnits: number): string[] {
-  const zero = BigInt(0);
-  const bases = lines.map((line) => (isPlainDecimal(line.discount) ? parseUnits(line.discount) : zero));
-  if (!isPlainDecimal(cartDiscount) || /^0+(\.0+)?$/.test(cartDiscount)) return bases.map((value) => formatUnits(value));
-  const grosses = lines.map((line) =>
-    lineGross(
-      isPlainDecimal(line.quantity) ? parseUnits(line.quantity) : zero,
-      isPlainDecimal(line.unitPrice) ? parseUnits(line.unitPrice) : zero,
-      4
-    )
-  );
-  const whole = sumUnits(grosses);
-  const extra = parseUnits(cartDiscount);
-  if (whole === zero) return bases.map((value, index) => formatUnits(index === 0 ? value + extra : value));
-  let used = zero;
-  return lines.map((_, index) => {
-    const share = index === lines.length - 1 ? extra - used : shareOf(extra, grosses[index] ?? zero, whole, minorUnits);
-    if (index !== lines.length - 1) used += share;
-    return formatUnits((bases[index] ?? zero) + share);
-  });
 }
 
 function splitView(grand: string, payments: Tender[]): { remaining: string; change: string } | null {

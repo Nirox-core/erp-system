@@ -86,6 +86,7 @@ export const AUDIT_ACTIONS = {
   orderBatchesReallocated: "order.batches_reallocated",
   orderTaxOverridden: "order.tax_overridden",
   orderTaxChecked: "order.tax_checked",
+  orderTransportChanged: "order.transport_changed",
   orderSyncQueued: "order.sync_queued",
   posCheckout: "pos.checkout",
   posSessionOpened: "pos.session_opened",

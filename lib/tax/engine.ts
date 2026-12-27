@@ -83,6 +83,8 @@ export interface TaxLineInput {
   discount?: string;
   /** Resolved server-side from the product tax code (never from the client). */
   taxCode?: string | null;
+  /** A rate already stored on the document, where a code picks the rate: it wins over today's rate of the code. */
+  rate?: string;
   /** CUSTOM regime: component group. */
   taxGroup?: string | null;
 }
@@ -238,7 +240,7 @@ function componentsFor(
 
   switch (profile.regime) {
     case "IN_GST": {
-      const rate = resolveLineRate(profile, line.taxCode);
+      const rate = line.rate ?? resolveLineRate(profile, line.taxCode);
       if (supply === "export" || parseUnits(rate) === ZERO) return [];
       if (supply === "intra_state") {
         const half = formatUnits(parseUnits(rate) / BigInt(2));
@@ -257,7 +259,7 @@ function componentsFor(
     case "AE_VAT":
     case "GCC_VAT": {
       if (supply === "export") return [];
-      const rate = resolveLineRate(profile, line.taxCode);
+      const rate = line.rate ?? resolveLineRate(profile, line.taxCode);
       return parseUnits(rate) === ZERO ? [] : [{ code: "VAT", rate }];
     }
     case "US_SALES_TAX": {
@@ -322,7 +324,7 @@ export function computeDocumentTax(
   const out: TaxLineResult[] = [];
   try {
     for (const [index, line] of lines.entries()) {
-      if (codesDecide && line.taxCode && rateForCode(profile, line.taxCode) === undefined) {
+      if (codesDecide && line.rate === undefined && line.taxCode && rateForCode(profile, line.taxCode) === undefined) {
         unknownTaxCodes.push({ index, taxCode: line.taxCode });
       }
       const qty = parseUnits(line.quantity, 4);

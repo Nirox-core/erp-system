@@ -93,7 +93,7 @@ type BuyerDefaults = {
 export type PricedQuote = {
   payload: Record<string, unknown> & { lines: RpcLine[] };
   preview: Omit<QuotePreview, "margin">;
-  products: ReadonlyMap<string, { sellingPrice: string | null }>;
+  products: ReadonlyMap<string, { sellingPrice: string | null; itemKind: string }>;
   pricesIncludeTax: boolean;
 };
 
@@ -115,10 +115,10 @@ async function loadAvailable(tx: DbTx, warehouseId: string | null | undefined, i
 async function mayOverrideTax(tx: DbTx, d: QuoteDraftInput, role: MembershipRole): Promise<boolean> {
   if (can(role, "tax.override")) return true;
   const requested = d.lines.flatMap((l) =>
-    l.taxCode && l.taxReason ? [{ productId: l.productId, taxCode: l.taxCode, reason: l.taxReason }] : []
+    l.taxCode ? [{ productId: l.productId, taxCode: l.taxCode, reason: l.taxReason }] : []
   );
   if (requested.length === 0 || !d.quotationId) return false;
-  const saved = await tx.execute<{ product_id: string | null; tax_code: string; reason: string }>(sql`
+  const saved = await tx.execute<{ product_id: string | null; tax_code: string; reason: string | null }>(sql`
     select product_id, tax_code, reason from public.document_tax_notes
     where quotation_id = ${d.quotationId}::uuid and kind = 'override'
   `);
@@ -180,6 +180,7 @@ export async function priceQuotation(tx: DbTx, d: QuoteDraftInput, role: Members
       quantity: l.quantity,
       unitPrice: resolved[i].unitPrice,
       discount: l.lineDiscount ?? (l.discount ? { type: "amount", value: l.discount } : undefined),
+      excluded: !!l.productId && products.get(l.productId)?.isTransportService === true,
     })),
     d.discount,
     currency
@@ -316,6 +317,7 @@ export async function previewMargin(tx: DbTx, quote: PricedQuote): Promise<Quote
       taxRate: l.taxRate,
       costPrice: l.productId ? costs.get(l.productId) ?? null : null,
       catalogPrice: l.productId ? quote.products.get(l.productId)?.sellingPrice ?? null : null,
+      service: !!l.productId && quote.products.get(l.productId)?.itemKind === "service",
     })),
   });
   return { ...result, minMarginPct };

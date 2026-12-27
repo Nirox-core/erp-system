@@ -85,10 +85,17 @@ export type OrderListItem = {
   updatedAt: string;
 };
 
+/** A service taxed like the goods still has the rate from before the goods' tax changed. */
+export type TransportRateHint = { lineNo: number; savedRate: string; goodsRate: string; goodsTaxCode: string | null };
+
 export type OrderItemDto = {
   id: string;
   lineNo: number;
   productId: string | null;
+  /** Null for a line that is not in the catalog. */
+  itemKind: string | null;
+  isTransportService: boolean;
+  serviceTaxMode: string | null;
   sku: string | null;
   name: string;
   hsnSac: string | null;
@@ -138,8 +145,9 @@ export type OrderDetail = OrderListItem & {
   taxProfileId: string | null;
   /** editable = a line's tax may still change; invoiced = only a credit note can correct it. */
   taxState: "editable" | "invoiced" | "shipped" | "fixed";
-  /** The notes "Mark as checked" covers: the ones this page shows. */
+  /** The notes "Mark as checked" covers: the ones this page shows. Only lines charged the default rate need a check. */
   uncheckedTaxNoteIds: string[];
+  transportRateHint: TransportRateHint | null;
   taxRegime: string | null;
   pricesIncludeTax: boolean;
   subtotal: string | null;

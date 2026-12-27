@@ -230,15 +230,19 @@ describe("tax on orders, quotations and POS (real sessions, real DB)", () => {
     }
   });
 
-  it("an override on a new order takes a code and a reason, never a rate, and only from admin / operations", async () => {
+  it("an override on a new order takes a code and maybe a reason, never a rate, and only from admin / operations", async () => {
     as("ops");
     const table = (await listTaxProfileOptions()).find((p) => p.isDefault)!.taxCodes;
     assert.deepEqual(table, { usesCodes: true, defaultRate: "18", codes: [{ code: "GST5", rate: "5" }, { code: "GST12", rate: "12" }] });
     const o = await makeOrder([line("FIVE", { ...change("gst12"), taxRate: "0" }), line("OLD", change("GST5"))]);
     assert.deepEqual(o.items.map((i) => [i.taxCode, Number(i.taxRate), i.taxNote?.reason]), [["GST12", 12, "Agreed with buyer"], ["GST5", 5, "Agreed with buyer"]]);
-    assert.equal(o.taxToCheck, true);
+    assert.deepEqual([o.taxToCheck, o.uncheckedTaxNoteIds], [false, []], "a deliberate change needs no check");
     refused(await orders.createOrderAction(orderInput([line("FIVE", change("NOPE"))])), "invalid_input", "unknown_tax_code");
-    refused(await orders.createOrderAction(orderInput([line("FIVE", { taxCode: "GST12" })])), "invalid_input");
+    const silent = await makeOrder([line("FIVE", { taxCode: "GST12" })]);
+    assert.deepEqual([silent.items[0]!.taxNote, silent.taxToCheck], [{ kind: "override", reason: null, checkedAt: null }, false]);
+    const [made] = await audits(silent.id, "order.created");
+    assert.deepEqual(made!.metadata.tax_notes, [{ line_no: 1, kind: "override", tax_code: "GST12", tax_rate: "12", old_tax_code: "GST5", old_tax_rate: "5" }]);
+    refused(await orders.createOrderAction(orderInput([line("FIVE", { taxReason: "Agreed" })])), "invalid_input");
     for (const role of ["sales", "viewer", "warehouse"]) {
       as(role);
       refused(await orders.createOrderAction(orderInput([line("FIVE", change("GST12"))])), "forbidden");
@@ -246,12 +250,13 @@ describe("tax on orders, quotations and POS (real sessions, real DB)", () => {
     }
   });
 
-  it("line input: code and reason go together, and a rate from the browser is dropped", () => {
+  it("line input: a reason needs a code, a code needs no reason, and a rate from the browser is dropped", () => {
     const parse = (extra: Record<string, unknown>) =>
       documentLineSchema.safeParse({ productId: null, description: "Fee", unitPrice: "1", quantity: "1", hsnSac: null, taxCode: null, ...extra });
     const good = parse({ ...change("GST5"), taxRate: "0" });
     assert.ok(good.success && !("taxRate" in good.data));
-    for (const bad of [{ taxCode: "GST5" }, { taxReason: "Agreed" }, change("GST5", " a "), change("<b>")]) assert.equal(parse(bad).success, false, JSON.stringify(bad));
+    assert.equal(parse({ taxCode: "GST5" }).success, true);
+    for (const bad of [{ taxReason: "Agreed" }, change("GST5", " a "), change("<b>")]) assert.equal(parse(bad).success, false, JSON.stringify(bad));
   });
 
   it("changing an order line keeps the GST split, the total and GSTR-1 right, and stops at the invoice", async () => {
@@ -398,12 +403,12 @@ describe("tax on orders, quotations and POS (real sessions, real DB)", () => {
     }
   });
 
-  it("POS: a fallback completes the sale with one note; nobody changes tax at the till", async () => {
+  it("POS: a fallback completes the sale with one note; managers change tax at the till, a rep does not", async () => {
     as("ops");
     type Sale = Parameters<typeof pos.posCheckoutAction>[0];
-    const sale = (lines: ReturnType<typeof line>[]) =>
+    const sale = (lines: ReturnType<typeof line>[], amount = "118") =>
       ({
-        registerId, lines, payments: [{ method: "upi", amount: "118", reference: null }], customer: { name: null, phone: null, email: null, taxId: null },
+        registerId, lines, payments: [{ method: "upi", amount, reference: null }], customer: { name: null, phone: null, email: null, taxId: null },
         placeOfSupply: null, notes: null, idempotencyKey: key("pos"),
       }) as unknown as Sale;
     const input = sale([line("OLD")]);
@@ -413,6 +418,10 @@ describe("tax on orders, quotations and POS (real sessions, real DB)", () => {
     const o = await order(orderId);
     assert.deepEqual([o.taxToCheck, o.taxState], [true, "invoiced"]);
     refused(await override(o, 1, "GST5"), "document_state");
-    refused(await pos.posCheckoutAction(sale([line("OLD", change("GST5"))])), "forbidden");
+    const changed = ok(await pos.posCheckoutAction(sale([line("OLD", { taxCode: "GST5" })], "105")));
+    assert.deepEqual([...(await notes(changed.orderId))].map((n) => [n.kind, n.tax_code, n.rate, n.reason]), [["override", "GST5", 5, null]]);
+    assert.equal((await order(changed.orderId)).taxToCheck, false);
+    as("sales");
+    refused(await pos.posCheckoutAction(sale([line("OLD", { taxCode: "GST5" })], "105")), "forbidden", "tax_override");
   });
 });

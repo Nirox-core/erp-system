@@ -86,7 +86,13 @@ export function resolveUnitPrice(input: {
 }
 
 export type DiscountInput = { type: "percent" | "amount"; value: string };
-export type DiscountLine = { quantity: string; unitPrice: string; discount?: DiscountInput };
+export type DiscountLine = {
+  quantity: string;
+  unitPrice: string;
+  discount?: DiscountInput;
+  /** Transport: takes no part in the overall discount. */
+  excluded?: boolean;
+};
 
 export class DiscountError extends Error {
   constructor() {
@@ -114,13 +120,15 @@ export function applyDiscounts(lines: readonly DiscountLine[], overall: Discount
   const gross = lines.map((l) => lineGross(parseUnits(l.quantity), parseUnits(l.unitPrice), decimals));
   const own = lines.map((l, i) => discountUnits(gross[i], l.discount, currency));
   const net = gross.map((g, i) => g - own[i]);
-  const totalNet = sumUnits(net);
+  // Transport is passed on as charged: the overall discount is worked out on, and spread over, the other lines.
+  const base = net.map((n, i) => (lines[i].excluded ? ZERO : n));
+  const totalNet = sumUnits(base);
   const total = discountUnits(totalNet, overall, currency);
   const step = BigInt(10) ** BigInt(4 - decimals);
   if (total % step !== ZERO) throw new MoneyError("discount has too many decimals");
   const shares = net.map(() => ZERO);
   if (total > ZERO) {
-    const parts = net.map((n, i) => {
+    const parts = base.map((n, i) => {
       const exact = total * n;
       const floor = (exact / totalNet / step) * step;
       shares[i] = floor;
@@ -130,7 +138,7 @@ export function applyDiscounts(lines: readonly DiscountLine[], overall: Discount
     parts.sort((a, b) => (a.remainder === b.remainder ? a.i - b.i : a.remainder > b.remainder ? -1 : 1));
     for (const p of parts) {
       if (left <= ZERO) break;
-      if (shares[p.i] + step <= net[p.i]) {
+      if (shares[p.i] + step <= base[p.i]) {
         shares[p.i] += step;
         left -= step;
       }
