@@ -286,3 +286,14 @@
 - [Due: Launch] [From: Step 0] Screen readers hear a general error or a success twice where a form shows it inline and as a pop-up; keep one of the two live.
 - [Due: Launch] [From: Step 0] Refund on a return (`returns/resolve-form.tsx`): with an existing credit note chosen, a typed amount or reference without a payment method is left out without a word. Ask for the method. Older than Step 0.
 - [Due: Launch] [From: Step 0] Visible column labels on the order and POS line inputs (now `aria-label` only), and one fixed row height for the button next to inputs in the bulk dispatch and box rows.
+
+## Operations steps
+- [Due: Launch] [From: Step 1] Stock changed during platform support access shows "Former member" in the product drawer and the stock ledger (History and the action log say "Platform support"): `stock_ledger` does not store the kind of actor. Store it, or read it from the audit row of the same operation.
+- [Due: Launch] [From: Step 1] History shows linked records as a short id ("Assigned to: #1a2b3c4d"). Resolve names for people, price lists, bins, warehouses and products.
+- [Due: Launch] [From: Step 1] B2B account edits log only name, tax ID, country, currency and credit terms; a changed phone, email, address or note gives an "updated" entry without fields. Log the changed fields.
+- [Due: Launch] [From: Step 1] `stripRestrictedFields` hides costs and order money by key name. Add an allowlist of keys per entity type for warehouse staff and sales reps, so a new audit key is hidden until somebody allows it.
+- [Due: Launch] [From: Step 1] The note on a margin decision is visible to the assigned sales rep (quotation and History). Say so next to the field, or hide it.
+- [Due: Launch] [From: Step 1] A current member without a full name is shown to warehouse staff as "Former member" (as specified). Make the name required, or add "Unnamed member".
+- [Due: Launch] [From: Step 1] Action log: move the remaining fixed English texts to `messages/en.json`, choose the person from a list instead of typing an id, and add the name to the CSV export.
+- [Due: Launch] [From: Step 1] `catalog.test.mts` uses a fixed barcode, so it fails until the local database is reset when another test left a product with it.
+- [Due: Launch] [From: Step 1] `orders.test.mts` exports a whole month as a ZIP, so it gets 413 once the local database holds more than 200 documents for that month (about two days of repeated runs). Give the test its own date range or workspace.

@@ -41,6 +41,12 @@ export function formatNumber(value: number | string | null | undefined, locale =
   return Number.isFinite(n) ? new Intl.NumberFormat(locale).format(n) : "—";
 }
 
+/** A change: "+5", "-2", "0". */
+export function formatSignedNumber(value: string, locale = "en"): string {
+  const n = Number(value);
+  return Number.isFinite(n) ? new Intl.NumberFormat(locale, { signDisplay: "exceptZero" }).format(n) : "—";
+}
+
 export function formatDateTime(iso: string | null, locale = "en", timeZone?: string): string {
   if (!iso) return "—";
   const date = new Date(iso);

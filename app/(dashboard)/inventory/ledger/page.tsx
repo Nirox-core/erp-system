@@ -8,6 +8,7 @@ import { CatalogForbiddenError, listLedgerEntries, listWarehouses } from "@/lib/
 import { ledgerFiltersSchema } from "@/lib/catalog/schemas";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
+import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +45,7 @@ export default async function LedgerPage({ searchParams }: PageProps) {
     throw err;
   }
 
-  const warehouses = await listWarehouses();
+  const [warehouses, { tenant }] = await Promise.all([listWarehouses(), getShellData()]);
 
   return (
     <LedgerWorkbench
@@ -52,6 +53,7 @@ export default async function LedgerPage({ searchParams }: PageProps) {
       filters={filters}
       warehouses={warehouses}
       canAdjust={can(session.role, "inventory.adjust")}
+      timeZone={tenant.timezone ?? "UTC"}
     />
   );
 }

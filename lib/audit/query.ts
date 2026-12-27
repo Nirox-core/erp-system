@@ -3,11 +3,14 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 
+import { resolveActor, type AuditActor } from "@/lib/audit/actor";
 import { toCsv } from "@/lib/audit/csv";
 import { logAction } from "@/lib/audit/log-action";
 import { stripRestrictedFields } from "@/lib/audit/redact";
+import { can } from "@/lib/auth/rbac";
 import { getServerSessionContext } from "@/lib/auth/server";
-import { NoTenantSessionError, withTenant } from "@/lib/db";
+import { NoTenantSessionError, withTenant, type DbTx } from "@/lib/db";
+import { isMembershipRole } from "@/types";
 
 export class AuditLogForbiddenError extends Error {
   constructor() {
@@ -40,6 +43,7 @@ export type AuditLogRow = {
   newValues: Record<string, unknown>;
   actorType: string;
   actorUserId: string | null;
+  actor: AuditActor;
   status: string;
   createdAt: string;
 };
@@ -54,6 +58,8 @@ type RawRow = {
   new_values: Record<string, unknown> | null;
   actor_type: string;
   actor_user_id: string | null;
+  actor_name: string | null;
+  actor_email: string | null;
   status: string;
   created_at: string | Date;
   role: string;
@@ -66,27 +72,45 @@ function asRecord(value: unknown): Record<string, unknown> {
   return {};
 }
 
-function mapRow(row: RawRow, hideCost: boolean): AuditLogRow {
+/**
+ * The person behind a row. RLS on public.users returns current members only, so someone who left has no name and no address.
+ * Addresses go to the roles that may read the action log; warehouse staff and sales reps get names only.
+ */
+const ACTOR_JOIN = sql`left join public.users u on u.id = a.actor_user_id and u.deleted_at is null`;
+const AUDIT_COLUMNS = sql`
+  a.id, a.action, a.entity_type, a.entity_id, a.summary, a.old_values, a.new_values,
+  a.actor_type, a.actor_user_id, u.full_name as actor_name,
+  case when app.can_read_settings_audit_log(app.current_role()) then u.email end as actor_email,
+  a.status, a.created_at, app.current_role() as role`;
+
+function mapRow(row: RawRow): AuditLogRow {
+  // An unknown role sees neither costs nor order money.
+  const role = isMembershipRole(row.role) ? row.role : null;
+  const hideCost = !can(role, "catalog.view_cost");
+  const hideMoney = !can(role, "orders.view_money");
   return {
     id: row.id,
     action: row.action,
     entityType: row.entity_type,
     entityId: row.entity_id,
     summary: row.summary,
-    oldValues: stripRestrictedFields(asRecord(row.old_values), hideCost),
-    newValues: stripRestrictedFields(asRecord(row.new_values), hideCost),
+    oldValues: stripRestrictedFields(asRecord(row.old_values), hideCost, hideMoney),
+    newValues: stripRestrictedFields(asRecord(row.new_values), hideCost, hideMoney),
     actorType: row.actor_type,
     actorUserId: row.actor_user_id,
+    actor: resolveActor({
+      userId: row.actor_user_id,
+      name: row.actor_name,
+      email: row.actor_email,
+      actorType: row.actor_type,
+      action: row.action,
+    }),
     status: row.status,
     createdAt:
       row.created_at instanceof Date
         ? row.created_at.toISOString()
         : new Date(row.created_at).toISOString(),
   };
-}
-
-function hideCostForRole(role: string): boolean {
-  return role !== "tenant_admin" && role !== "operations_manager";
 }
 
 export async function requireAuditSession(): Promise<{ userId: string; tenantId: string }> {
@@ -107,28 +131,7 @@ export async function listAuditLogs(filters: AuditLogFilters): Promise<AuditLogR
       const allowed = gate[0]?.allowed === true;
       if (!allowed) throw new AuditLogForbiddenError();
 
-      const rows = await tx.execute<RawRow>(sql`
-        select
-          id, action, entity_type, entity_id, summary, old_values, new_values,
-          actor_type, actor_user_id, status, created_at, app.current_role() as role
-        from public.audit_logs
-        where app.settings_audit_action_visible(app.current_role(), action)
-          and (${filters.from ?? null}::date is null or created_at >= ${filters.from ?? null}::date)
-          and (${filters.to ?? null}::date is null or created_at < (${filters.to ?? null}::date + interval '1 day'))
-          and (${filters.actor ?? null}::uuid is null or actor_user_id = ${filters.actor ?? null}::uuid)
-          and (${filters.action ?? null}::text is null or action = ${filters.action ?? null})
-          and (${filters.entityId ?? null}::text is null or entity_id = ${filters.entityId ?? null})
-          and (${filters.status ?? null}::text is null or status = ${filters.status ?? null})
-          and (
-            ${filters.q ?? null}::text is null
-            or strpos(lower(coalesce(summary, '')), lower(${filters.q ?? ""})) > 0
-          )
-        order by created_at desc
-        limit 200
-      `);
-      const role = rows[0]?.role ?? "viewer";
-      const hideCost = hideCostForRole(role);
-      return rows.map((row) => mapRow(row, hideCost));
+      return listInside(tx, filters, 200);
     });
   } catch (err) {
     if (err instanceof NoTenantSessionError) throw new AuditLogForbiddenError();
@@ -145,27 +148,22 @@ export async function listEntityHistory(
   await requireAuditSession();
   try {
     return await withTenant(async (tx) => {
-      const gate = await tx.execute<{ allowed: boolean; role: string }>(sql`
-        select
-          app.can_read_entity_history(app.current_role(), ${parsedType}) as allowed,
-          app.current_role() as role
+      const gate = await tx.execute<{ allowed: boolean }>(sql`
+        select app.can_read_entity_history(app.current_role(), ${parsedType}) as allowed
       `);
-      const role = gate[0]?.role ?? "viewer";
       if (gate[0]?.allowed !== true) throw new AuditLogForbiddenError();
       const rows = await tx.execute<RawRow>(sql`
-        select
-          id, action, entity_type, entity_id, summary, old_values, new_values,
-          actor_type, actor_user_id, status, created_at, app.current_role() as role
-        from public.audit_logs
-        where entity_type = ${parsedType}
-          and entity_id = ${parsedId}
-          and app.entity_history_action_visible(app.current_role(), action)
-          and app.entity_history_assigned(entity_type, entity_id)
-        order by created_at desc
+        select ${AUDIT_COLUMNS}
+        from public.audit_logs a
+        ${ACTOR_JOIN}
+        where a.entity_type = ${parsedType}
+          and a.entity_id = ${parsedId}
+          and app.entity_history_action_visible(app.current_role(), a.action)
+          and app.entity_history_assigned(a.entity_type, a.entity_id)
+        order by a.created_at desc
         limit 50
       `);
-      const hideCost = hideCostForRole(role);
-      return rows.map((row) => mapRow(row, hideCost));
+      return rows.map(mapRow);
     });
   } catch (err) {
     if (err instanceof NoTenantSessionError) throw new AuditLogForbiddenError();
@@ -217,30 +215,29 @@ export async function exportAuditLogsCsv(filters: AuditLogFilters): Promise<Audi
 }
 
 async function listInside(
-  tx: Parameters<Parameters<typeof withTenant>[0]>[0],
+  tx: DbTx,
   filters: AuditLogFilters,
   limit: number
-) {
+): Promise<AuditLogRow[]> {
   const rows = await tx.execute<RawRow>(sql`
-    select
-      id, action, entity_type, entity_id, summary, old_values, new_values,
-      actor_type, actor_user_id, status, created_at, app.current_role() as role
-    from public.audit_logs
-    where app.settings_audit_action_visible(app.current_role(), action)
-      and (${filters.from ?? null}::date is null or created_at >= ${filters.from ?? null}::date)
-      and (${filters.to ?? null}::date is null or created_at < (${filters.to ?? null}::date + interval '1 day'))
-      and (${filters.actor ?? null}::uuid is null or actor_user_id = ${filters.actor ?? null}::uuid)
-      and (${filters.action ?? null}::text is null or action = ${filters.action ?? null})
-      and (${filters.entityId ?? null}::text is null or entity_id = ${filters.entityId ?? null})
-      and (${filters.status ?? null}::text is null or status = ${filters.status ?? null})
+    select ${AUDIT_COLUMNS}
+    from public.audit_logs a
+    ${ACTOR_JOIN}
+    where app.settings_audit_action_visible(app.current_role(), a.action)
+      and (${filters.from ?? null}::date is null or a.created_at >= ${filters.from ?? null}::date)
+      and (${filters.to ?? null}::date is null or a.created_at < (${filters.to ?? null}::date + interval '1 day'))
+      and (${filters.actor ?? null}::uuid is null or a.actor_user_id = ${filters.actor ?? null}::uuid)
+      and (${filters.action ?? null}::text is null or a.action = ${filters.action ?? null})
+      and (${filters.entityId ?? null}::text is null or a.entity_id = ${filters.entityId ?? null})
+      and (${filters.status ?? null}::text is null or a.status = ${filters.status ?? null})
       and (
         ${filters.q ?? null}::text is null
-        or strpos(lower(coalesce(summary, '')), lower(${filters.q ?? ""})) > 0
+        or strpos(lower(coalesce(a.summary, '')), lower(${filters.q ?? ""})) > 0
       )
-    order by created_at desc
+    order by a.created_at desc
     limit ${limit}
   `);
-  return rows.map((row) => mapRow(row, false));
+  return rows.map(mapRow);
 }
 
 export function parseAuditFilters(

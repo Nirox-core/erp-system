@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, PackagePlus } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 
@@ -36,6 +36,7 @@ import {
 } from "@/lib/catalog/images";
 import { StockingBadges } from "@/components/inventory/batch-badges";
 import { ProductBatches } from "@/components/inventory/product-batches";
+import { ComboMovementsNote, ProductMovements } from "@/components/inventory/product-movements";
 import { StockAdjustSheet } from "@/components/inventory/stock-adjust-sheet";
 import type { CatalogMeta, ProductDetailDTO, StockLevelDTO } from "@/lib/catalog/dto";
 import { bundleItemsSchema, productCreateSchema, productUpdateSchema, REPLENISHMENT_MODES } from "@/lib/catalog/schemas";
@@ -56,6 +57,7 @@ export function ProductDrawer({
   detail,
   canManage,
   canAdjust,
+  canViewLedger,
   canViewCost,
   tax,
   justCreated,
@@ -75,6 +77,8 @@ export function ProductDrawer({
   canManage: boolean;
   /** inventory.adjust: shows per-location Adjust on the Inventory tab (first stock for a new SKU). */
   canAdjust: boolean;
+  /** inventory.ledger: shows who changed the stock on the Inventory tab (not for sales reps and viewers). */
+  canViewLedger: boolean;
   canViewCost: boolean;
   /** The workspace's tax codes and rates; null without a default tax profile. */
   tax: TaxCodeTable | null;
@@ -94,7 +98,9 @@ export function ProductDrawer({
   const message = useActionMessage();
   const locale = useLocale();
   const router = useRouter();
-  const [tab, setTab] = useState<"details" | "inventory" | "channels" | "history">("details");
+  // A combo links to the stock of its items.
+  const opensOnStock = useSearchParams().get("tab") === "inventory" && mode === "edit";
+  const [tab, setTab] = useState<"details" | "inventory" | "channels" | "history">(opensOnStock ? "inventory" : "details");
   const showChannels = channelsSlot !== null && mode === "edit";
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -435,6 +441,8 @@ export function ProductDrawer({
   const readOnly = !canManage || mode === "closed";
 
   const showExpired = product !== undefined && !product.isBundle && (product.trackExpiry || Number(product.stock.expired) > 0);
+  /** Changes with any balance, so the lists below the stock table reload after an adjustment. */
+  const stockVersion = JSON.stringify(detail?.stockByWarehouse.map((r) => [r.available, r.expired, r.reserved, r.damaged, r.inTransit]));
   const canAdjustHere = canAdjust && Boolean(product) && !product?.isBundle && product?.trackInventory === true;
 
   return (
@@ -987,6 +995,7 @@ export function ProductDrawer({
                       {formatNumber(product.stock.damaged, locale)} / {formatNumber(product.stock.inTransit, locale)}
                     </span>
                   </p>
+                  {canViewLedger ? <ComboMovementsNote items={detail?.bundleItems ?? []} /> : null}
                 </>
               ) : (
                 <>
@@ -1052,7 +1061,10 @@ export function ProductDrawer({
                     {showExpired ? <span className="tabular-nums"> · {tBatches("expiredTotal", { quantity: formatNumber(product.stock.expired, locale) })}</span> : null}
                   </p>
                   {showExpired ? (
-                    <ProductBatches productId={product.id} version={JSON.stringify(detail?.stockByWarehouse.map((r) => [r.available, r.expired, r.reserved, r.damaged, r.inTransit]))} />
+                    <ProductBatches productId={product.id} version={stockVersion} />
+                  ) : null}
+                  {canViewLedger ? (
+                    <ProductMovements key={product.id} productId={product.id} version={stockVersion} timeZone={meta.timeZone} />
                   ) : null}
                 </>
               )}

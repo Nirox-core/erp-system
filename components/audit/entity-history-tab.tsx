@@ -1,12 +1,14 @@
 import { getLocale, getTranslations } from "next-intl/server";
 
+import { ActorName } from "@/components/audit/actor-name";
+import { FieldChanges } from "@/components/audit/field-changes";
 import { AuditLogForbiddenError, listEntityHistory } from "@/lib/audit/query";
 import { formatDateTime } from "@/lib/format";
 import { getShellData } from "@/lib/tenant/queries";
 
 /**
- * Compact history for Product, Order, Quotation, Invoice, and Customer 360 drawers.
- * Role checks and cost/margin stripping happen in listEntityHistory.
+ * Who changed what, for the Product, Order, Quotation, Supplier, B2B account, Shipment and other drawers.
+ * Role checks, names and cost / margin / order money stripping happen in listEntityHistory.
  */
 export async function EntityHistoryTab({
   entityType,
@@ -18,6 +20,7 @@ export async function EntityHistoryTab({
   const [t, locale] = await Promise.all([getTranslations("history"), getLocale()]);
   try {
     const { tenant } = await getShellData();
+    const timeZone = tenant.timezone ?? "UTC";
     const rows = await listEntityHistory(entityType, entityId);
     return (
       <section aria-label={t("label")} className="space-y-2">
@@ -27,13 +30,16 @@ export async function EntityHistoryTab({
             <li className="text-sm text-muted-foreground">{t("empty")}</li>
           ) : (
             rows.map((row) => (
-              <li key={row.id} className="rounded-md border border-border p-3">
-                <p className="text-sm">{row.summary ?? row.action}</p>
+              <li key={row.id} className="space-y-1.5 rounded-md border border-border p-3">
+                <p className="break-words text-sm">{row.summary ?? row.action}</p>
                 <p className="text-xs text-muted-foreground tabular-nums">
-                  <time dateTime={row.createdAt}>{formatDateTime(row.createdAt, locale, tenant.timezone ?? "UTC")}</time>
+                  <ActorName actor={row.actor} />
+                  {" · "}
+                  <time dateTime={row.createdAt}>{formatDateTime(row.createdAt, locale, timeZone)}</time>
                   {" · "}
                   {row.status}
                 </p>
+                <FieldChanges before={row.oldValues} after={row.newValues} timeZone={timeZone} />
               </li>
             ))
           )}

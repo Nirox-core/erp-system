@@ -11,6 +11,7 @@ import {
 } from "@/lib/audit/query";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
+import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +50,8 @@ export default async function AuditLogPage({ searchParams }: PageProps) {
     throw err;
   }
 
+  const { tenant } = await getShellData();
+
   return (
     <section className="space-y-4">
       {header}
@@ -57,6 +60,7 @@ export default async function AuditLogPage({ searchParams }: PageProps) {
         canExport={can(session.role, "audit.export")}
         filters={filters}
         capped={rows.length === 200}
+        timeZone={tenant.timezone ?? "UTC"}
       />
     </section>
   );

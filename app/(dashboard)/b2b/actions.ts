@@ -122,8 +122,8 @@ export async function updateB2bAccountAction(
   try {
     const data = await withTenant(async (tx) => {
       await requireRoleLocked(tx, CATALOG_WRITERS);
-      const rows = await tx.execute<CreditSnapshot & { name: string; updated_at: string }>(sql`
-        select name, credit_limit::text as credit_limit, credit_terms, credit_hold, updated_at
+      const rows = await tx.execute<CreditSnapshot & { name: string; tax_id: string | null; country_code: string | null; currency: string | null; updated_at: string }>(sql`
+        select name, tax_id, country_code, currency, credit_limit::text as credit_limit, credit_terms, credit_hold, updated_at
         from public.b2b_accounts where id = ${accountId}::uuid and deleted_at is null for update
       `);
       const before = rows[0];
@@ -144,7 +144,7 @@ export async function updateB2bAccountAction(
         entityType: "b2b_account",
         entityId: accountId,
         summary: `B2B account ${c.name} updated`,
-        before: { name: before.name },
+        before: { name: before.name, tax_id: before.tax_id, country_code: before.country_code, currency: before.currency },
         after: { name: c.name, tax_id: c.tax_id, country_code: c.country_code, currency: c.currency },
       });
       const normalizedLimit = c.credit_limit === null ? null : (await normalizeNumeric(tx, c.credit_limit));

@@ -11,6 +11,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useMemo, useState } from "react";
 
+import { ActorName } from "@/components/audit/actor-name";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,10 +25,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { resolveActor } from "@/lib/audit/actor";
 import type { LedgerEntryDTO, WarehouseDTO } from "@/lib/catalog/dto";
 import type { LedgerFilters } from "@/lib/catalog/schemas";
 import { negateDecimalQty } from "@/lib/catalog/idempotency";
-import { formatDate, formatDateTime, formatNumber } from "@/lib/format";
+import { formatDate, formatDateTime, formatNumber, formatSignedNumber } from "@/lib/format";
 
 import { StockAdjustSheet, type AdjustPreset } from "./stock-adjust-sheet";
 
@@ -36,11 +38,13 @@ export function LedgerWorkbench({
   filters,
   warehouses,
   canAdjust,
+  timeZone,
 }: {
   rows: LedgerEntryDTO[];
   filters: LedgerFilters;
   warehouses: WarehouseDTO[];
   canAdjust: boolean;
+  timeZone: string;
 }) {
   const t = useTranslations("catalog");
   const tBatches = useTranslations("batches");
@@ -68,7 +72,7 @@ export function LedgerWorkbench({
         header: t("colWhen"),
         cell: ({ row }) => (
           <time className="tabular-nums whitespace-nowrap" dateTime={row.original.createdAt}>
-            {formatDateTime(row.original.createdAt, locale)}
+            {formatDateTime(row.original.createdAt, locale, timeZone)}
           </time>
         ),
       },
@@ -109,7 +113,7 @@ export function LedgerWorkbench({
         accessorKey: "quantityDelta",
         header: t("colDelta"),
         cell: ({ row }) => (
-          <span className="tabular-nums font-medium">{formatNumber(row.original.quantityDelta, locale)}</span>
+          <span className="tabular-nums font-medium">{formatSignedNumber(row.original.quantityDelta, locale)}</span>
         ),
       },
       {
@@ -120,13 +124,15 @@ export function LedgerWorkbench({
       {
         accessorKey: "movementType",
         header: t("movementType"),
-        cell: ({ row }) => row.original.movementType,
+        cell: ({ row }) => t(`movement.${row.original.movementType}`),
       },
       {
         id: "actor",
         header: t("colActor"),
         cell: ({ row }) => (
-          <span className="line-clamp-2 text-sm">{row.original.actorName ?? t("systemActor")}</span>
+          <span className="line-clamp-2 text-sm">
+            <ActorName actor={resolveActor({ userId: row.original.actorUserId, name: row.original.actorName })} />
+          </span>
         ),
       },
       {
@@ -199,7 +205,7 @@ export function LedgerWorkbench({
           ]
         : []),
     ],
-    [canAdjust, locale, t, tBatches]
+    [canAdjust, locale, t, tBatches, timeZone]
   );
 
   const table = useReactTable({

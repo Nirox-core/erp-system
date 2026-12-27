@@ -9,7 +9,13 @@ import {
   type ColumnDef,
   type SortingState,
 } from "@tanstack/react-table";
+import Link from "next/link";
+import { useLocale, useTranslations } from "next-intl";
 
+import { ActorName } from "@/components/audit/actor-name";
+import { FieldChanges } from "@/components/audit/field-changes";
+import { fieldChanges } from "@/lib/audit/changes";
+import { formatDateTime } from "@/lib/format";
 import type { AuditLogFilters, AuditLogRow } from "@/lib/audit/query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,60 +36,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
-const timeFormat = new Intl.DateTimeFormat("en", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-function formatWhen(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return timeFormat.format(date);
-}
-
-function DiffTable({
-  before,
-  after,
-}: {
-  before: Record<string, unknown>;
-  after: Record<string, unknown>;
-}) {
-  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
-  if (keys.length === 0) {
-    return <p className="text-sm text-muted-foreground">No field changes recorded.</p>;
-  }
-  return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <div>
-        <h3 className="mb-2 text-sm font-medium">Before</h3>
-        <dl className="space-y-2">
-          {keys.map((key) => (
-            <div key={key} className="rounded-md border border-border p-2">
-              <dt className="text-xs text-muted-foreground">{key}</dt>
-              <dd className="break-words font-mono text-sm tabular-nums">
-                {JSON.stringify(before[key] ?? null)}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-      <div>
-        <h3 className="mb-2 text-sm font-medium">After</h3>
-        <dl className="space-y-2">
-          {keys.map((key) => (
-            <div key={key} className="rounded-md border border-border p-2">
-              <dt className="text-xs text-muted-foreground">{key}</dt>
-              <dd className="break-words font-mono text-sm tabular-nums">
-                {JSON.stringify(after[key] ?? null)}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-    </div>
-  );
-}
-
 function statusVariant(status: string): "outline" | "destructive" | "secondary" {
   if (status === "failed" || status === "denied") return "destructive";
   if (status === "success") return "secondary";
@@ -95,12 +47,16 @@ export function AuditLogBrowser({
   canExport,
   filters,
   capped,
+  timeZone,
 }: {
   rows: AuditLogRow[];
   canExport: boolean;
   filters: AuditLogFilters;
   capped: boolean;
+  timeZone: string;
 }) {
+  const t = useTranslations("audit");
+  const locale = useLocale();
   const [sorting, setSorting] = React.useState<SortingState>([
     { id: "createdAt", desc: true },
   ]);
@@ -113,9 +69,15 @@ export function AuditLogBrowser({
         header: "When",
         cell: ({ row }) => (
           <time className="tabular-nums" dateTime={row.original.createdAt}>
-            {formatWhen(row.original.createdAt)}
+            {formatDateTime(row.original.createdAt, locale, timeZone)}
           </time>
         ),
+      },
+      {
+        id: "actor",
+        header: t("person"),
+        accessorFn: (row) => row.actor.name ?? row.actor.kind,
+        cell: ({ row }) => <ActorName actor={{ kind: row.original.actor.kind, name: row.original.actor.name }} />,
       },
       { accessorKey: "action", header: "Action" },
       {
@@ -144,7 +106,7 @@ export function AuditLogBrowser({
         ),
       },
     ],
-    []
+    [locale, t, timeZone]
   );
 
   const table = useReactTable({
@@ -158,7 +120,9 @@ export function AuditLogBrowser({
 
   return (
     <div className="space-y-4">
+      {/* Keyed: the fields must follow the URL when a link changes it. */}
       <form
+        key={JSON.stringify(filters)}
         className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
         method="get"
         action="/settings/audit-log"
@@ -252,7 +216,7 @@ export function AuditLogBrowser({
         <TableBody>
           {table.getRowModel().rows.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={6} className="text-muted-foreground">
+              <TableCell colSpan={7} className="text-muted-foreground">
                 No action log entries match these filters.
               </TableCell>
             </TableRow>
@@ -289,18 +253,33 @@ export function AuditLogBrowser({
                 <SheetTitle className="break-all tabular-nums">{open.action}</SheetTitle>
                 <SheetDescription>
                   <time className="tabular-nums" dateTime={open.createdAt}>
-                    {formatWhen(open.createdAt)}
+                    {formatDateTime(open.createdAt, locale, timeZone)}
                   </time>
                   {" · "}
                   {open.status}
-                  {open.actorUserId ? (
-                    <span className="tabular-nums">{` · ${open.actorUserId}`}</span>
-                  ) : null}
                 </SheetDescription>
               </SheetHeader>
+              <div className="mt-4 flex flex-wrap items-center gap-x-3 text-sm">
+                <span className="text-muted-foreground">{t("person")}</span>
+                <ActorName actor={open.actor} />
+                {open.actorUserId ? (
+                  <Link
+                    href={`/settings/audit-log?actor=${open.actorUserId}`}
+                    className="inline-flex min-h-11 items-center underline underline-offset-2"
+                    onClick={() => setOpen(null)}
+                  >
+                    {t("onlyThisPerson")}
+                  </Link>
+                ) : null}
+              </div>
               <p className="mt-4 text-sm">{open.summary}</p>
               <div className="mt-4">
-                <DiffTable before={open.oldValues} after={open.newValues} />
+                <h3 className="mb-2 text-sm font-medium">{t("changes")}</h3>
+                {fieldChanges(open.oldValues, open.newValues).length === 0 ? (
+                  <p className="text-sm text-muted-foreground">{t("noChanges")}</p>
+                ) : (
+                  <FieldChanges before={open.oldValues} after={open.newValues} timeZone={timeZone} expanded />
+                )}
               </div>
             </>
           ) : null}

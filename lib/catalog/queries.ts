@@ -1,7 +1,9 @@
 import "server-only";
 
 import { sql, type SQL } from "drizzle-orm";
+import type { z } from "zod";
 
+import { resolveActor } from "@/lib/audit/actor";
 import { csvCell } from "@/lib/audit/csv";
 import { logAction } from "@/lib/audit/log-action";
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
@@ -24,6 +26,7 @@ import {
   type ProductDetailDTO,
   type ProductImageDTO,
   type ProductListResult,
+  type ProductMovementsPage,
   type ProductRow,
   type StockAlertDTO,
   type StockLevelDTO,
@@ -36,6 +39,7 @@ import {
   alertListFiltersSchema,
   ledgerFiltersSchema,
   productListFiltersSchema,
+  productMovementsSchema,
   stockLevelFiltersSchema,
   transferListFiltersSchema,
   type AlertListFilters,
@@ -86,8 +90,9 @@ async function loadMeta(tx: DbTx, costVisible: boolean): Promise<CatalogMeta> {
     base_currency: string | null;
     weight_unit: string | null;
     dimension_unit: string | null;
+    timezone: string | null;
   }>(sql`
-    select base_currency, weight_unit, dimension_unit
+    select base_currency, weight_unit, dimension_unit, timezone
     from public.tenants where id = app.current_tenant_id()
   `);
   const t = rows[0];
@@ -96,6 +101,7 @@ async function loadMeta(tx: DbTx, costVisible: boolean): Promise<CatalogMeta> {
     weightUnit: (t?.weight_unit === "lb" ? "lb" : "kg") as WeightUnit,
     dimensionUnit: (t?.dimension_unit === "in" ? "in" : "cm") as DimensionUnit,
     costVisible,
+    timeZone: t?.timezone ?? "UTC",
   };
 }
 
@@ -580,6 +586,7 @@ export async function listLedgerEntries(
     if (f.productId) parts.push(sql`sl.product_id = ${f.productId}`);
     if (f.warehouseId) parts.push(sql`sl.warehouse_id = ${f.warehouseId}`);
     if (f.transferId) parts.push(sql`sl.transfer_id = ${f.transferId}`);
+    if (f.movementType) parts.push(sql`sl.movement_type = ${f.movementType}`);
     if (f.beforeSeq) parts.push(sql`sl.seq < ${f.beforeSeq}::bigint`);
     const rows = await tx.execute<{
       id: string;
@@ -594,7 +601,7 @@ export async function listLedgerEntries(
       bucket: LedgerEntryDTO["bucket"];
       quantity_delta: string;
       balance_after: string;
-      movement_type: string;
+      movement_type: LedgerEntryDTO["movementType"];
       reason: string | null;
       notes: string | null;
       reference_type: string | null;
@@ -619,7 +626,7 @@ export async function listLedgerEntries(
       join public.warehouses w on w.tenant_id = sl.tenant_id and w.id = sl.warehouse_id
       join public.products p on p.tenant_id = sl.tenant_id and p.id = sl.product_id
       left join public.stock_batches sb on sb.tenant_id = sl.tenant_id and sb.id = sl.batch_id
-      left join public.users u on u.id = sl.actor_user_id
+      left join public.users u on u.id = sl.actor_user_id and u.deleted_at is null
       where ${sql.join(parts, sql` and `)}
       order by sl.seq desc
       limit ${f.limit}
@@ -650,6 +657,36 @@ export async function listLedgerEntries(
       batch: r.batch_id && r.batch_number && r.expiry_date ? { id: r.batch_id, batchNumber: r.batch_number, expiryDate: r.expiry_date } : null,
     }));
   });
+}
+
+const MOVEMENTS_PAGE = 20;
+
+/** One page of a product's movements for the drawer. Role check and email rule are those of listLedgerEntries. */
+export async function listProductMovements(input: z.input<typeof productMovementsSchema>): Promise<ProductMovementsPage> {
+  const { productId, allMovements, beforeSeq } = productMovementsSchema.parse(input);
+  const entries = await listLedgerEntries({
+    productId,
+    movementType: allMovements ? undefined : "adjustment",
+    beforeSeq,
+    limit: MOVEMENTS_PAGE + 1,
+  });
+  return {
+    hasMore: entries.length > MOVEMENTS_PAGE,
+    rows: entries.slice(0, MOVEMENTS_PAGE).map((e) => {
+      const { kind, name } = resolveActor({ userId: e.actorUserId, name: e.actorName });
+      return {
+        seq: e.seq,
+        createdAt: e.createdAt,
+        actor: { kind, name },
+        warehouseCode: e.warehouseCode,
+        bucket: e.bucket,
+        quantityDelta: e.quantityDelta,
+        balanceAfter: e.balanceAfter,
+        movementType: e.movementType,
+        reason: e.reason,
+      };
+    }),
+  };
 }
 
 export async function listTransfers(

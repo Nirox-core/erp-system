@@ -56,6 +56,7 @@ export function CatalogWorkbench({
   canManageListings,
   canManage,
   canAdjust,
+  canViewLedger,
   canExport,
   canViewCost,
   detail,
@@ -74,6 +75,7 @@ export function CatalogWorkbench({
   canManageListings: boolean;
   canManage: boolean;
   canAdjust: boolean;
+  canViewLedger: boolean;
   canExport: boolean;
   canViewCost: boolean;
   detail: Awaited<ReturnType<typeof import("@/lib/catalog/queries").getProductDetail>> | null;
@@ -157,7 +159,7 @@ export function CatalogWorkbench({
           <button
             type="button"
             className="min-h-11 cursor-pointer text-left font-mono text-sm tabular-nums underline-offset-2 hover:underline"
-            onClick={() => pushFilters({ productId: row.original.id, new: undefined })}
+            onClick={() => pushFilters({ productId: row.original.id, new: undefined, tab: undefined })}
           >
             {row.original.sku}
           </button>
@@ -353,6 +355,7 @@ export function CatalogWorkbench({
   function closeDrawer() {
     const next = new URLSearchParams(searchParams.toString());
     next.delete("productId");
+    next.delete("tab");
     next.delete("new");
     next.delete("variantOf");
     next.delete("created");
@@ -724,6 +727,7 @@ export function CatalogWorkbench({
         categories={facets.categories}
         canManage={canManage}
         canAdjust={canAdjust}
+        canViewLedger={canViewLedger}
         canViewCost={canViewCost}
         tax={tax}
         justCreated={justCreated}

@@ -69,6 +69,7 @@ export default async function CatalogPage({ searchParams }: PageProps) {
 
   const canManage = can(session.role, "catalog.manage");
   const canAdjust = can(session.role, "inventory.adjust");
+  const canViewLedger = can(session.role, "inventory.ledger");
   const canExport = can(session.role, "catalog.export");
   const canViewCost = can(session.role, "catalog.view_cost");
 
@@ -125,6 +126,7 @@ export default async function CatalogPage({ searchParams }: PageProps) {
         canManageListings={can(session.role, "listings.manage")}
         canManage={canManage}
         canAdjust={canAdjust}
+        canViewLedger={canViewLedger}
         canExport={canExport}
         canViewCost={canViewCost}
         detail={detail}

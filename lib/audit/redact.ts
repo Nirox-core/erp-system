@@ -51,26 +51,33 @@ export function changedAuditFields(
   };
 }
 
-const COST_FIELD = /^(cost_price|margin_pct)$/i;
+/** snake_case, so costPrice and cost_price are the same name. */
+const snake = (key: string) => key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+// cost_price, unit_cost, margin_pct, freight_charge ... margin_status only says whether an approval is needed.
+const COST_FIELD = /(^|_)(costs?|margins?|cogs|profit|freight)(_(?!status$)|$)/;
+// Order and document money, for readers without orders.view_money. Catalog prices (mrp, selling_price) are not order money.
+const MONEY_FIELD = /(^|_)(totals?|subtotal|amounts?|balance_due|unit_price|line_price|discount|refund)(_|$)/;
 
-function stripUnknown(value: unknown, hideCost: boolean): unknown {
+function stripUnknown(value: unknown, hideCost: boolean, hideMoney: boolean): unknown {
   if (Array.isArray(value)) {
-    return value.map((entry) => stripUnknown(entry, hideCost));
+    return value.map((entry) => stripUnknown(entry, hideCost, hideMoney));
   }
   if (value !== null && typeof value === "object") {
-    return stripRestrictedFields(value as Record<string, unknown>, hideCost);
+    return stripRestrictedFields(value as Record<string, unknown>, hideCost, hideMoney);
   }
   return value;
 }
 
 export function stripRestrictedFields(
   value: Record<string, unknown>,
-  hideCost: boolean
+  hideCost: boolean,
+  hideMoney = false
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value)) {
-    if (hideCost && COST_FIELD.test(key)) continue;
-    out[key] = stripUnknown(entry, hideCost);
+    if (hideCost && COST_FIELD.test(snake(key))) continue;
+    if (hideMoney && MONEY_FIELD.test(snake(key))) continue;
+    out[key] = stripUnknown(entry, hideCost, hideMoney);
   }
   return out;
 }

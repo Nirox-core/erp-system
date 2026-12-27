@@ -1,7 +1,7 @@
 import type { AbstractIntlMessages } from "next-intl";
 
 /** Namespaces only signed-in staff screens read. They name internal figures, so they never reach public HTML. */
-const STAFF_ONLY = new Set(["catalog", "quotations", "procurement", "reconciliation"]);
+const STAFF_ONLY = new Set(["catalog", "history", "quotations", "procurement", "reconciliation"]);
 
 /** Messages the root provider may serialize into every page; the dashboard layout provides the full set. */
 export function publicMessages(all: AbstractIntlMessages): AbstractIntlMessages {

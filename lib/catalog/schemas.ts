@@ -474,13 +474,30 @@ export const stockLevelFiltersSchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
 });
 
+/** Every movement type the ledger accepts (stock_ledger_movement_type_check, last changed by migration 038). */
+export const LEDGER_MOVEMENT_TYPES = [
+  "opening", "receipt", "adjustment", "bucket_move", "transfer_out", "transfer_in", "transfer_receive", "transfer_cancel",
+  "return", "reservation", "sale", "release", "sale_reversal", "purchase_receipt", "stock_count", "supplier_return",
+] as const;
+export type LedgerMovementType = (typeof LEDGER_MOVEMENT_TYPES)[number];
+
+const ledgerCursorSchema = z.string().regex(/^\d{1,18}$/);
+
 export const ledgerFiltersSchema = z.object({
   productId: z.guid().optional(),
   warehouseId: z.guid().optional(),
   transferId: z.guid().optional(),
+  movementType: z.enum(LEDGER_MOVEMENT_TYPES).optional(),
   /** Keyset cursor: ledger seq of the last row on the previous page. */
-  beforeSeq: z.string().regex(/^\d{1,18}$/).optional(),
+  beforeSeq: ledgerCursorSchema.optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+/** Product drawer, Inventory tab: adjustments only unless `allMovements`. */
+export const productMovementsSchema = z.object({
+  productId: z.guid(),
+  allMovements: z.boolean().default(false),
+  beforeSeq: ledgerCursorSchema.optional(),
 });
 
 export const transferListFiltersSchema = z.object({

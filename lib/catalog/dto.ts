@@ -4,10 +4,11 @@
  * role the SQL selects NULL for those columns and the mapper omits the keys entirely, so the
  * values never reach React props, JSON, or CSV.
  */
+import type { AuditActor } from "../audit/actor.ts";
 import type { DbTimestamp } from "../db/timestamps.ts";
 import { toIso } from "../db/timestamps.ts";
 import type { BarcodeType } from "./barcode";
-import type { ReplenishmentMode } from "./schemas.ts";
+import type { LedgerMovementType, ReplenishmentMode } from "./schemas.ts";
 import type { DimensionUnit, WeightUnit } from "./units";
 
 export type StockTotals = {
@@ -77,6 +78,8 @@ export type CatalogMeta = {
   weightUnit: WeightUnit;
   dimensionUnit: DimensionUnit;
   costVisible: boolean;
+  /** Workspace time zone for dates (IANA name). */
+  timeZone: string;
 };
 
 export type ProductListResult = {
@@ -164,6 +167,20 @@ export type StockLevelListResult = {
   pageSize: number;
 };
 
+/** One ledger line in the product drawer: no ids of people, no emails for warehouse staff, no costs. */
+export type ProductMovementDTO = {
+  seq: string;
+  createdAt: string;
+  actor: Pick<AuditActor, "kind" | "name">;
+  warehouseCode: string;
+  bucket: LedgerEntryDTO["bucket"];
+  quantityDelta: string;
+  balanceAfter: string;
+  movementType: LedgerMovementType;
+  reason: string | null;
+};
+export type ProductMovementsPage = { rows: ProductMovementDTO[]; hasMore: boolean };
+
 export type LedgerEntryDTO = {
   id: string;
   /** Monotonic insertion order (string: bigint). Use as the keyset cursor. */
@@ -177,7 +194,7 @@ export type LedgerEntryDTO = {
   bucket: "available" | "reserved" | "damaged" | "in_transit";
   quantityDelta: string;
   balanceAfter: string;
-  movementType: string;
+  movementType: LedgerMovementType;
   reason: string | null;
   notes: string | null;
   referenceType: string | null;
