@@ -212,6 +212,8 @@ export function CatalogImportDrawer({ open, onClose }: { open: boolean; onClose:
               <h3 className="text-sm font-medium">{t("sampleTitle")}</h3>
               <p className="text-sm text-muted-foreground">{t("rulesBody")}</p>
               <p className="text-sm text-muted-foreground">{t("rulesBundle")}</p>
+              <p className="text-sm text-muted-foreground">{t("rulesType")}</p>
+              <p className="text-sm text-muted-foreground">{t("rulesCost")}</p>
               <p className="text-sm text-muted-foreground">
                 {t.rich("rulesBatches", { col: (chunks) => <code className="rounded bg-muted px-1 font-mono text-xs">{chunks}</code> })}
               </p>

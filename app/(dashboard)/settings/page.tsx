@@ -1,10 +1,14 @@
 import { getTranslations } from "next-intl/server";
 
+import { getTenantDefaultExtraCosts } from "@/app/(dashboard)/catalog/actions";
+import { DefaultExtraCostsForm } from "@/components/settings/default-extra-costs-form";
 import { DocumentSeriesCard } from "@/components/settings/document-series-card";
 import { BusinessProfileForm } from "@/components/settings/business-profile-form";
 import { MyProfileForm } from "@/components/settings/my-profile-form";
 import { AddLocationForm, BrandingForm } from "@/components/settings/workspace-forms";
+import { KeepTyped } from "@/components/shell/keep-typed";
 import { StatusBadge } from "@/components/status-badge";
+import { Alert } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { can } from "@/lib/auth/rbac";
 import { getServerSessionContext } from "@/lib/auth/server";
@@ -17,9 +21,10 @@ export const dynamic = "force-dynamic";
 export default async function WorkspaceSettingsPage() {
   const session = await getServerSessionContext();
   const hasSettingsView = can(session.role, "settings.view");
-  const [myProfile, t, tSettings, tOnb] = await Promise.all([
+  const [myProfile, t, tCatalog, tSettings, tOnb] = await Promise.all([
     getMyProfile(),
     getTranslations("settings"),
+    getTranslations("catalog"),
     getTranslations("settings.myProfile"),
     getTranslations("onboarding"),
   ]);
@@ -37,6 +42,10 @@ export default async function WorkspaceSettingsPage() {
       if (!(err instanceof SettingsForbiddenError)) throw err;
     }
   }
+
+  // Costs: only roles that may see and change them get the card, and only they load the lines.
+  const canEditCosts = can(session.role, "catalog.manage") && can(session.role, "catalog.view_cost");
+  const defaults = canEditCosts ? await getTenantDefaultExtraCosts() : null;
 
   const tenant = workspace?.tenant;
   const locations = workspace?.locations ?? [];
@@ -63,6 +72,24 @@ export default async function WorkspaceSettingsPage() {
           </CardHeader>
           <CardContent>
             <BusinessProfileForm initial={businessProfile} />
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {defaults ? (
+        <Card id="default-extra-costs" className="scroll-mt-20 shadow-none">
+          <CardHeader>
+            <CardTitle className="text-base">{tCatalog("defaultExtraCosts.title")}</CardTitle>
+            <CardDescription>{tCatalog("defaultExtraCosts.subtitle")}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {defaults.ok ? (
+              <KeepTyped version={defaults.data.updatedAt ?? "none"}>
+                <DefaultExtraCostsForm initial={defaults.data} />
+              </KeepTyped>
+            ) : (
+              <Alert variant="destructive">{tCatalog("defaultExtraCosts.loadFailed")}</Alert>
+            )}
           </CardContent>
         </Card>
       ) : null}

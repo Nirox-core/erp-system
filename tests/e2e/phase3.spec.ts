@@ -21,12 +21,12 @@ test.describe("operations flow (tenant admin)", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Product catalog" })).toBeVisible();
     await screenCheck(page);
 
-    await page.getByRole("button", { name: "Add product" }).click();
+    await page.getByRole("button", { name: "Add item" }).click();
     const drawer = page.getByRole("dialog");
-    await expect(drawer.getByText("Create a master SKU")).toBeVisible();
+    await expect(drawer.getByText("Something you buy, pack with or charge for.")).toBeVisible();
     await drawer.getByLabel("Master SKU").fill(sku);
     await drawer.getByLabel("Product name").fill("E2E Widget");
-    await drawer.getByLabel("Cost price").fill("40");
+    await drawer.getByLabel("Purchase price", { exact: true }).fill("40");
     await drawer.getByLabel("Selling price").fill("100");
     await drawer.getByRole("button", { name: "Save changes" }).click();
     await expect(drawer.getByText("Changes saved.")).toBeVisible({ timeout: 30_000 });
@@ -124,7 +124,7 @@ for (const role of ["sales", "viewer"] as const) {
     test("catalog hides cost, margin, create, and stock-adjust controls", async ({ page }) => {
       await signIn(page, role, "/catalog");
       await expect(page.getByRole("heading", { level: 1, name: "Product catalog" })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Add product" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Add item" })).toHaveCount(0);
       await expect(page.getByRole("columnheader", { name: "Cost" })).toHaveCount(0);
       await expect(page.getByRole("columnheader", { name: "Margin %" })).toHaveCount(0);
       await screenCheck(page);

@@ -26,6 +26,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import type { ActionFailure } from "@/lib/db/errors";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
+import { countsStock } from "@/lib/catalog/stock-counted";
 import { formatMoney, formatNumber } from "@/lib/format";
 import { currencyMinorUnits, formatUnits, isPlainDecimal, lineGross, parseUnits, shareOf, sumUnits } from "@/lib/money/decimal";
 import type { PosRegisterDto } from "@/lib/orders/dto";
@@ -38,7 +39,8 @@ type CartLine = {
   quantity: string;
   unitPrice: string;
   discount: string;
-  available: string;
+  /** null: nothing is counted for this line (a service). */
+  available: string | null;
 };
 
 type Tender = { method: (typeof POS_PAYMENT_METHODS)[number]; amount: string; tendered: string; reference: string };
@@ -201,7 +203,7 @@ export function PosScreen({
             quantity: "1",
             unitPrice: hit.sellingPrice ?? "",
             discount: "0",
-            available: hit.available,
+            available: countsStock(hit) ? hit.available : null,
           },
         ];
       });
@@ -418,7 +420,7 @@ export function PosScreen({
                 <li key={line.productId} className="space-y-2 px-3 py-2 text-sm">
                   <div className="flex justify-between gap-2">
                     <span className="min-w-0 break-all"><span className="font-mono tabular-nums">{line.sku}</span> · {line.name}</span>
-                    <span className="tabular-nums text-muted-foreground">{t("available")} {formatNumber(line.available, locale)}</span>
+                    {line.available !== null ? <span className="tabular-nums text-muted-foreground">{t("available")} {formatNumber(line.available, locale)}</span> : null}
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     <div className="space-y-1"><Input data-field={`lines.${index}.quantity`} aria-label={t("qty")} value={line.quantity} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { quantity: e.target.value })} /></div>

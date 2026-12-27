@@ -73,7 +73,7 @@ test.describe("quote flow (tenant admin)", () => {
     await drawer.getByLabel("Master SKU").fill(sku);
     await drawer.getByLabel("Product name").fill("E2E Quoted Widget");
     await drawer.getByLabel("Selling price").fill("399");
-    await drawer.getByLabel("Cost price").fill(COST);
+    await drawer.getByLabel("Purchase price", { exact: true }).fill(COST);
     await drawer.getByRole("button", { name: "Save changes" }).click();
     await expect(drawer.getByText("Changes saved.")).toBeVisible({ timeout: 30_000 });
 

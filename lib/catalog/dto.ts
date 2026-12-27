@@ -124,6 +124,8 @@ export type BundleComponentDTO = {
   trackInventory: boolean;
   quantity: string;
   available: string;
+  /** Full cost of one unit, null when it has no cost. The key exists only for roles with catalog.view_cost. */
+  costPrice?: string | null;
 };
 
 /** Virtual (buildable) bundle quantity at one location: floor(min(component available / qty)). */

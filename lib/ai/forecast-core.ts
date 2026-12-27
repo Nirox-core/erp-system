@@ -87,7 +87,7 @@ export function forecastNote(i: Omit<ForecastItem, "explanation">, opts: Forecas
     return parseUnits(i.recommendedQty) > UNITS.ZERO ? `No recent sales. ${i.recommendedQty} units bring stock back to the reorder point of ${i.reorderPoint}.` : "No recent sales, so nothing to order.";
   }
   const season = parseUnits(i.seasonality) === FACTOR ? "" : `, with last year's pattern applied (x${i.seasonality})`;
-  const combo = parseUnits(i.combo30d) > UNITS.ZERO ? ` Combos used ${trim(i.combo30d)} of these units in 30 days.` : "";
+  const combo = parseUnits(i.combo30d) > UNITS.ZERO ? ` Products made from this item used ${trim(i.combo30d)} of these units in 30 days.` : "";
   const cover = i.urgency === "out" ? "It is out of stock now." : `${trim(i.available)} in stock lasts about ${i.daysOfCover} days.`;
   const lead = `${i.leadTimeDays} day lead time${i.leadTimeAssumed ? " (assumed)" : ""}`;
   const order = parseUnits(i.recommendedQty) > UNITS.ZERO

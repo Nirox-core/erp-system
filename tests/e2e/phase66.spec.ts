@@ -146,27 +146,27 @@ test.describe("virtual combos (tenant admin)", () => {
   });
 
   test("virtual availability in Catalog, drawer, Inventory and pickers; no nested combos", async ({ page }) => {
-    await signIn(page, "admin", `/catalog?q=${c1}`);
+    await signIn(page, "admin", `/catalog?section=products&q=${c1}`);
     // csku1 = min(10/1, 5/1) = 5 ; csku2 = floor(10/2) = 5
     for (const sku of [c1, c2]) {
-      await page.goto(`/catalog?q=${sku}`);
+      await page.goto(`/catalog?section=products&q=${sku}`);
       const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: sku, exact: true }) });
-      await expect(row).toContainText("Combo");
+      await expect(row).toContainText("Product");
       await expect(row).toContainText(/(?<!\d)5(?!\d)/);
-      await expect(row).toContainText("Virtual");
+      await expect(row).toContainText("From items");
     }
     await screenCheck(page);
 
     await page.goto(`/catalog?productId=${ids[c1]}`);
     const drawer = page.getByRole("dialog");
     await drawer.getByRole("tab", { name: "Inventory" }).click();
-    await expect(drawer.getByText("Virtual (calculated from components)").first()).toBeVisible();
-    await expect(drawer.getByRole("row").filter({ hasText: "Virtual (calculated" }).first()).toContainText(/(?<!\d)5(?!\d)/);
+    await expect(drawer.getByText("Calculated from its items").first()).toBeVisible();
+    await expect(drawer.getByRole("row").filter({ hasText: "Calculated from its items" }).first()).toContainText(/(?<!\d)5(?!\d)/);
     // Admin sees the derived cost; it is checked in the role test that others do not.
     await drawer.getByRole("tab", { name: /Details|Overview/ }).first().click().catch(() => undefined);
 
     // Components cannot be a combo or the combo itself (and already-chosen parts are hidden).
-    const component = drawer.getByRole("combobox", { name: "Choose component SKU" }).first();
+    const component = drawer.getByRole("combobox", { name: "Add item to this product" }).first();
     await expect(component).toBeVisible({ timeout: 30_000 });
     await component.fill(c2);
     await expect(drawer.getByText("No matching SKUs.")).toBeVisible({ timeout: 30_000 });
@@ -177,7 +177,7 @@ test.describe("virtual combos (tenant admin)", () => {
     await expectNoHorizontalOverflow(page);
 
     await page.goto("/inventory");
-    const panel = page.locator("section").filter({ hasText: "Virtual combos" }).first();
+    const panel = page.locator("section").filter({ hasText: "Products made from items" }).first();
     await expect(panel).toBeVisible();
     for (const sku of [c1, c2]) await expect(panel.getByRole("row").filter({ hasText: sku })).toContainText(/(?<!\d)5(?!\d)/);
     await screenCheck(page);
@@ -189,7 +189,7 @@ test.describe("virtual combos (tenant admin)", () => {
     await create.getByLabel("Add SKU").fill(c1);
     const option = create.getByRole("option").filter({ hasText: c1 });
     await expect(option).toBeVisible({ timeout: 30_000 });
-    await expect(option).toContainText("Combo");
+    await expect(option).toContainText("Product");
     await expect(option).toContainText(/(?<!\d)5(?!\d)/);
   });
 
@@ -219,7 +219,7 @@ test.describe("virtual combos (tenant admin)", () => {
     await screenCheck(page);
 
     expect(await avail(a)).toBe(8);
-    await page.goto(`/catalog?q=${c2}`);
+    await page.goto(`/catalog?section=products&q=${c2}`);
     const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: c2, exact: true }) });
     await expect(row).toContainText(/(?<!\d)4(?!\d)/);
   });
@@ -337,7 +337,7 @@ test.describe("virtual combos (tenant admin)", () => {
     const scan = page.getByLabel("Scan or enter AWB");
     await scan.fill(awb);
     await scan.press("Enter");
-    await expect(page.getByText("Combo").first()).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText("Product", { exact: true }).first()).toBeVisible({ timeout: 60_000 });
     // Per-component grading is the default for a combo line.
     const goodA = page.getByLabel(`Restock (available) ${a}`);
     await expect(goodA).toBeVisible();
@@ -345,7 +345,7 @@ test.describe("virtual combos (tenant admin)", () => {
     // Whole-set mode clears component quantities; switching back starts empty (never both at once).
     await page.getByRole("button", { name: "Grade whole sets" }).click();
     await expect(page.getByLabel(`Restock (available) ${a}`)).toHaveCount(0);
-    await page.getByRole("button", { name: "Grade per component" }).click();
+    await page.getByRole("button", { name: "Grade per item" }).click();
     await expect(page.getByLabel(`Restock (available) ${a}`)).toHaveValue("0");
     // Over-receiving is blocked client-side.
     await page.getByLabel(`Restock (available) ${a}`).fill("2");

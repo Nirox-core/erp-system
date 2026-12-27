@@ -211,7 +211,8 @@ function productWhere(f: ProductListFilters): SQL {
   const listing = f.listing ?? (f.store && !f.stockAttention ? "listed" : null);
   if (listing === "listed") parts.push(listedOnSql(f.store ?? null));
   if (listing === "unlisted") parts.push(sql`not ${listedOnSql(f.store ?? null)}`);
-  if (listing === "nowhere") parts.push(sql`not ${listedOnSql(null)}`);
+  // Boxes, tape and services are never listed, so they are not "missing" anywhere.
+  if (listing === "nowhere") parts.push(sql`p.item_kind = 'goods' and not ${listedOnSql(null)}`);
   if (f.stockAttention) parts.push(stockAttentionSql(f.store ?? null));
   if (f.lowStockOnly) {
     parts.push(sql`exists (
@@ -398,8 +399,10 @@ export async function getProductDetail(productId: string): Promise<ProductDetail
           track_inventory: boolean;
           quantity: string;
           available: string;
+          cost_price: string | null;
         }>(sql`
           select bi.component_product_id, c.sku, c.name, c.item_kind, c.track_inventory, bi.quantity::text as quantity,
+                 ${ctx.costVisible ? sql`(select pc.cost_price::text from app.product_costs(array[c.id]) pc)` : sql`null::text`} as cost_price,
                  coalesce((select sum(app.stock_sellable(b.tenant_id, b.warehouse_id, b.product_id)) from public.stock_balances b
                            where b.tenant_id = c.tenant_id and b.product_id = c.id), 0)::text as available
           from public.product_bundle_items bi
@@ -448,6 +451,7 @@ export async function getProductDetail(productId: string): Promise<ProductDetail
         trackInventory: b.track_inventory,
         quantity: b.quantity,
         available: b.available,
+        ...(ctx.costVisible ? { costPrice: b.cost_price } : {}),
       })),
       images,
     };

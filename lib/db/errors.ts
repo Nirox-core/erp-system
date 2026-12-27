@@ -107,6 +107,8 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   "42501": "forbidden",
   "22023": "invalid_input",
   "22P02": "invalid_input",
+  // A total too large for its column, e.g. a huge purchase price plus extras.
+  "22003": "invalid_input",
   "23514": "invalid_input",
   "28000": "session_invalid",
   "23503": "not_found",

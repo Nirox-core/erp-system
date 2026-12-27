@@ -191,11 +191,11 @@ export const productCreateSchema = z
     if (!value.isBundle && value.bundleItems.length > 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bundleItems"], message: "not_a_bundle" });
     }
-    const ids = value.bundleItems.map((i) => i.componentProductId);
+    const ids = value.bundleItems.map((i) => i.componentProductId.toLowerCase());
     if (new Set(ids).size !== ids.length) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bundleItems"], message: "duplicate_component" });
     }
-    // Combos hold no stock: their components are the ones with batches.
+    // Products made from items hold no stock: their items are the ones with batches.
     if (value.trackExpiry && value.itemKind !== "service" && (value.isBundle || !value.trackInventory)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["trackExpiry"], message: value.isBundle ? "bundle_cannot_track_expiry" : "needs_stock_tracking" });
     }
@@ -233,11 +233,16 @@ export const productUpdateSchema = z
     serviceTaxMode: z.enum(SERVICE_TAX_MODES).optional(),
     /** The whole list; [] removes every line. */
     extraCosts: extraCostsSchema.optional(),
+    /** Products only: the whole recipe, saved together with the rest. Left out = unchanged. */
+    bundleItems: z.array(bundleItemSchema).min(1, "required").max(BUNDLE_MAX_COMPONENTS, "too_many").optional(),
   })
   .superRefine(checkBarcode)
   .superRefine(checkItemType)
   .superRefine((v, ctx) => {
     if (v.trackExpiry && v.itemKind !== "service" && !v.trackInventory) ctx.addIssue({ code: "custom", path: ["trackExpiry"], message: "needs_stock_tracking" });
+    const ids = (v.bundleItems ?? []).map((i) => i.componentProductId.toLowerCase());
+    if (new Set(ids).size !== ids.length) ctx.addIssue({ code: "custom", path: ["bundleItems"], message: "duplicate_component" });
+    if (ids.includes(v.productId.toLowerCase())) ctx.addIssue({ code: "custom", path: ["bundleItems"], message: "self_reference" });
   });
 
 export const productDeleteSchema = z.object({

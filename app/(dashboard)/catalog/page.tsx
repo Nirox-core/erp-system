@@ -3,13 +3,14 @@ import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 import { ZodError } from "zod";
 
+import { getTenantDefaultExtraCosts } from "@/app/(dashboard)/catalog/actions";
 import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
-import { CatalogWorkbench } from "@/components/catalog/catalog-workbench";
+import { CatalogWorkbench, type CatalogSection } from "@/components/catalog/catalog-workbench";
 import { ProductChannelsTab } from "@/components/integrations/product-channels-tab";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CatalogForbiddenError, getProductDetail, listCatalogFacets, listProducts, listWarehouses } from "@/lib/catalog/queries";
-import { productListFiltersSchema } from "@/lib/catalog/schemas";
+import { productListFiltersSchema, type ProductListFilters } from "@/lib/catalog/schemas";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import { MarketplaceForbiddenError } from "@/lib/marketplace/queries";
@@ -34,12 +35,25 @@ export default async function CatalogPage({ searchParams }: PageProps) {
   const variantOf = openNew ? pickOne(raw.variantOf) : undefined;
   const productId = openNew ? undefined : pickOne(raw.productId);
 
-  let filters;
+  const detail = productId ? await getProductDetail(productId) : null;
+  if (productId && !detail) {
+    return (
+      <Alert variant="destructive" className="max-w-3xl">
+        {t("productNotFound")}
+      </Alert>
+    );
+  }
+
+  let filters: ProductListFilters;
   let list;
+  let section: CatalogSection;
+  let sectionTotals: Record<CatalogSection, number>;
   let facets;
   let stores;
   try {
-    filters = productListFiltersSchema.parse({
+    const asked = productListFiltersSchema.parse({
+      section: pickOne(raw.section) || undefined,
+      itemKind: pickOne(raw.itemKind) || undefined,
       q: pickOne(raw.q),
       category: pickOne(raw.category),
       brand: pickOne(raw.brand),
@@ -54,7 +68,26 @@ export default async function CatalogPage({ searchParams }: PageProps) {
       page: pickOne(raw.page),
       pageSize: pickOne(raw.pageSize),
     });
-    [list, facets, stores] = await Promise.all([listProducts(filters), listCatalogFacets(), listStoreOptions()]);
+    // Links from before the two sections: kind=bundle meant Products, and a link to one product opens where it lives.
+    section = variantOf ? "items" : (asked.section ?? (asked.kind === "bundle" || detail?.product.isBundle ? "products" : "items"));
+    const shared: ProductListFilters = { ...asked, kind: "all", itemKind: undefined, purpose: undefined };
+    filters = section === "products" ? { ...shared, section } : { ...asked, section, kind: asked.kind === "bundle" ? "all" : asked.kind, purpose: undefined };
+    const other: CatalogSection = section === "products" ? "items" : "products";
+    let elsewhere: Awaited<ReturnType<typeof listProducts>>;
+    [list, elsewhere, facets, stores] = await Promise.all([
+      listProducts(filters),
+      listProducts({ ...shared, section: other, page: 1, pageSize: 1 }),
+      listCatalogFacets(),
+      listStoreOptions(),
+    ]);
+    // A link that names no section (the tax code banner) opens where the matches are.
+    if (!asked.section && !openNew && !detail && section === "items" && list.total === 0 && elsewhere.total > 0) {
+      section = "products";
+      filters = { ...shared, section };
+      elsewhere = list;
+      list = await listProducts(filters);
+    }
+    sectionTotals = section === "products" ? { products: list.total, items: elsewhere.total } : { items: list.total, products: elsewhere.total };
   } catch (err) {
     if (err instanceof CatalogForbiddenError) forbidden();
     if (err instanceof ZodError) {
@@ -73,18 +106,12 @@ export default async function CatalogPage({ searchParams }: PageProps) {
   const canExport = can(session.role, "catalog.export");
   const canViewCost = can(session.role, "catalog.view_cost");
 
-  const detail = productId ? await getProductDetail(productId) : null;
-  if (productId && !detail && !openNew) {
-    return (
-      <Alert variant="destructive" className="max-w-3xl">
-        {t("productNotFound")}
-      </Alert>
-    );
+  // Prefill of a new item or Product; null = could not be read, which the form says instead of leaving costs out silently.
+  let defaultExtraCosts;
+  if (openNew && canManage && canViewCost) {
+    const defaults = await getTenantDefaultExtraCosts();
+    defaultExtraCosts = defaults.ok ? defaults.data.lines : null;
   }
-
-  const pickerProducts = canManage
-    ? (await listProducts({ page: 1, pageSize: 100, purpose: "component" })).rows.map((p) => ({ id: p.id, sku: p.sku, name: p.name }))
-    : [];
   const created = pickOne(raw.created);
   const justCreated = canManage && detail && (created === "saved" || created === "images_pending") ? created : null;
 
@@ -96,7 +123,7 @@ export default async function CatalogPage({ searchParams }: PageProps) {
     ) : null;
 
   let channelsSlot: React.ReactNode | null = null;
-  if (productId && detail) {
+  if (productId && detail && detail.product.itemKind === "goods") {
     try {
       const [data, warehouses] = await Promise.all([listProductStores(productId), listWarehouses()]);
       const { id, sku, isBundle, trackInventory, trackExpiry } = detail.product;
@@ -120,6 +147,9 @@ export default async function CatalogPage({ searchParams }: PageProps) {
     <div className="mx-auto w-full max-w-7xl space-y-4">
       <CatalogWorkbench
         list={list}
+        section={section}
+        sectionTotals={sectionTotals}
+        defaultExtraCosts={defaultExtraCosts}
         facets={facets}
         filters={filters}
         stores={stores}
@@ -133,7 +163,6 @@ export default async function CatalogPage({ searchParams }: PageProps) {
         openProductId={productId ?? null}
         openNew={openNew}
         justCreated={justCreated}
-        pickerProducts={pickerProducts}
         historySlot={historySlot}
         channelsSlot={channelsSlot}
         variantOf={variantOf ?? null}

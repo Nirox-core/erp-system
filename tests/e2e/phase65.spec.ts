@@ -49,11 +49,11 @@ test.describe("catalog: multi-image create, category normalisation, bulk CSV", (
   test("create with 2 images and category 'cat dog'; next product can pick it", async ({ page }) => {
     await signIn(page, "admin", "/catalog");
     await screenCheck(page);
-    await page.getByRole("button", { name: "Add product" }).click();
+    await page.getByRole("button", { name: "Add item" }).click();
     const drawer = page.getByRole("dialog");
     await drawer.getByLabel("Master SKU").fill(sku);
     await drawer.getByLabel("Product name").fill("P65 Widget");
-    await drawer.getByLabel("Cost price").fill("40");
+    await drawer.getByLabel("Purchase price", { exact: true }).fill("40");
     await drawer.getByLabel("Selling price").fill("100");
 
     await drawer.getByRole("combobox", { name: /Category/ }).click();

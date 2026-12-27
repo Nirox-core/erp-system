@@ -195,7 +195,7 @@ test.describe("delivery flow (tenant admin)", () => {
     await product.getByLabel("Master SKU").fill(sku);
     await product.getByLabel("Product name").fill("E2E Parcel Widget");
     await product.getByLabel("Selling price").fill("250");
-    await product.getByLabel("Cost price").fill(COST);
+    await product.getByLabel("Purchase price", { exact: true }).fill(COST);
     await product.getByRole("button", { name: "Save changes" }).click();
     await expect(product.getByText("Changes saved.")).toBeVisible({ timeout: 30_000 });
 

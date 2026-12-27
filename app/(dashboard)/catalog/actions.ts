@@ -103,7 +103,7 @@ const sameTaxCode = (a: string | null, b: string | null): boolean =>
 
 /** Validated input -> DB columns (weights / dimensions converted to canonical kg / cm). */
 function toColumns(
-  v: Omit<ProductFieldsInput, "productId" | "expectedUpdatedAt" | "trackExpiry" | "expiryWarningDays" | "replenishmentMode" | "itemKind" | "isTransportService" | "serviceTaxMode" | "extraCosts">
+  v: Omit<ProductFieldsInput, "productId" | "expectedUpdatedAt" | "trackExpiry" | "expiryWarningDays" | "replenishmentMode" | "itemKind" | "isTransportService" | "serviceTaxMode" | "extraCosts" | "bundleItems">
 ): Omit<ProductColumns, ResolvedColumns> {
   return {
     sku: v.sku,
@@ -232,6 +232,28 @@ export async function createProductAction(
   return { ok: true, data: { productId } };
 }
 
+type RecipeItem = { componentProductId: string; quantity: string };
+
+async function readRecipe(tx: DbTx, bundleId: string): Promise<RecipeItem[]> {
+  const rows = await tx.execute<{ id: string; quantity: string }>(sql`
+    select component_product_id as id, trim_scale(quantity)::text as quantity from public.product_bundle_items
+    where bundle_product_id = ${bundleId}::uuid order by component_product_id
+  `);
+  return rows.map((r) => ({ componentProductId: r.id, quantity: r.quantity }));
+}
+
+/** Replaces the whole recipe of a locked Product. */
+async function replaceRecipe(tx: DbTx, bundleId: string, items: readonly RecipeItem[]): Promise<void> {
+  await tx.execute(sql`delete from public.product_bundle_items where bundle_product_id = ${bundleId}::uuid`);
+  for (const item of items) {
+    await tx.execute(sql`
+      insert into public.product_bundle_items (tenant_id, bundle_product_id, component_product_id, quantity)
+      values (app.current_tenant_id(), ${bundleId}::uuid, ${item.componentProductId}::uuid, ${item.quantity}::numeric)
+    `);
+  }
+  await checkRecipe(tx);
+}
+
 /** The "at least one selling item" rule waits for the end of the transaction; run it now, so a refusal is a typed error. */
 async function checkRecipe(tx: DbTx): Promise<void> {
   await tx.execute(sql`set constraints public.product_bundle_items_selling_item immediate`);
@@ -292,6 +314,13 @@ export async function updateProductAction(
       await requireRoleLocked(tx, CATALOG_WRITERS);
       // Lock order: the tax code lock always comes before product rows (see lib/tax/codes.ts).
       const findTaxCode = c.tax_code === null ? null : await lockedTaxCodeFinder(tx);
+      // A type change waits for lines being written now. Orders take this lock before the product row, so it comes first here too.
+      if (v.itemKind) {
+        await tx.execute(sql`
+          select pg_advisory_xact_lock(hashtextextended('item_kind:' || p.tenant_id::text, 0))
+          from public.products p where p.id = ${v.productId}::uuid and p.deleted_at is null and p.item_kind <> ${v.itemKind}
+        `);
+      }
       const before = await lockLiveProduct(tx, v.productId);
       if (!before) throwNotFound();
       assertFresh(before.updated_at, v.expectedUpdatedAt);
@@ -303,6 +332,9 @@ export async function updateProductAction(
         if (c.tax_code === null) throw new UnknownTaxCodeError();
       }
       const type = resolveItemType(v, before);
+      if (v.bundleItems && !before.is_bundle) {
+        throw Object.assign(new Error("Only a Product is made from items"), { code: "22023", detail: "bundle_items" });
+      }
       const service = type.item_kind === "service";
       await tx.execute(sql`
         update public.products set
@@ -322,6 +354,8 @@ export async function updateProductAction(
           replenishment_mode = ${v.replenishmentMode ?? before.replenishment_mode}
         where id = ${v.productId}::uuid and deleted_at is null
       `);
+      const oldRecipe = v.bundleItems ? await readRecipe(tx, v.productId) : null;
+      if (v.bundleItems) await replaceRecipe(tx, v.productId, v.bundleItems);
       if (v.extraCosts) await saveExtraCosts(tx, v.productId, v.extraCosts);
       const rows = await tx.execute<ProductColumns & { updated_at: DbTimestamp }>(sql`
         select ${PRODUCT_COLUMNS_SQL}, updated_at from public.products where id = ${v.productId}::uuid
@@ -333,8 +367,8 @@ export async function updateProductAction(
         entityType: "product",
         entityId: v.productId,
         summary: `Product updated: ${c.sku}`,
-        before: pickColumns(before),
-        after: pickColumns(after),
+        before: { ...pickColumns(before), ...(oldRecipe ? { bundle_items: oldRecipe } : {}) },
+        after: { ...pickColumns(after), ...(oldRecipe ? { bundle_items: await readRecipe(tx, v.productId) } : {}) },
       });
       return toIso(after.updated_at);
     });
@@ -502,27 +536,14 @@ export async function setBundleItemsAction(input: z.input<typeof bundleItemsSche
       await requireRoleLocked(tx, CATALOG_WRITERS);
       const bundle = await lockLiveProduct(tx, v.bundleProductId);
       if (!bundle || !bundle.is_bundle) throwNotFound();
-      const before = await tx.execute<{ component_product_id: string; quantity: string }>(sql`
-        select component_product_id, quantity::text as quantity from public.product_bundle_items
-        where bundle_product_id = ${v.bundleProductId}::uuid order by component_product_id
-      `);
-      await tx.execute(sql`
-        delete from public.product_bundle_items where bundle_product_id = ${v.bundleProductId}::uuid
-      `);
-      for (const item of v.items) {
-        await tx.execute(sql`
-          insert into public.product_bundle_items (tenant_id, bundle_product_id, component_product_id, quantity)
-          values (app.current_tenant_id(), ${v.bundleProductId}::uuid, ${item.componentProductId}::uuid,
-                  ${item.quantity}::numeric)
-        `);
-      }
-      await checkRecipe(tx);
+      const before = await readRecipe(tx, v.bundleProductId);
+      await replaceRecipe(tx, v.bundleProductId, v.items);
       await logAction(tx, {
         action: AUDIT_ACTIONS.catalogBundleUpdated,
         entityType: "product",
         entityId: v.bundleProductId,
         summary: `Bundle components updated: ${bundle.sku}`,
-        before: { components: before.map((r) => ({ product_id: r.component_product_id, quantity: r.quantity })) },
+        before: { components: before.map((r) => ({ product_id: r.componentProductId, quantity: r.quantity })) },
         after: { components: v.items.map((i) => ({ product_id: i.componentProductId, quantity: i.quantity })) },
       });
     });
@@ -891,6 +912,8 @@ export type ProductSearchHit = {
   trackInventory: boolean;
   /** Stock forms ask for a batch when this product comes in or is counted. */
   trackExpiry: boolean;
+  /** Full cost of one unit, only when picking the items of a Product and only for roles with catalog.view_cost. */
+  costPrice?: string | null;
 };
 
 const productSearchSchema = z.object({
@@ -927,7 +950,7 @@ async function availabilityFor(warehouseId: string | undefined, productIds: stri
   return listAvailabilityAt(warehouseId, productIds);
 }
 
-/** Server-side SKU / name search for comboboxes. Cost and margin are never returned. */
+/** Server-side SKU / name search for comboboxes. No cost or margin, except the cost of items while building a Product (cost roles). */
 export async function searchProductsAction(
   input: z.input<typeof productSearchSchema>
 ): Promise<ActionResultWith<ProductSearchHit[]>> {
@@ -943,7 +966,10 @@ export async function searchProductsAction(
     );
     return {
       ok: true,
-      data: list.rows.map((row) => toSearchHit(row, list.meta.currency, stock.get(row.id))),
+      data: list.rows.map((row) => ({
+        ...toSearchHit(row, list.meta.currency, stock.get(row.id)),
+        ...(parsed.data.purpose === "component" && row.costVisible ? { costPrice: row.costPrice } : {}),
+      })),
     };
   } catch (err) {
     if (err instanceof CatalogForbiddenError) return { ok: false, error: "forbidden" };

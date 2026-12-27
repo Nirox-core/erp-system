@@ -635,7 +635,7 @@ export function sampleCatalogImportRows(warehouseCode: string): Record<CatalogIm
     },
     {
       sku: "COMBO-TEE-MUG",
-      name: "T-Shirt + Mug Combo",
+      name: "T-Shirt + Mug Set",
       type: "product",
       category: "Gift Sets",
       barcode: "",

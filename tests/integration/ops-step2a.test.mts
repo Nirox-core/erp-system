@@ -258,6 +258,89 @@ describe("Step 2A: types and costs", { concurrency: false }, () => {
   });
 });
 
+describe("Step 2B: one save for a Product", { concurrency: false }, () => {
+  const recipe = async () => (await catalogQueries.getProductDetail(set))!.bundleItems.map((b) => `${b.sku.split("-")[0]}:${Number(b.quantity)}`).sort();
+  const audits = async () => (await owner<{ n: number }[]>`select count(*)::int as n from public.audit_logs where entity_id = ${set}`)[0].n;
+  const items = (...lines: [string, string][]) => lines.map(([componentProductId, quantity]) => ({ componentProductId, quantity }));
+
+  it("name, items and extra costs go in together, with one history row that shows both recipes", async () => {
+    await as("ops");
+    const before = await audits();
+    ok(await edit(set, { name: "Step2A gift set XL", bundleItems: items([soap, "3"], [box, "1"], [tape, "1"]), extraCosts: [{ label: "Packing charge", basis: "amount", value: "4" }] }));
+    assert.deepEqual(await recipe(), ["GBOX:1", "SOAP:3", "TAPE:1"]);
+    const now = await staff(set);
+    assert.deepEqual([now.name, now.componentCost, now.costPrice], ["Step2A gift set XL", "345.0000", "349.0000"]);
+    assert.equal(await audits(), before + 1);
+    const [row] = await owner<{ was: string; is: string }[]>`
+      select old_values->>'bundle_items' as was, new_values->>'bundle_items' as is from public.audit_logs where entity_id = ${set} order by created_at desc limit 1`;
+    assert.notEqual(row.was, row.is);
+    ok(await edit(set, { name: "Step2A gift set", bundleItems: items([soap, "2"], [box, "1"], [tape, "1"]), extraCosts: [{ label: "Packing charge", basis: "amount", value: "3" }] }));
+    assert.equal((await staff(set)).costPrice, "237.0000");
+  });
+
+  it("left out = unchanged; a refused recipe or a stale tab changes nothing at all", async () => {
+    await as("ops");
+    const was = await recipe();
+    const seen = await stamp(set);
+    ok(await edit(set, { name: "Step2A gift set" }));
+    assert.deepEqual(await recipe(), was);
+    const before = await audits();
+    denied(await edit(set, { expectedUpdatedAt: seen, name: "Lost", bundleItems: items([soap, "9"]) }), "stale");
+    denied(await edit(set, { name: "Lost", bundleItems: items([box, "1"]) }), "item_type_not_allowed", "selling_item_required");
+    denied(await edit(set, { name: "Lost", bundleItems: items([soap, "1"], [wrap, "1"]) }), "item_type_not_allowed", "service_item");
+    for (const [lines, code] of [[[], "required"], [items([soap, "1"], [soap, "2"]), "duplicate_component"], [items([set, "1"]), "self_reference"]] as const) {
+      const res = (await edit(set, { bundleItems: lines })) as Refusal;
+      assert.deepEqual([res.error, res.fieldErrors?.bundleItems], ["invalid_input", [code]]);
+    }
+    // An item has no recipe.
+    const res = (await edit(soap, { bundleItems: items([box, "1"]) })) as Refusal;
+    assert.deepEqual([res.error, res.fieldErrors?.bundleItems], ["invalid_input", ["invalid"]]);
+    assert.deepEqual(await recipe(), was);
+    assert.equal((await staff(set)).name, "Step2A gift set");
+    assert.equal(await audits(), before);
+  });
+
+  it("a recipe changed by a CSV import makes an open form stale, so the import is never overwritten", async () => {
+    await as("ops");
+    const file = (name: string, text: string) => {
+      const f = new FormData();
+      f.set("file", new File([text], name, { type: "text/csv" }));
+      f.set("idempotencyKey", key("csv-recipe"));
+      return f;
+    };
+    const seen = await stamp(set);
+    const sku = (await staff(set)).sku;
+    const done = ok(await catalog.commitCatalogImportAction(file("recipe.csv", ["sku,bundle_items", `${sku},SOAP-${RUN}:4|GBOX-${RUN}:1`].join("\n"))));
+    assert.equal(done.status, "committed", JSON.stringify(done.rows));
+    assert.deepEqual(await recipe(), ["GBOX:1", "SOAP:4"]);
+    denied(await edit(set, { expectedUpdatedAt: seen, bundleItems: items([soap, "9"], [box, "1"]) }), "stale");
+    assert.deepEqual(await recipe(), ["GBOX:1", "SOAP:4"]);
+    ok(await edit(set, { bundleItems: items([soap, "2"], [box, "1"], [tape, "1"]) }));
+  });
+
+  it("a price that overflows with its extras is refused as input, not as a crash", async () => {
+    await as("ops");
+    const was = (await staff(soap)).costPrice;
+    denied(await edit(soap, { purchaseCost: "9999999999", extraCosts: [{ label: "Shipping", basis: "percent", value: "8" }] }), "invalid_input");
+    assert.equal((await staff(soap)).costPrice, was);
+  });
+
+  it("the cost of each item goes only to roles that may see costs, and only where a Product is built", async () => {
+    await as("ops");
+    const costs = (await catalogQueries.getProductDetail(set))!.bundleItems.map((b) => [b.sku.split("-")[0], b.costPrice]);
+    assert.deepEqual(costs.sort(), [["GBOX", "12.0000"], ["SOAP", "111.0000"], ["TAPE", "0.0000"]]);
+    const hit = async (purpose: "component" | "sell") => ok(await catalog.searchProductsAction({ q: `SOAP-${RUN}`, purpose }))[0];
+    assert.equal((await hit("component")).costPrice, "111.0000");
+    assert.deepEqual(costKeys(await hit("sell")), []);
+    for (const who of ["warehouse", "sales", "viewer"]) {
+      await as(who);
+      assert.deepEqual(costKeys(await hit("component")), [], who);
+      denied(await catalog.updateProductAction({ productId: set, expectedUpdatedAt: new Date().toISOString(), sku: "X", name: "X", bundleItems: items([soap, "1"]) }), "forbidden");
+      denied((await catalog.getTenantDefaultExtraCosts()) as Refusal, "forbidden");
+    }
+  });
+});
+
 describe("Step 2A: documents", { concurrency: false }, () => {
   it("associated items are refused on orders, quotes, POS, price lists and marketplaces; services are sold", async () => {
     await as("admin");

@@ -8,9 +8,10 @@ import {
   type VisibilityState,
 } from "@tanstack/react-table";
 import { Download, FileUp, PackagePlus, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { deleteProductAction, setProductTaxCodesAction } from "@/app/(dashboard)/catalog/actions";
 import { setStoreListedAction } from "@/app/(dashboard)/integrations/store-actions";
@@ -32,24 +33,33 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import type { ExtraCostLine } from "@/lib/catalog/cost-math";
 import type { ProductDTO, ProductListResult } from "@/lib/catalog/dto";
 import type { CatalogFacets } from "@/lib/catalog/queries";
-import type { ProductListFilters } from "@/lib/catalog/schemas";
+import { ITEM_KINDS, type ProductListFilters } from "@/lib/catalog/schemas";
+import { countsStock } from "@/lib/catalog/stock-counted";
 import { formatMoney, formatNumber } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import type { StoreOption } from "@/lib/marketplace/store-dto";
 import { normalizeTaxCode } from "@/lib/tax/engine";
 import { taxCodeState } from "@/lib/tax/rates";
 
-import { ComboBadge } from "@/components/catalog/combo-badge";
+import { ItemTypeBadge } from "@/components/catalog/item-type-badge";
 import { StockingBadges } from "@/components/inventory/batch-badges";
 
 import { CatalogImportDrawer } from "./catalog-import-drawer";
 import { ProductDrawer } from "./product-drawer";
 
-type PickerProduct = { id: string; sku: string; name: string };
+export type CatalogSection = "items" | "products";
+
+/** Filters that mean the same in both sections, so changing section keeps them. */
+const SHARED_FILTERS = ["q", "category", "brand", "tax", "store", "listing", "stockAttention", "lowStockOnly", "sort", "dir", "pageSize"];
 
 export function CatalogWorkbench({
   list,
+  section,
+  sectionTotals,
+  defaultExtraCosts,
   facets,
   filters,
   stores,
@@ -63,12 +73,15 @@ export function CatalogWorkbench({
   openProductId,
   openNew,
   justCreated,
-  pickerProducts,
   historySlot,
   channelsSlot,
   variantOf,
 }: {
   list: ProductListResult;
+  section: CatalogSection;
+  /** Matches of the current filters in each section, so a search never looks empty when the match is next door. */
+  sectionTotals: Record<CatalogSection, number>;
+  defaultExtraCosts: ExtraCostLine[] | null | undefined;
   facets: CatalogFacets;
   filters: ProductListFilters;
   stores: StoreOption[];
@@ -82,7 +95,6 @@ export function CatalogWorkbench({
   openProductId: string | null;
   openNew: boolean;
   justCreated: "saved" | "images_pending" | null;
-  pickerProducts: PickerProduct[];
   historySlot: React.ReactNode;
   channelsSlot: React.ReactNode | null;
   variantOf?: string | null;
@@ -118,14 +130,40 @@ export function CatalogWorkbench({
   const pushFilters = useCallback(
     (patch: Record<string, string | undefined>) => {
       const next = new URLSearchParams(searchParams.toString());
+      // Opened from a link without one: closing or filtering must not change the section on screen.
+      next.set("section", section);
       for (const [k, v] of Object.entries(patch)) {
         if (v === undefined || v === "") next.delete(k);
         else next.set(k, v);
       }
       router.push(`/catalog?${next.toString()}`);
     },
-    [router, searchParams]
+    [router, searchParams, section]
   );
+
+  function sectionHref(target: CatalogSection): string {
+    const next = new URLSearchParams({ section: target });
+    for (const key of SHARED_FILTERS) {
+      const value = searchParams.get(key);
+      if (value) next.set(key, value);
+    }
+    return `/catalog?${next.toString()}`;
+  }
+
+  // Back, Forward and the section links change the URL while the form stays: show the filters that are in use.
+  const filterForm = useRef<HTMLFormElement>(null);
+  const filterKey = JSON.stringify({ ...filters, page: 0, tax: taxFilterOption });
+  const shownKey = useRef(filterKey);
+  useEffect(() => {
+    // Not on the first load: a filter picked before the page finished loading would be wiped.
+    if (shownKey.current === filterKey) return;
+    shownKey.current = filterKey;
+    const shown = JSON.parse(filterKey) as Record<string, string | number | boolean | undefined>;
+    for (const el of filterForm.current?.elements ?? []) {
+      if (el instanceof HTMLInputElement && el.type === "checkbox") el.checked = shown[el.name] === true;
+      else if ((el instanceof HTMLInputElement || el instanceof HTMLSelectElement) && el.name) el.value = String(shown[el.name] ?? "");
+    }
+  }, [filterKey]);
 
   const columns = useMemo<ColumnDef<ProductDTO>[]>(() => {
     const cols: ColumnDef<ProductDTO>[] = [
@@ -171,11 +209,11 @@ export function CatalogWorkbench({
         header: t("colKind"),
         cell: ({ row }) => {
           const p = row.original;
-          if (p.isBundle) return <ComboBadge />;
           return (
             <span className="flex flex-col items-start gap-1">
-              <StatusBadge tone="neutral">{p.variantOf ? t("kindVariant") : t("kindSimple")}</StatusBadge>
-              <StockingBadges product={p} />
+              <ItemTypeBadge itemKind={p.itemKind} isBundle={p.isBundle} />
+              {p.variantOf ? <StatusBadge tone="neutral">{t("kindVariant")}</StatusBadge> : null}
+              {p.isBundle || p.itemKind === "service" ? null : <StockingBadges product={p} />}
             </span>
           );
         },
@@ -183,7 +221,9 @@ export function CatalogWorkbench({
       {
         id: "available",
         header: t("colAvailable"),
-        cell: ({ row }) => (
+        cell: ({ row }) => !countsStock(row.original) ? (
+          <span className="text-xs text-muted-foreground">{t("notCounted")}</span>
+        ) : (
           <span className="flex flex-wrap items-center gap-2">
             <span className="tabular-nums">{formatNumber(row.original.stock.available, locale)}</span>
             {row.original.isBundle ? (
@@ -215,7 +255,7 @@ export function CatalogWorkbench({
         accessorKey: "sellingPrice",
         header: t("colSell"),
         cell: ({ row }) => (
-          <span className="tabular-nums">{formatMoney(row.original.sellingPrice, currency, locale)}</span>
+          <span className="tabular-nums">{row.original.isSellable ? formatMoney(row.original.sellingPrice, currency, locale) : tCommon("notAvailable")}</span>
         ),
       },
       {
@@ -257,7 +297,7 @@ export function CatalogWorkbench({
           id: "margin",
           header: t("colMargin"),
           cell: ({ row }) =>
-            row.original.costVisible && row.original.marginPct ? (
+            row.original.costVisible && row.original.isSellable && row.original.marginPct ? (
               <span className="tabular-nums">{row.original.marginPct}%</span>
             ) : (
               tCommon("notAvailable")
@@ -288,7 +328,14 @@ export function CatalogWorkbench({
 
   const selectedRows = table.getSelectedRowModel().rows.map((r) => r.original);
   const selectedIds = selectedRows.map((r) => r.id);
-  const exportQs = searchParams.toString();
+  const exportQs = (() => {
+    const next = new URLSearchParams(searchParams.toString());
+    next.set("section", section);
+    // A filter the page left out (an old link) must not narrow the file either.
+    if (!filters.itemKind) next.delete("itemKind");
+    if (filters.kind === "all") next.delete("kind");
+    return next.toString();
+  })();
   const totalPages = Math.max(1, Math.ceil(list.total / list.pageSize));
 
   function onBulkDelete() {
@@ -353,13 +400,7 @@ export function CatalogWorkbench({
   const drawerOpen = openNew || Boolean(openProductId);
 
   function closeDrawer() {
-    const next = new URLSearchParams(searchParams.toString());
-    next.delete("productId");
-    next.delete("tab");
-    next.delete("new");
-    next.delete("variantOf");
-    next.delete("created");
-    router.push(`/catalog?${next.toString()}`);
+    pushFilters({ productId: undefined, tab: undefined, new: undefined, variantOf: undefined, created: undefined });
   }
 
   /** Opens the new product in edit mode, where stock can be added. */
@@ -388,16 +429,38 @@ export function CatalogWorkbench({
             <Button
               type="button"
               className="min-h-11 cursor-pointer"
-              onClick={() => pushFilters({ new: "1", productId: undefined })}
+              onClick={() => pushFilters({ new: "1", productId: undefined, tab: undefined, variantOf: undefined, created: undefined })}
             >
               <PackagePlus className="size-4" aria-hidden="true" />
-              {t("newProduct")}
+              {t(section === "products" ? "newProduct" : "newItem")}
             </Button>
           </div>
         ) : null}
       </header>
 
+      <nav aria-label={t("sectionsLabel")} className="space-y-2">
+        <div className="flex gap-1 border-b">
+          {(["items", "products"] as const).map((id) => (
+            <Link
+              key={id}
+              href={sectionHref(id)}
+              prefetch={false}
+              aria-current={section === id ? "page" : undefined}
+              className={cn(
+                "-mb-px inline-flex min-h-11 items-center gap-2 border-b-2 px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                section === id ? "border-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {t(`section.${id}`)}
+              <span className="rounded-full bg-muted px-2 text-xs tabular-nums text-muted-foreground">{formatNumber(sectionTotals[id], locale)}</span>
+            </Link>
+          ))}
+        </div>
+        <p className="text-sm text-muted-foreground">{t(`sectionHint.${section}`)}</p>
+      </nav>
+
       <form
+        ref={filterForm}
         className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-2 lg:grid-cols-4"
         onSubmit={(e) => {
           e.preventDefault();
@@ -406,7 +469,8 @@ export function CatalogWorkbench({
             q: String(fd.get("q") ?? ""),
             category: String(fd.get("category") ?? ""),
             brand: String(fd.get("brand") ?? ""),
-            kind: String(fd.get("kind") ?? "all"),
+            kind: section === "items" ? String(fd.get("kind") ?? "all") : undefined,
+            itemKind: section === "items" ? String(fd.get("itemKind") ?? "") : undefined,
             tax: String(fd.get("tax") ?? ""),
             store: String(fd.get("store") ?? ""),
             listing: String(fd.get("listing") ?? ""),
@@ -430,16 +494,28 @@ export function CatalogWorkbench({
             autoComplete="off"
           />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="cat-kind">{t("filterKind")}</Label>
-          <NativeSelect id="cat-kind" name="kind" defaultValue={filters.kind} className="min-h-11">
-            <option value="all">{t("kindAll")}</option>
-            <option value="simple">{t("kindSimple")}</option>
-            <option value="parent">{t("kindParent")}</option>
-            <option value="variant">{t("kindVariant")}</option>
-            <option value="bundle">{t("kindBundle")}</option>
-          </NativeSelect>
-        </div>
+        {section === "items" ? (
+          <>
+            <div className="space-y-1.5">
+              <Label htmlFor="cat-item-kind">{t("fieldItemKind")}</Label>
+              <NativeSelect id="cat-item-kind" name="itemKind" defaultValue={filters.itemKind ?? ""} className="min-h-11">
+                <option value="">{t("kindAll")}</option>
+                {ITEM_KINDS.map((k) => (
+                  <option key={k} value={k}>{t(`itemType.${k}`)}</option>
+                ))}
+              </NativeSelect>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="cat-kind">{t("filterVariants")}</Label>
+              <NativeSelect id="cat-kind" name="kind" defaultValue={filters.kind} className="min-h-11">
+                <option value="all">{t("filterAny")}</option>
+                <option value="simple">{t("kindSimple")}</option>
+                <option value="parent">{t("kindParent")}</option>
+                <option value="variant">{t("kindVariant")}</option>
+              </NativeSelect>
+            </div>
+          </>
+        ) : null}
         <div className="space-y-1.5">
           <Label htmlFor="cat-sort">{t("filterSort")}</Label>
           <NativeSelect id="cat-sort" name="sort" defaultValue={filters.sort} className="min-h-11">
@@ -674,7 +750,7 @@ export function CatalogWorkbench({
             {table.getRowModel().rows.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={columns.length} className="text-muted-foreground">
-                  {t("emptyCatalog")}
+                  {t(section === "products" ? "emptyProducts" : "emptyCatalog")}
                 </TableCell>
               </TableRow>
             ) : (
@@ -719,9 +795,11 @@ export function CatalogWorkbench({
       {/* Keyed by target: the drawer's form state (bundle lines, units, alerts) is seeded from `detail`. */}
       <CatalogImportDrawer open={importOpen} onClose={() => setImportOpen(false)} />
       <ProductDrawer
-        key={openNew ? `new-${variantOf ?? ""}` : (openProductId ?? "closed")}
+        key={openNew ? `new-${section}-${variantOf ?? ""}` : (openProductId ?? "closed")}
         open={drawerOpen}
         mode={openNew ? "create" : openProductId ? "edit" : "closed"}
+        newIsProduct={section === "products"}
+        defaultExtraCosts={defaultExtraCosts}
         meta={list.meta}
         detail={detail}
         categories={facets.categories}
@@ -732,7 +810,6 @@ export function CatalogWorkbench({
         tax={tax}
         justCreated={justCreated}
         onCreated={openCreated}
-        pickerProducts={pickerProducts}
         historySlot={historySlot}
         channelsSlot={channelsSlot}
         variantParentId={variantOf}

@@ -45,8 +45,9 @@ describe("product form", () => {
   const labels = [...drawer.slice(drawer.indexOf("labels: {"), drawer.indexOf("sentence:")).matchAll(/^\s+"?([\w.*]+)"?: (t|tBatches)\("(\w+)"/gm)].map((m) => ({ field: m[1], ns: m[2] === "t" ? "catalog" : "batches", key: m[3] }));
 
   it("every field that can be wrong has a label with text", () => {
-    // Not typed by the user: ids, versions, the unit switch, the images, the workspace tax profile (shown, not sent).
-    const internal = new Set(["productId", "expectedUpdatedAt", "weightUnit", "dimensionUnit", "images", "taxProfileId"]);
+    // Not typed by the user: ids, versions, the unit switch, the images, the workspace tax profile (shown, not sent), the older name of
+    // purchaseCost, and item or Product (the section it is added in).
+    const internal = new Set(["productId", "expectedUpdatedAt", "weightUnit", "dimensionUnit", "images", "taxProfileId", "costPrice", "isBundle"]);
     const named = new Set(labels.map((l) => l.field));
     const missing = [...new Set([...Object.keys(productCreateSchema.in.shape), ...Object.keys(productUpdateSchema.shape)])].filter((f) => !internal.has(f) && !named.has(f));
     assert.deepEqual(missing, []);

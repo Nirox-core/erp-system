@@ -74,9 +74,9 @@ export const KNOWN_DETAILS = [
   "wrong_batch",
 ] as const;
 /** What stops a type change (OM023). Kept apart: a word like "stock" means something else in other refusals. */
-const TYPE_LOCKS = ["open_orders", "open_quotations", "live_listings", "stock", "open_purchase_orders", "bundle_component", "component_untracked"] as const;
-const isTypeLock = (detail: string | null | undefined): detail is (typeof TYPE_LOCKS)[number] => (TYPE_LOCKS as readonly string[]).includes(detail ?? "");
-const isKnownDetail = (detail: string | null | undefined): detail is (typeof KNOWN_DETAILS)[number] =>
+const TYPE_LOCKS = ["open_orders", "open_returns", "open_quotations", "live_listings", "stock", "open_purchase_orders", "bundle_component", "component_untracked"] as const;
+export const isTypeLock = (detail: string | null | undefined): detail is (typeof TYPE_LOCKS)[number] => (TYPE_LOCKS as readonly string[]).includes(detail ?? "");
+export const isKnownDetail = (detail: string | null | undefined): detail is (typeof KNOWN_DETAILS)[number] =>
   (KNOWN_DETAILS as readonly string[]).includes(detail ?? "");
 
 /** Maps a server ActionFailure to a localized, user-facing message. */

@@ -158,7 +158,7 @@ test.describe("tax codes on products", () => {
     await screenCheck(page);
     await page.getByRole("button", { name: "Set tax code" }).click();
     await expect(page.getByText("Tax code set on 2 products.")).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText("No products match these filters.")).toBeVisible();
+    await expect(page.getByText("No items match these filters.")).toBeVisible();
     await expect(banner).toHaveCount(0);
     await page.goto(`/catalog?tax=code:gst5&q=${tag}-OLD`);
     await expect(page.getByLabel("Tax code", { exact: true })).toHaveValue("code:GST5");

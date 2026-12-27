@@ -99,7 +99,7 @@ FOR EACH ROW EXECUTE FUNCTION app.tg_refuse_item_kinds('associated|service');
 CREATE TRIGGER store_listings_06_item_kind BEFORE INSERT OR UPDATE ON public.store_listings
 FOR EACH ROW EXECUTE FUNCTION app.tg_refuse_item_kinds('associated|service');
 
--- Conversion guard. DETAIL names what is in the way: open_orders | open_quotations | live_listings | stock | open_purchase_orders |
+-- Conversion guard. DETAIL names what is in the way: open_orders | open_returns | open_quotations | live_listings | stock | open_purchase_orders |
 -- bundle_component (used in a Product that would be left without a selling item, or cannot hold a service) | component_untracked.
 CREATE FUNCTION app.tg_products_item_kind()
 RETURNS trigger
@@ -122,6 +122,11 @@ BEGIN
         AND (EXISTS (SELECT 1 FROM public.order_items i WHERE i.tenant_id = o.tenant_id AND i.order_id = o.id AND i.product_id = OLD.id)
           OR EXISTS (SELECT 1 FROM public.order_item_components c WHERE c.tenant_id = o.tenant_id AND c.order_id = o.id AND c.component_product_id = OLD.id))) THEN
       v_block := 'open_orders';
+    ELSIF EXISTS (
+      -- Receiving it would skip the stock entry (now a service) or book in goods that were never counted out.
+      SELECT 1 FROM public.return_request_items i JOIN public.return_requests r ON r.tenant_id = i.tenant_id AND r.id = i.return_request_id
+      WHERE i.tenant_id = OLD.tenant_id AND OLD.id IN (i.product_id, i.component_product_id) AND r.resolved_at IS NULL) THEN
+      v_block := 'open_returns';
     ELSIF EXISTS (
       SELECT 1 FROM public.quotation_items i JOIN public.quotations q ON q.tenant_id = i.tenant_id AND q.id = i.quotation_id
       WHERE i.tenant_id = OLD.tenant_id AND i.product_id = OLD.id AND q.deleted_at IS NULL AND q.status NOT IN ('converted', 'cancelled')) THEN
@@ -224,6 +229,29 @@ $$;
 REVOKE ALL ON FUNCTION app.tg_bundle_needs_selling_item() FROM PUBLIC;
 CREATE CONSTRAINT TRIGGER product_bundle_items_selling_item AFTER INSERT OR UPDATE OR DELETE ON public.product_bundle_items
 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION app.tg_bundle_needs_selling_item();
+
+-- A recipe is part of its Product: whoever changes it (drawer, CSV import) moves the Product's "last edited" stamp, so an open form
+-- that still shows the old recipe is refused as stale. Touching purchase_cost of a Product changes nothing else (products_16_cost).
+CREATE FUNCTION app.tg_bundle_items_touch_product()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  UPDATE public.products p SET purchase_cost = p.purchase_cost
+  FROM (SELECT DISTINCT c.tenant_id, c.bundle_product_id FROM changed c) x
+  WHERE p.tenant_id = x.tenant_id AND p.id = x.bundle_product_id;
+  RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION app.tg_bundle_items_touch_product() FROM PUBLIC;
+CREATE TRIGGER product_bundle_items_60_touch_insert AFTER INSERT ON public.product_bundle_items
+REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION app.tg_bundle_items_touch_product();
+CREATE TRIGGER product_bundle_items_60_touch_update AFTER UPDATE ON public.product_bundle_items
+REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION app.tg_bundle_items_touch_product();
+CREATE TRIGGER product_bundle_items_60_touch_delete AFTER DELETE ON public.product_bundle_items
+REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION app.tg_bundle_items_touch_product();
 
 CREATE FUNCTION app.product_is_service(p_tenant uuid, p_product uuid)
 RETURNS boolean
@@ -509,6 +537,9 @@ BEGIN
                    t || '_read_scope', t);
   END LOOP;
 END $$;
+-- The daily digest runs without a workspace in session: it must see a Product's extras, or a loss is missed.
+CREATE POLICY product_extra_costs_ledger_worker ON public.product_extra_costs FOR SELECT TO ledger_writer
+  USING ((SELECT app.sync_runner_scope(tenant_id)));
 
 -- At most 20 lines per product, and per workspace default list.
 CREATE FUNCTION app.tg_extra_costs_limit()

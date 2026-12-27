@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState, useTransition } from "react";
 
 import { completeOrderPackingAction, findOrderToPackAction } from "@/app/(dashboard)/logistics/packing/actions";
+import { AlsoPack } from "@/components/logistics/also-pack";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { useActionCall } from "@/components/settings/use-action-call";
 import { useActionMessage } from "@/components/settings/use-action-message";
@@ -436,6 +437,8 @@ function PackOrder({ initial, onAnother, onPacked }: { initial: OrderPackingDeta
           </fieldset>
         </form>
       ) : null}
+
+      {packed ? null : <AlsoPack items={order.associatedItems} />}
 
       {packed ? null : <section aria-labelledby="pack-items" className="space-y-2">
         <div className="flex items-center justify-between gap-2">

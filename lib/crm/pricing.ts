@@ -97,14 +97,14 @@ export type PricedQuote = {
   pricesIncludeTax: boolean;
 };
 
-/** Read-only availability (RLS scoped). Bundles are virtual: floor(min(component available / qty)), 0 without components. */
+/** Read-only availability (RLS scoped). Bundles are virtual: floor(min(component available / qty)), 0 without components. Uncounted items (services) have none. */
 async function loadAvailable(tx: DbTx, warehouseId: string | null | undefined, ids: string[]): Promise<Map<string, string>> {
   if (!warehouseId || ids.length === 0) return new Map();
   const list = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
   const rows = await tx.execute<{ id: string; available: string | null }>(sql`
     select p.id, (case when p.is_bundle
         then app.bundle_available_qty(p.tenant_id, p.id, array[${warehouseId}::uuid])
-      else app.stock_sellable(p.tenant_id, ${warehouseId}::uuid, p.id)
+      when p.track_inventory then app.stock_sellable(p.tenant_id, ${warehouseId}::uuid, p.id)
       end)::text as available
     from public.products p where p.tenant_id = app.current_tenant_id() and p.id in (${list})
   `);

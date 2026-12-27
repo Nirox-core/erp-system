@@ -28,6 +28,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
+import { countsStock } from "@/lib/catalog/stock-counted";
 import { formatMoney, formatNumber } from "@/lib/format";
 import { formatUnits, isPlainDecimal, parseUnits } from "@/lib/money/decimal";
 import type { B2bAccountDto } from "@/lib/orders/dto";
@@ -42,7 +43,8 @@ type DraftLine = {
   quantity: string;
   unitPrice: string;
   discount: string;
-  available: string;
+  /** null: nothing is counted for this line (a service). */
+  available: string | null;
 } & TaxChoice;
 
 type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean; taxCodes: TaxCodeTable };
@@ -182,7 +184,7 @@ export function OrderCreateDrawer({
           // Catalog prices are in the base currency; a foreign-currency line is priced by hand.
           unitPrice: documentCurrency !== baseCurrency ? "" : (hit.sellingPrice ?? ""),
           discount: "0",
-          available: hit.available,
+          available: countsStock(hit) ? hit.available : null,
           ...NO_TAX_CHOICE,
         },
       ];
@@ -349,7 +351,7 @@ export function OrderCreateDrawer({
                   <li key={line.key} className="space-y-2 px-3 py-2">
                     <div className="flex items-center justify-between gap-2">
                       <span><span className="font-mono tabular-nums">{line.sku}</span> · {line.name}</span>
-                      <span className="tabular-nums text-muted-foreground">{t("available")} {formatNumber(line.available, locale)}</span>
+                      {line.available !== null ? <span className="tabular-nums text-muted-foreground">{t("available")} {formatNumber(line.available, locale)}</span> : null}
                     </div>
                     <div className="grid grid-cols-3 gap-2">
                       <div className="space-y-1"><Input data-field={`lines.${index}.quantity`} aria-label={t("qty")} value={line.quantity} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { quantity: e.target.value })} /></div>

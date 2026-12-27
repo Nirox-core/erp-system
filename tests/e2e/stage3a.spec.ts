@@ -81,12 +81,11 @@ test.beforeAll(async ({}, info) => {
 });
 
 test("product settings: expiry tracking, warning days and buying mode; combos can't track expiry", async ({ page }) => {
-  await signIn(page, "admin", "/catalog?new=1");
+  await signIn(page, "admin", "/catalog?section=products&new=1");
   const drawer = dialog(page);
-  await drawer.getByLabel("This SKU is a bundle / kit").check();
-  await expect(drawer.getByText("Combos hold no stock of their own.")).toBeVisible();
+  await expect(drawer.getByText("Products hold no stock of their own.")).toBeVisible();
   await expect(drawer.getByLabel("Track batches and expiry dates")).toHaveCount(0);
-  await drawer.getByLabel("This SKU is a bundle / kit").uncheck();
+  await page.goto("/catalog?new=1");
 
   await drawer.getByLabel("Track inventory for this SKU").uncheck();
   await expect(drawer.getByLabel("Track batches and expiry dates")).toBeDisabled();

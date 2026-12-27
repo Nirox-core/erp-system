@@ -8,16 +8,18 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition
 import {
   createProductAction,
   removeProductImageAction,
-  setBundleItemsAction,
   updateProductAction,
   uploadProductImageAction,
   type ProductSearchHit,
 } from "@/app/(dashboard)/catalog/actions";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
-import { ComboBadge } from "@/components/catalog/combo-badge";
+import { useActionCall } from "@/components/settings/use-action-call";
+import { CostSection, type RecipePart } from "@/components/catalog/cost-section";
+import { extraCostPayload, toExtraCostRows } from "@/components/catalog/extra-costs-editor";
+import { ItemTypeBadge } from "@/components/catalog/item-type-badge";
 import { ErrorForm, FormFieldError, invalidProps, useFormErrors, type FormErrors } from "@/components/forms/use-form-errors";
 import { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS } from "@/lib/catalog/bundle-limits";
-import { useActionMessage } from "@/components/settings/use-action-message";
+import { isKnownDetail, isTypeLock, useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -39,20 +41,23 @@ import { ProductBatches } from "@/components/inventory/product-batches";
 import { ComboMovementsNote, ProductMovements } from "@/components/inventory/product-movements";
 import { StockAdjustSheet } from "@/components/inventory/stock-adjust-sheet";
 import type { CatalogMeta, ProductDetailDTO, StockLevelDTO } from "@/lib/catalog/dto";
-import { bundleItemsSchema, productCreateSchema, productUpdateSchema, REPLENISHMENT_MODES } from "@/lib/catalog/schemas";
+import { plainAmount } from "@/lib/catalog/cost-preview";
+import type { ExtraCostLine } from "@/lib/catalog/cost-math";
+import type { ActionFailure } from "@/lib/db/errors";
+import { ITEM_KINDS, productCreateSchema, productUpdateSchema, REPLENISHMENT_MODES, SERVICE_TAX_MODES, type ItemKind, type ServiceTaxMode } from "@/lib/catalog/schemas";
 import { customUnit, UNITS_OF_MEASURE } from "@/lib/catalog/uom";
 import { fromCm, fromKg, toCm, toKg } from "@/lib/catalog/units";
-import { formatMoney, formatNumber } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
 import { taxCodeState, type TaxCodeTable } from "@/lib/tax/rates";
 import { cn } from "@/lib/utils";
 
-type PickerProduct = { id: string; sku: string; name: string };
-
-type BundleLine = { componentProductId: string; quantity: string };
+type DrawerTab = "details" | "inventory" | "channels" | "history";
 
 export function ProductDrawer({
   open,
   mode,
+  newIsProduct,
+  defaultExtraCosts,
   meta,
   detail,
   canManage,
@@ -62,7 +67,6 @@ export function ProductDrawer({
   tax,
   justCreated,
   onCreated,
-  pickerProducts,
   historySlot,
   channelsSlot,
   variantParentId,
@@ -71,6 +75,10 @@ export function ProductDrawer({
 }: {
   open: boolean;
   mode: "create" | "edit" | "closed";
+  /** Create mode: a Product put together from items instead of an item. */
+  newIsProduct: boolean;
+  /** Prefill of a new item or Product; null when it could not be read, undefined when it does not apply. */
+  defaultExtraCosts: ExtraCostLine[] | null | undefined;
   meta: CatalogMeta;
   detail: ProductDetailDTO | null;
   categories: string[];
@@ -85,7 +93,6 @@ export function ProductDrawer({
   /** The product was created a moment ago in this drawer: confirm it and offer its first stock. */
   justCreated: "saved" | "images_pending" | null;
   onCreated: (productId: string, outcome: "saved" | "images_pending") => void;
-  pickerProducts: PickerProduct[];
   historySlot: React.ReactNode;
   channelsSlot: React.ReactNode | null;
   variantParentId?: string | null;
@@ -98,12 +105,25 @@ export function ProductDrawer({
   const message = useActionMessage();
   const locale = useLocale();
   const router = useRouter();
-  // A combo links to the stock of its items.
+  const product = detail?.product;
+  const isBundle = product?.isBundle ?? (mode === "create" && newIsProduct);
+  const [itemKind, setItemKind] = useState<ItemKind>(product?.itemKind ?? "goods");
+  const isService = !isBundle && itemKind === "service";
+  const isAssociated = !isBundle && itemKind === "associated";
+  // A Product links to the stock of its items.
   const opensOnStock = useSearchParams().get("tab") === "inventory" && mode === "edit";
-  const [tab, setTab] = useState<"details" | "inventory" | "channels" | "history">(opensOnStock ? "inventory" : "details");
-  const showChannels = channelsSlot !== null && mode === "edit";
+  const [chosenTab, setTab] = useState<DrawerTab>(opensOnStock ? "inventory" : "details");
+  // By the saved type and the one being chosen: services have no stock, and only selling items and Products are listed.
+  const tabs: DrawerTab[] = [
+    "details",
+    ...(product?.itemKind === "service" || isService ? [] : (["inventory"] as const)),
+    ...(channelsSlot !== null && product?.itemKind === "goods" && !isService && !isAssociated ? (["channels"] as const) : []),
+    "history",
+  ];
+  const tab = tabs.includes(chosenTab) ? chosenTab : "details";
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const call = useActionCall(setError);
   const [success, setSuccess] = useState<string | null>(
     justCreated === "saved" ? tCommon("saved") : justCreated === "images_pending" ? t("productSavedImagesPending") : null
   );
@@ -111,10 +131,17 @@ export function ProductDrawer({
   const [leaving, setLeaving] = useState(false);
   const [displayWeightUnit, setDisplayWeightUnit] = useState<"kg" | "lb">(meta.weightUnit);
   const [displayDimUnit, setDisplayDimUnit] = useState<"cm" | "in">(meta.dimensionUnit);
-  const [isBundle, setIsBundle] = useState(detail?.product.isBundle ?? false);
-  const [bundleItems, setBundleItems] = useState<BundleLine[]>(
-    detail?.bundleItems.map((b) => ({ componentProductId: b.componentProductId, quantity: b.quantity })) ?? []
+  const [parts, setParts] = useState<RecipePart[]>(
+    detail?.bundleItems.map((b) => ({ componentProductId: b.componentProductId, sku: b.sku, name: b.name, itemKind: b.itemKind, quantity: plainAmount(b.quantity), costPrice: b.costPrice ?? null })) ?? []
   );
+  /** Sent only after a change here, so a save never puts back a recipe that an import replaced meanwhile. */
+  const [partsChanged, setPartsChanged] = useState(false);
+  const costVisible = canViewCost && (product ? product.costVisible : true);
+  const [purchaseCost, setPurchaseCost] = useState(product?.costVisible ? plainAmount(product.purchaseCost) : "");
+  const [extras, setExtras] = useState(() => toExtraCostRows(product ? (product.costVisible ? product.extraCosts : []) : (defaultExtraCosts ?? [])));
+  const [sellingPrice, setSellingPrice] = useState(product?.sellingPrice ?? "");
+  const [isTransport, setIsTransport] = useState(product?.isTransportService ?? false);
+  const [serviceTaxMode, setServiceTaxMode] = useState<ServiceTaxMode>(product?.serviceTaxMode ?? "standard");
   const [variantAttrs, setVariantAttrs] = useState<{ key: string; value: string }[]>(
     Object.entries(detail?.product.variantAttributes ?? {}).map(([key, value]) => ({ key, value }))
   );
@@ -130,7 +157,6 @@ export function ProductDrawer({
       category: t("fieldCategory"),
       barcode: t("fieldBarcode"),
       barcodeType: t("fieldBarcodeType"),
-      costPrice: t("fieldCost"),
       purchaseCost: t("fieldPurchaseCost"),
       itemKind: t("fieldItemKind"),
       isTransportService: t("fieldTransportService"),
@@ -147,13 +173,9 @@ export function ProductDrawer({
       height: t("fieldHeight", { unit: displayDimUnit }),
       hsnSac: t("fieldHsnSac"),
       taxCode: t("fieldTaxCode"),
-      isBundle: t("fieldIsBundle"),
       bundleItems: t("bundleComponents"),
       "bundleItems.*.componentProductId": t("bundleComponent"),
       "bundleItems.*.quantity": t("bundleQuantity"),
-      items: t("bundleComponents"),
-      "items.*.componentProductId": t("bundleComponent"),
-      "items.*.quantity": t("bundleQuantity"),
       variantOf: t("addVariant"),
       variantAttributes: t("variantAttributes"),
       trackInventory: t("fieldTrackInventory"),
@@ -162,9 +184,15 @@ export function ProductDrawer({
       replenishmentMode: tBatches("fieldReplenishment"),
       reorderPoint: t("fieldReorderPoint"),
     },
-    sentence: (field, code) => (field === "taxCode" ? t("taxCodeRejected") : field === "expiryWarningDays" && code !== "required" ? tBatches("warningDaysRange") : null),
+    sentence: (field, code) => {
+      if (field === "taxCode") return t("taxCodeRejected");
+      if (field === "expiryWarningDays" && code !== "required") return tBatches("warningDaysRange");
+      if (field === "itemKind" && isTypeLock(code)) return tErrors(`itemTypeLocked.${code}`);
+      if ((field === "itemKind" || field === "bundleItems") && isKnownDetail(code)) return tErrors(`detail.${code}`);
+      return null;
+    },
   });
-  const [trackInventory, setTrackInventory] = useState(detail?.product.trackInventory ?? true);
+  const [trackInventory, setTrackInventory] = useState(product && product.itemKind !== "service" ? product.trackInventory : true);
   const [trackExpiry, setTrackExpiry] = useState(detail?.product.trackExpiry ?? false);
   const [adjustRow, setAdjustRow] = useState<StockLevelDTO | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -276,9 +304,7 @@ export function ProductDrawer({
     return true;
   }
 
-  const product = detail?.product;
-
-  const canTrackExpiry = trackInventory && !isBundle;
+  const canTrackExpiry = trackInventory && !isBundle && !isService;
   const holdsStock = (detail?.stockByWarehouse ?? []).some((row) =>
     [row.available, row.expired, row.reserved, row.damaged, row.inTransit].some((q) => Number(q) !== 0)
   );
@@ -336,6 +362,14 @@ export function ProductDrawer({
     return result;
   }
 
+  /** A refused type or recipe says so at that field, not only on top of the form. */
+  function placeRefusal(failure: ActionFailure): ActionFailure {
+    if (failure.fieldErrors || !failure.detail) return failure;
+    if (failure.error === "item_type_locked" && isTypeLock(failure.detail)) return { ...failure, fieldErrors: { itemKind: [failure.detail] } };
+    if (failure.error === "item_type_not_allowed" && isKnownDetail(failure.detail)) return { ...failure, fieldErrors: { [isBundle ? "bundleItems" : "itemKind"]: [failure.detail] } };
+    return failure;
+  }
+
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!canManage) return;
@@ -358,44 +392,55 @@ export function ProductDrawer({
       barcode: String(fd.get("barcode") ?? "") || null,
       barcodeType,
       uom: String(fd.get("uom") ?? "ea"),
-      costPrice: canViewCost ? String(fd.get("costPrice") ?? "") || null : null,
-      mrp: String(fd.get("mrp") ?? "") || null,
-      sellingPrice: String(fd.get("sellingPrice") ?? "") || null,
-      weight: String(fd.get("weight") ?? "") || null,
-      weightUnit: displayWeightUnit,
-      length: String(fd.get("length") ?? "") || null,
-      width: String(fd.get("width") ?? "") || null,
-      height: String(fd.get("height") ?? "") || null,
-      dimensionUnit: displayDimUnit,
+      // Always sent for items: leaving it out would clear the saved price. A Product's cost comes from its items.
+      ...(costVisible ? { purchaseCost: isBundle ? undefined : purchaseCost.trim() || null, extraCosts: extraCostPayload(extras) } : {}),
+      // What the chosen type does not show keeps its saved value.
+      mrp: isAssociated ? (product?.mrp ?? null) : String(fd.get("mrp") ?? "") || null,
+      sellingPrice: isAssociated ? (product?.sellingPrice ?? null) : sellingPrice.trim() || null,
+      ...(isService
+        ? { weight: product?.weightKg ?? null, weightUnit: "kg" as const, length: product?.lengthCm ?? null, width: product?.widthCm ?? null, height: product?.heightCm ?? null, dimensionUnit: "cm" as const }
+        : {
+            weight: String(fd.get("weight") ?? "") || null,
+            weightUnit: displayWeightUnit,
+            length: String(fd.get("length") ?? "") || null,
+            width: String(fd.get("width") ?? "") || null,
+            height: String(fd.get("height") ?? "") || null,
+            dimensionUnit: displayDimUnit,
+          }),
       hsnSac: String(fd.get("hsnSac") ?? "") || null,
       taxCode: taxCode || null,
       // Not shown (sales use the workspace's default profile); the stored value is kept.
       taxProfileId: product?.taxProfileId ?? null,
-      reorderPoint: String(fd.get("reorderPoint") ?? ""),
-      variantOf: String(fd.get("variantOf") ?? "") || variantParentId || null,
-      variantAttributes: Object.fromEntries(
+      reorderPoint: isService ? (product?.reorderPoint ?? 0) : String(fd.get("reorderPoint") ?? ""),
+      variantOf: product ? product.variantOf : (variantParentId ?? null),
+      // Typed before switching a new item to a type that has none: not shown, so not saved.
+      variantAttributes: mode === "create" && !showAttributes ? {} : Object.fromEntries(
         variantAttrs.filter((row) => row.key.trim() && row.value.trim()).map((row) => [row.key.trim(), row.value.trim()])
       ),
-      trackInventory: trackInventory && !isBundle,
+      trackInventory: trackInventory && !isBundle && !isService,
       trackExpiry: canTrackExpiry && trackExpiry,
       // Not shown while expiry tracking is off: the saved value is kept (a new product gets the default).
       expiryWarningDays: canTrackExpiry && trackExpiry ? String(fd.get("expiryWarningDays") ?? "").trim() : undefined,
-      replenishmentMode: isBundle ? undefined : (String(fd.get("replenishmentMode") ?? "keep_in_stock") as (typeof REPLENISHMENT_MODES)[number]),
-      isBundle,
-      bundleItems: isBundle ? bundleItems : [],
+      replenishmentMode: isBundle || isService ? undefined : (String(fd.get("replenishmentMode") ?? "keep_in_stock") as (typeof REPLENISHMENT_MODES)[number]),
+      ...(isBundle ? {} : { itemKind, isTransportService: isService && isTransport, serviceTaxMode: isService ? serviceTaxMode : ("standard" as const) }),
     };
+    const recipe = parts.map(({ componentProductId, quantity }) => ({ componentProductId, quantity }));
 
-    const update = mode === "edit" && product ? { ...payload, productId: product.id, expectedUpdatedAt: loadedUpdatedAt.current } : null;
-    if (!form.validate(update ? productUpdateSchema : productCreateSchema, update ?? payload)) return;
+    const update =
+      mode === "edit" && product
+        ? { ...payload, ...(isBundle && partsChanged ? { bundleItems: recipe } : {}), productId: product.id, expectedUpdatedAt: loadedUpdatedAt.current }
+        : null;
+    const create = { ...payload, isBundle, bundleItems: isBundle ? recipe : [] };
+    if (!form.validate(update ? productUpdateSchema : productCreateSchema, update ?? create)) return;
+    if (isBundle && (partsChanged || !update) && parts.every((p) => p.itemKind === "associated")) return form.show({ bundleItems: "selling_item_required" });
 
     startTransition(async () => {
       const pendingImages = [...queuedImages];
-      const result =
-        mode === "create"
-          ? await createProductAction(payload)
-          : update
-            ? await saveEdits(update)
-            : { ok: false as const, error: "not_found" as const };
+      // No answer (connection lost): the message shows and everything typed stays.
+      const result = await call<Awaited<ReturnType<typeof createProductAction>> | Awaited<ReturnType<typeof saveEdits>>>(async () =>
+        update ? saveEdits(update) : mode === "create" ? createProductAction(create) : { ok: false as const, error: "not_found" as const }
+      );
+      if (!result) return;
 
       if (result.ok) {
         if (mode === "create" && "data" in result && result.data?.productId) {
@@ -406,6 +451,7 @@ export function ProductDrawer({
           onCreated(productId, uploadsOk ? "saved" : "images_pending");
           return;
         }
+        setPartsChanged(false);
         if (mode === "edit" && product && pendingImages.length > 0) {
           const uploadsOk = await uploadQueuedForProduct(product.id, pendingImages);
           router.refresh();
@@ -420,7 +466,7 @@ export function ProductDrawer({
       }
       // The database refuses the switch while there is stock: say so next to the switch as well.
       if (result.error === "expiry_tracking_locked") setExpiryLocked(true);
-      setError(form.fail(result));
+      setError(form.fail(placeRefusal(result)));
     });
   }
 
@@ -445,6 +491,9 @@ export function ProductDrawer({
     });
   }
 
+  const showAttributes = !isBundle && ((itemKind === "goods" && mode === "create") || Boolean(product?.variantOf));
+  const canAddVariant = mode === "edit" && canManage && itemKind === "goods" && !isBundle && product?.itemKind === "goods" && !product.variantOf;
+  const showVariants = showAttributes || canAddVariant || (detail?.variants.length ?? 0) > 0;
   const savedUnit = customUnit(product?.uom);
   const readOnly = !canManage || mode === "closed";
 
@@ -458,18 +507,23 @@ export function ProductDrawer({
       <SheetContent className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
         <SheetHeader className="shrink-0 border-b px-6 py-4 pr-14">
           <SheetTitle className="font-mono tabular-nums">
-            {mode === "create" ? t("newProduct") : product?.sku ?? t("product")}
+            {mode === "create" ? t(isBundle ? "newProduct" : "newItem") : product?.sku ?? t("product")}
           </SheetTitle>
           <SheetDescription>
-            {mode === "create" ? t("createProductHint") : product?.name}
+            {mode === "create" ? t(isBundle ? "createProductHint" : "createItemHint") : product?.name}
           </SheetDescription>
-          {product && !product.isBundle ? <StockingBadges product={product} /> : null}
+          {product ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <ItemTypeBadge itemKind={product.itemKind} isBundle={product.isBundle} />
+              {!product.isBundle && product.itemKind !== "service" ? <StockingBadges product={product} /> : null}
+            </div>
+          ) : null}
         </SheetHeader>
 
         {/* A new product has only its details: stock, channels and history start after it is saved. */}
         {mode === "edit" ? (
           <div className="flex shrink-0 gap-1 border-b px-4 py-2" role="tablist" aria-label={t("productTabs")}>
-            {(["details", "inventory", ...(showChannels ? (["channels"] as const) : []), "history"] as const).map((id) => (
+            {tabs.map((id) => (
               <button
                 key={id}
                 type="button"
@@ -513,7 +567,29 @@ export function ProductDrawer({
           {/* Hidden, not unmounted, on the other tabs, so typed but unsaved edits are kept. */}
           <div hidden={tab !== "details"}>
             <ErrorForm form={form} onSubmit={onSubmit} className="space-y-4">
-              <fieldset disabled={readOnly || pending || leaving} className="space-y-4">
+              <fieldset disabled={readOnly || pending || leaving} className="min-w-0 space-y-4">
+                {!isBundle && !variantParentId ? (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pf-item-kind">{t("fieldItemKind")}</Label>
+                    <NativeSelect
+                      id="pf-item-kind"
+                      data-field="itemKind"
+                      value={itemKind}
+                      className="min-h-11"
+                      aria-describedby="pf-item-kind-hint"
+                      onChange={(e) => {
+                        setItemKind(ITEM_KINDS.find((k) => k === e.target.value) ?? "goods");
+                        // What was wrong may be hidden now, or right for the new type.
+                        form.clear();
+                      }}
+                    >
+                      {ITEM_KINDS.map((kind) => (
+                        <option key={kind} value={kind}>{t(`itemType.${kind}`)}</option>
+                      ))}
+                    </NativeSelect>
+                    <p id="pf-item-kind-hint" className="text-xs text-muted-foreground">{t(`itemTypeHint.${itemKind}`)}</p>
+                  </div>
+                ) : null}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label htmlFor="pf-sku">{t("fieldSku")}</Label>
@@ -599,85 +675,74 @@ export function ProductDrawer({
                 </div>
                 <p className="text-xs text-muted-foreground">{t("barcodeScannerHint")}</p>
 
-                <FormSection label={t("sectionPricing")} />
-                <div className="grid gap-3 sm:grid-cols-3">
-                  {canViewCost && product?.costVisible ? (
-                    <>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="pf-cost">{t("fieldCost")}</Label>
-                        <Input
-                          id="pf-cost"
-                          name="costPrice"
-                          inputMode="decimal"
-                          defaultValue={product.purchaseCost ?? ""}
-                          className="min-h-11 tabular-nums"
-                        />
-                      </div>
-                      {product.isBundle && product.componentCost !== null ? (
-                        <div className="space-y-1 sm:col-span-3">
-                          <p className="text-xs text-muted-foreground">
-                            {t("fieldComponentCost")}:{" "}
-                            <span className="tabular-nums font-medium text-foreground">
-                              {formatMoney(product.componentCost, meta.currency, locale)}
-                            </span>
-                          </p>
-                        </div>
-                      ) : null}
-                      {product.isBundle && product.effectiveCost !== null ? (
-                        <div className="space-y-1 sm:col-span-3">
-                          <p className="text-xs text-muted-foreground">
-                            {t("fieldEffectiveCost")}:{" "}
-                            <span className="tabular-nums font-medium text-foreground">
-                              {formatMoney(product.effectiveCost, meta.currency, locale)}
-                            </span>
-                          </p>
-                        </div>
-                      ) : null}
-                    </>
-                  ) : canViewCost ? (
+                {isBundle ? (
+                  <>
+                    <FormSection label={t("bundleComponents")} />
+                    <RecipeEditor
+                      parts={parts}
+                      productId={product?.id ?? null}
+                      onChange={(next) => {
+                        setParts(next);
+                        setPartsChanged(true);
+                      }}
+                      form={form}
+                    />
+                  </>
+                ) : null}
+
+                {isAssociated && !costVisible ? null : <FormSection label={t(isAssociated ? "sectionCost" : "sectionPricing")} />}
+                <div hidden={isAssociated}>
+                  <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1.5">
-                      <Label htmlFor="pf-cost">{t("fieldCost")}</Label>
+                      <Label htmlFor="pf-sell">{t("fieldSell")}</Label>
                       <Input
-                        id="pf-cost"
-                        name="costPrice"
+                        id="pf-sell"
+                        name="sellingPrice"
                         inputMode="decimal"
-                        defaultValue={product && product.costVisible ? product.purchaseCost ?? "" : ""}
+                        autoComplete="off"
+                        value={sellingPrice}
+                        onChange={(e) => setSellingPrice(e.target.value)}
                         className="min-h-11 tabular-nums"
                       />
                     </div>
-                  ) : null}
-                  <div className="space-y-1.5">
-                    <Label htmlFor="pf-mrp">{t("fieldMrp")}</Label>
-                    <Input id="pf-mrp" name="mrp" inputMode="decimal" defaultValue={product?.mrp ?? ""} className="min-h-11 tabular-nums" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="pf-sell">{t("fieldSell")}</Label>
-                    <Input
-                      id="pf-sell"
-                      name="sellingPrice"
-                      inputMode="decimal"
-                      defaultValue={product?.sellingPrice ?? ""}
-                      className="min-h-11 tabular-nums"
-                    />
+                    <div className="space-y-1.5">
+                      <Label htmlFor="pf-mrp">{t("fieldMrp")}</Label>
+                      <Input id="pf-mrp" name="mrp" inputMode="decimal" autoComplete="off" defaultValue={product?.mrp ?? ""} className="min-h-11 tabular-nums" />
+                    </div>
                   </div>
                 </div>
-                {product && canViewCost && product.costVisible && product.marginPct ? (
-                  <p className="text-xs text-muted-foreground tabular-nums">
-                    {t("marginPreview", { value: product.marginPct })}
-                  </p>
+                {costVisible ? (
+                  <CostSection
+                    form={form}
+                    currency={meta.currency}
+                    isBundle={isBundle}
+                    isService={isService}
+                    purchaseCost={purchaseCost}
+                    onPurchaseCost={setPurchaseCost}
+                    parts={parts}
+                    extras={extras}
+                    onExtras={setExtras}
+                    sellingPrice={isAssociated ? null : sellingPrice}
+                    defaultsMissing={mode === "create" && defaultExtraCosts === null}
+                  />
                 ) : null}
 
-                <FormSection label={t("sectionDimensions")} />
-                <CardRow>
-                  <Button type="button" variant="outline" size="sm" className="min-h-11 cursor-pointer" onClick={toggleUnits}>
-                    {displayWeightUnit === "kg" ? tOnb("unitsMetric") : t("unitsImperial")}
-                  </Button>
-                </CardRow>
-                <div className="grid gap-3 sm:grid-cols-4">
-                  <DimField id="pf-weight" name="weight" label={t("fieldWeight", { unit: displayWeightUnit })} defaultValue={weightDisplay} />
-                  <DimField id="pf-length" name="length" label={t("fieldLength", { unit: displayDimUnit })} defaultValue={dim(product?.lengthCm)} />
-                  <DimField id="pf-width" name="width" label={t("fieldWidth", { unit: displayDimUnit })} defaultValue={dim(product?.widthCm)} />
-                  <DimField id="pf-height" name="height" label={t("fieldHeight", { unit: displayDimUnit })} defaultValue={dim(product?.heightCm)} />
+                {/* Hidden, not unmounted, so trying another type does not lose what was typed. */}
+                <div hidden={isService}>
+                  <div className="space-y-4">
+                    <FormSection label={t("sectionDimensions")} />
+                    <CardRow>
+                      <Button type="button" variant="outline" size="sm" className="min-h-11 cursor-pointer" onClick={toggleUnits}>
+                        {displayWeightUnit === "kg" ? tOnb("unitsMetric") : t("unitsImperial")}
+                      </Button>
+                    </CardRow>
+                    <div className="grid gap-3 sm:grid-cols-4">
+                      <DimField id="pf-weight" name="weight" label={t("fieldWeight", { unit: displayWeightUnit })} defaultValue={weightDisplay} />
+                      <DimField id="pf-length" name="length" label={t("fieldLength", { unit: displayDimUnit })} defaultValue={dim(product?.lengthCm)} />
+                      <DimField id="pf-width" name="width" label={t("fieldWidth", { unit: displayDimUnit })} defaultValue={dim(product?.widthCm)} />
+                      <DimField id="pf-height" name="height" label={t("fieldHeight", { unit: displayDimUnit })} defaultValue={dim(product?.heightCm)} />
+                    </div>
+                  </div>
                 </div>
 
                 <FormSection label={t("sectionTax")} />
@@ -723,53 +788,42 @@ export function ProductDrawer({
                   ) : null}
                 </div>
 
-                <FormSection label={t("sectionVariantsBundles")} />
-                {mode === "create" ? (
-                  <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
-                    <input type="checkbox" checked={isBundle} onChange={(e) => setIsBundle(e.target.checked)} className="size-4" />
-                    {t("fieldIsBundle")}
-                  </label>
-                ) : product?.isBundle ? (
-                  <ComboBadge />
+                {isService ? (
+                  <div className="space-y-3 rounded-md border p-3">
+                    <h4 className="text-sm font-medium">{t("sectionService")}</h4>
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        className="size-4"
+                        data-field="isTransportService"
+                        checked={isTransport}
+                        onChange={(e) => setIsTransport(e.target.checked)}
+                        {...invalidProps(form, "isTransportService", "pf-transport-error")}
+                      />
+                      {t("fieldTransportService")}
+                    </label>
+                    <FormFieldError form={form} name="isTransportService" id="pf-transport-error" />
+                    <div className="space-y-1.5">
+                      <Label htmlFor="pf-service-tax">{t("fieldServiceTaxMode")}</Label>
+                      <NativeSelect
+                        id="pf-service-tax"
+                        data-field="serviceTaxMode"
+                        value={serviceTaxMode}
+                        className="min-h-11"
+                        aria-describedby="pf-service-tax-hint"
+                        onChange={(e) => setServiceTaxMode(SERVICE_TAX_MODES.find((m) => m === e.target.value) ?? "standard")}
+                      >
+                        {SERVICE_TAX_MODES.map((m) => (
+                          <option key={m} value={m}>{t(`serviceTaxMode.${m}`)}</option>
+                        ))}
+                      </NativeSelect>
+                      <p id="pf-service-tax-hint" className="text-xs text-muted-foreground">{t("serviceTaxModeHint")}</p>
+                    </div>
+                  </div>
                 ) : null}
-                {isBundle && (mode === "create" || (mode === "edit" && canManage)) ? (
-                  <BundleEditor
-                    lines={bundleItems}
-                    known={pickerProducts}
-                    components={detail?.bundleItems ?? []}
-                    bundleProductId={product?.id ?? null}
-                    onChange={setBundleItems}
-                    form={form}
-                  />
-                ) : null}
-                {mode === "edit" && product?.isBundle && canManage ? (
-                  <Button
-                    type="button"
-                    data-form-actions
-                    variant="outline"
-                    className="min-h-11"
-                    disabled={pending}
-                    onClick={() => {
-                      if (!product) return;
-                      setError(null);
-                      const input = { bundleProductId: product.id, items: bundleItems };
-                      if (!form.validate(bundleItemsSchema, input)) return;
-                      startTransition(async () => {
-                        const result = await setBundleItemsAction(input);
-                        if (!result.ok) {
-                          setError(form.fail(result));
-                          return;
-                        }
-                        form.saved();
-                        router.refresh();
-                      });
-                    }}
-                  >
-                    {t("saveBundle")}
-                  </Button>
-                ) : null}
-                {mode === "create" && variantParentId ? <input type="hidden" name="variantOf" value={variantParentId} /> : null}
-                {(mode === "create" || product?.variantOf || variantParentId) && !isBundle ? (
+
+                {showVariants ? <FormSection label={t("sectionVariants")} /> : null}
+                {showAttributes ? (
                   <>
                     <VariantAttributes
                       rows={variantAttrs}
@@ -794,87 +848,96 @@ export function ProductDrawer({
                     ))}
                   </ul>
                 ) : null}
-                {mode === "edit" && product && !product.isBundle && !product.variantOf && canManage ? (
-                  <Button type="button" variant="outline" className="min-h-11" onClick={() => router.push(`/catalog?new=1&variantOf=${product.id}`)}>
+                {canAddVariant ? (
+                  <Button type="button" variant="outline" className="min-h-11" onClick={() => router.push(`/catalog?section=items&new=1&variantOf=${product?.id}`)}>
                     {t("addVariant")}
                   </Button>
                 ) : null}
 
-                <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
-                  <input
-                    name="trackInventory"
-                    type="checkbox"
-                    checked={trackInventory && !isBundle}
-                    onChange={(e) => setTrackInventory(e.target.checked)}
-                    disabled={isBundle}
-                    className="size-4"
-                  />
-                  {t("fieldTrackInventory")}
-                </label>
-
-                <div className="space-y-3 rounded-md border p-3">
-                  <h4 className="text-sm font-medium">{tBatches("settingsTitle")}</h4>
-                  {isBundle ? (
-                    <p className="text-xs text-muted-foreground">{tBatches("bundleHint")}</p>
-                  ) : (
-                    <>
+                <div hidden={isService}>
+                  <div className="space-y-4">
+                    {isBundle ? null : (
                       <div className="space-y-1">
                         <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
                           <input
+                            data-field="trackInventory"
                             type="checkbox"
+                            checked={trackInventory}
+                            onChange={(e) => setTrackInventory(e.target.checked)}
+                            aria-describedby={isAssociated ? "pf-count-hint" : undefined}
                             className="size-4"
-                            checked={trackExpiry && trackInventory}
-                            disabled={!trackInventory || expiryLocked}
-                            onChange={(e) => setTrackExpiry(e.target.checked)}
-                            data-field="trackExpiry"
-                            {...invalidProps(form, "trackExpiry", "pf-expiry-error", "pf-expiry-hint")}
                           />
-                          {tBatches("fieldTrackExpiry")}
+                          {t(isAssociated ? "fieldCountStock" : "fieldTrackInventory")}
                         </label>
-                        <p id="pf-expiry-hint" className="text-xs text-muted-foreground">
-                          {tBatches(!trackInventory ? "trackExpiryNeedsStock" : expiryLocked ? "trackExpiryLocked" : "trackExpiryHint")}
-                        </p>
-                        <FormFieldError form={form} name="trackExpiry" id="pf-expiry-error" />
+                        {isAssociated ? <p id="pf-count-hint" className="text-xs text-muted-foreground">{t("countStockHint")}</p> : null}
                       </div>
-                      {canTrackExpiry && trackExpiry ? (
-                        <div className="space-y-1.5">
-                          <Label htmlFor="pf-expiry-days">{tBatches("fieldWarningDays")}</Label>
-                          <Input
-                            id="pf-expiry-days"
-                            name="expiryWarningDays"
-                            type="number"
-                            min={1}
-                            max={365}
-                            step={1}
-                            defaultValue={product?.expiryWarningDays ?? 30}
-                            className="min-h-11 tabular-nums"
-                            aria-describedby="pf-days-hint"
-                          />
-                          <p id="pf-days-hint" className="text-xs text-muted-foreground">{tBatches("warningDaysHint")}</p>
-                        </div>
-                      ) : null}
-                      <div className="space-y-1.5">
-                        <Label htmlFor="pf-replenish">{tBatches("fieldReplenishment")}</Label>
-                        <NativeSelect id="pf-replenish" name="replenishmentMode" defaultValue={product?.replenishmentMode ?? "keep_in_stock"} className="min-h-11" aria-describedby="pf-replenish-hint">
-                          {REPLENISHMENT_MODES.map((m) => (
-                            <option key={m} value={m}>{tBatches(`mode.${m}`)}</option>
-                          ))}
-                        </NativeSelect>
-                        <p id="pf-replenish-hint" className="text-xs text-muted-foreground">{tBatches("replenishmentHint")}</p>
-                      </div>
-                    </>
-                  )}
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="pf-reorder">{t("fieldReorderPoint")}</Label>
-                  <Input
-                    id="pf-reorder"
-                    name="reorderPoint"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    defaultValue={product?.reorderPoint ?? 0}
-                    className="min-h-11 tabular-nums"
-                  />
+                    )}
+
+                    <div className="space-y-3 rounded-md border p-3">
+                      <h4 className="text-sm font-medium">{tBatches("settingsTitle")}</h4>
+                      {isBundle ? (
+                        <p className="text-xs text-muted-foreground">{tBatches("bundleHint")}</p>
+                      ) : (
+                        <>
+                          <div className="space-y-1">
+                            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+                              <input
+                                type="checkbox"
+                                className="size-4"
+                                checked={trackExpiry && trackInventory}
+                                disabled={!trackInventory || expiryLocked}
+                                onChange={(e) => setTrackExpiry(e.target.checked)}
+                                data-field="trackExpiry"
+                                {...invalidProps(form, "trackExpiry", "pf-expiry-error", "pf-expiry-hint")}
+                              />
+                              {tBatches("fieldTrackExpiry")}
+                            </label>
+                            <p id="pf-expiry-hint" className="text-xs text-muted-foreground">
+                              {tBatches(!trackInventory ? "trackExpiryNeedsStock" : expiryLocked ? "trackExpiryLocked" : "trackExpiryHint")}
+                            </p>
+                            <FormFieldError form={form} name="trackExpiry" id="pf-expiry-error" />
+                          </div>
+                          {canTrackExpiry && trackExpiry ? (
+                            <div className="space-y-1.5">
+                              <Label htmlFor="pf-expiry-days">{tBatches("fieldWarningDays")}</Label>
+                              <Input
+                                id="pf-expiry-days"
+                                name="expiryWarningDays"
+                                type="number"
+                                min={1}
+                                max={365}
+                                step={1}
+                                defaultValue={product?.expiryWarningDays ?? 30}
+                                className="min-h-11 tabular-nums"
+                                aria-describedby="pf-days-hint"
+                              />
+                              <p id="pf-days-hint" className="text-xs text-muted-foreground">{tBatches("warningDaysHint")}</p>
+                            </div>
+                          ) : null}
+                          <div className="space-y-1.5">
+                            <Label htmlFor="pf-replenish">{tBatches("fieldReplenishment")}</Label>
+                            <NativeSelect id="pf-replenish" name="replenishmentMode" defaultValue={product?.replenishmentMode ?? "keep_in_stock"} className="min-h-11" aria-describedby="pf-replenish-hint">
+                              {REPLENISHMENT_MODES.map((m) => (
+                                <option key={m} value={m}>{tBatches(`mode.${m}`)}</option>
+                              ))}
+                            </NativeSelect>
+                            <p id="pf-replenish-hint" className="text-xs text-muted-foreground">{tBatches("replenishmentHint")}</p>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="pf-reorder">{t("fieldReorderPoint")}</Label>
+                      <Input
+                        id="pf-reorder"
+                        name="reorderPoint"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        defaultValue={product?.reorderPoint ?? 0}
+                        className="min-h-11 tabular-nums"
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 {(mode === "create" || (product && detail?.images)) && canManage ? (
@@ -953,7 +1016,7 @@ export function ProductDrawer({
               </fieldset>
 
               {canManage ? (
-                <div className="sticky bottom-0 -mx-6 flex justify-end gap-2 border-t bg-background px-6 py-3">
+                <div className="sticky -bottom-4 -mx-6 flex justify-end gap-2 border-t bg-background px-6 py-3">
                   <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={onClose}>
                     {tCommon("cancel")}
                   </Button>
@@ -1005,6 +1068,8 @@ export function ProductDrawer({
                   </p>
                   {canViewLedger ? <ComboMovementsNote items={detail?.bundleItems ?? []} /> : null}
                 </>
+              ) : !product.trackInventory ? (
+                <p className="text-sm text-muted-foreground">{t("notCountedHint")}</p>
               ) : (
                 <>
                   <p className="text-sm text-muted-foreground">{t("stockByWarehouseHint")}</p>
@@ -1115,105 +1180,90 @@ function DimField({
   );
 }
 
-function BundleEditor({
-  lines,
-  known,
-  components,
-  bundleProductId,
+/** The items of a Product: a search box that adds a line, and a quantity per line. */
+function RecipeEditor({
+  parts,
+  productId,
   onChange,
   form,
 }: {
-  lines: BundleLine[];
-  known: PickerProduct[];
-  components: { componentProductId: string; sku: string; name: string }[];
-  bundleProductId: string | null;
-  onChange: (lines: BundleLine[]) => void;
+  parts: RecipePart[];
+  productId: string | null;
+  onChange: (parts: RecipePart[]) => void;
   form: FormErrors;
 }) {
   const t = useTranslations("catalog");
   const tCommon = useTranslations("common");
-  const [labels, setLabels] = useState<Record<string, string>>(() => {
-    const seed: Record<string, string> = {};
-    for (const product of known) seed[product.id] = `${product.sku} — ${product.name}`;
-    for (const component of components) seed[component.componentProductId] = `${component.sku} — ${component.name}`;
-    return seed;
-  });
-
   const id = useId();
-  // A new product sends its lines as `bundleItems`; "Save combo items" sends them as `items`.
-  const path = Object.keys(form.errors).some((key) => key.split(".")[0] === "items") ? "items" : "bundleItems";
+  const full = parts.length >= BUNDLE_MAX_COMPONENTS;
 
-  const filledCount = lines.filter((l) => l.componentProductId).length;
-
-  function pick(index: number, hit: ProductSearchHit) {
-    setLabels((current) => ({ ...current, [hit.id]: `${hit.sku} — ${hit.name}` }));
-    const next = [...lines];
-    const line = next[index];
-    if (!line) return;
-    next[index] = { ...line, componentProductId: hit.id };
-    onChange(next);
-    form.clear(`${path}.${index}.componentProductId`);
+  function add(hit: ProductSearchHit) {
+    onChange([...parts, { componentProductId: hit.id, sku: hit.sku, name: hit.name, itemKind: hit.itemKind, quantity: "1", costPrice: hit.costPrice ?? null }]);
+    form.clear("bundleItems");
   }
-
-  function addLine() {
-    if (filledCount >= BUNDLE_MAX_COMPONENTS) return;
-    onChange([...lines, { componentProductId: "", quantity: "1" }]);
-  }
-
-  const excludeIds = lines.map((l) => l.componentProductId).filter(Boolean);
 
   return (
-    <div className="space-y-2 rounded-md border p-3">
+    <div className="space-y-3 rounded-md border p-3">
       <p className="text-xs text-muted-foreground tabular-nums">
-        {t("bundleComponentCount", { count: filledCount, max: BUNDLE_MAX_COMPONENTS })}
+        {t("bundleComponentCount", { count: parts.length, max: BUNDLE_MAX_COMPONENTS })} · {t("bundleQtyHint", { min: 1, max: BUNDLE_MAX_COMPONENT_QTY })}
       </p>
-      <p className="text-xs text-muted-foreground">{t("bundleQtyHint", { min: 1, max: BUNDLE_MAX_COMPONENT_QTY })}</p>
-      {lines.map((line, idx) => (
-        <div key={`${line.componentProductId}-${idx}`} className="space-y-2 rounded border border-dashed p-2">
-          <p className="font-mono text-xs tabular-nums">{labels[line.componentProductId] ?? t("pickComponent")}</p>
-          <SkuCombobox
-            label={t("pickComponent")}
-            purpose="component"
-            excludeBundles
-            excludeProductIds={excludeIds.filter((id) => id !== line.componentProductId)}
-            forBundleProductId={bundleProductId}
-            onPick={(hit) => pick(idx, hit)}
-            errorId={form.messages(`${path}.${idx}.componentProductId`) ? `${id}-${idx}-error` : undefined}
-          />
-          <FormFieldError form={form} name={`${path}.${idx}.componentProductId`} id={`${id}-${idx}-error`} />
-          <div className="flex gap-2">
-            <div className="min-w-0 flex-1 space-y-1">
-              <Input
-                value={line.quantity}
-                data-field={`${path}.${idx}.quantity`}
-                inputMode="numeric"
-                min={1}
-                max={BUNDLE_MAX_COMPONENT_QTY}
-                aria-label={t("qty")}
-                className="min-h-11 tabular-nums"
-                onChange={(e) => {
-                  const next = [...lines];
-                  next[idx] = { ...line, quantity: e.target.value };
-                  onChange(next);
-                }}
-              />
-            </div>
-            <Button type="button" variant="outline" className="min-h-11" onClick={() => { onChange(lines.filter((_, i) => i !== idx)); form.clear(path); }}>
-              {tCommon("remove")}
-            </Button>
-          </div>
-        </div>
-      ))}
-      <Button
-        type="button"
-        variant="outline"
-        className="min-h-11"
-        disabled={filledCount >= BUNDLE_MAX_COMPONENTS}
-        onClick={addLine}
-      >
-        {t("addBundleLine")}
-      </Button>
-      <FormFieldError form={form} name={path} />
+      {parts.length > 0 ? (
+        <ul className="space-y-2">
+          {parts.map((part, idx) => {
+            const errorId = `${id}-${idx}-error`;
+            const path = `bundleItems.${idx}.componentProductId`;
+            return (
+              <li key={part.componentProductId} className="space-y-2 rounded border border-dashed p-2" data-testid="recipe-line">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="break-all font-mono tabular-nums">{part.sku}</span>
+                  <span className="min-w-0 text-muted-foreground">{part.name}</span>
+                  {part.itemKind === "associated" ? <ItemTypeBadge itemKind="associated" isBundle={false} /> : null}
+                </div>
+                <FormFieldError form={form} name={path} id={errorId} />
+                <div className="flex gap-2">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <Input
+                      value={part.quantity}
+                      data-field={`bundleItems.${idx}.quantity`}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      aria-label={t("bundleQuantityOf", { sku: part.sku })}
+                      className="min-h-11 tabular-nums"
+                      onChange={(e) => onChange(parts.map((p, i) => (i === idx ? { ...p, quantity: e.target.value } : p)))}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11 cursor-pointer"
+                    aria-label={t("removeItem", { sku: part.sku })}
+                    onClick={() => {
+                      onChange(parts.filter((_, i) => i !== idx));
+                      // Errors are kept by position, which now means another line.
+                      form.clear("bundleItems");
+                    }}
+                  >
+                    {tCommon("remove")}
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {full ? null : (
+        <SkuCombobox
+          label={t("addBundleLine")}
+          placeholder={t("pickComponent")}
+          purpose="component"
+          excludeBundles
+          excludeProductIds={parts.map((p) => p.componentProductId)}
+          forBundleProductId={productId}
+          onPick={add}
+          errorId={form.messages("bundleItems") ? `${id}-list-error` : undefined}
+        />
+      )}
+      <FormFieldError form={form} name="bundleItems" id={`${id}-list-error`} />
     </div>
   );
 }

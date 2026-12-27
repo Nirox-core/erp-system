@@ -456,7 +456,7 @@ export function picklistDocument(
       {
         n: String(i.lineNo),
         sku: i.sku ?? "",
-        item: i.components.length > 0 ? `${i.name} (combo)` : i.name,
+        item: i.components.length > 0 ? `${i.name} (product)` : i.name,
         bin: i.components.length > 0 ? "" : ((i.productId ? bins.get(i.productId) : null) ?? ""),
         qty: `${formatQty(i.quantity)}${i.uom !== "ea" ? ` ${i.uom}` : ""}`,
         picked: i.components.length > 0 ? "" : "[   ]",

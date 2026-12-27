@@ -351,6 +351,24 @@ INSERT INTO public.channel_listings (id, tenant_id, channel_connection_id, sku_m
 SELECT public.o2_fails('UPDATE public.products SET item_kind = ''associated'', is_sellable = false WHERE id = ''45200000-0000-4000-8000-000000000006''', 'OM023', 'live listing', 'live_listings');
 UPDATE public.channel_listings SET status = 'draft', on_channel = false WHERE id = '95200000-0000-4000-8000-000000000001';
 UPDATE public.products SET item_kind = 'associated', is_sellable = false WHERE id = '45200000-0000-4000-8000-000000000006';
+-- A delivered order is closed, its return is not: the type waits for the return.
+SELECT public.o2_as(1);
+SET LOCAL ROLE app_runtime;
+DO $$
+DECLARE
+  o record; r record;
+  svc constant text := 'UPDATE public.products SET item_kind = ''service'', track_inventory = false WHERE id = ''45200000-0000-4000-8000-000000000007''';
+BEGIN
+  PERFORM app.rpc_stock_adjust('35200000-0000-4000-8000-000000000001', public.o2_p(7), 'available', 1, 'opening', NULL, NULL, 'o2-spare-open', NULL);
+  SELECT * INTO o FROM app.rpc_order_create(public.o2_doc(ARRAY[[7, 1]]), 'o2-spare-ord');
+  PERFORM public.o2_move(o.order_id, 'packed', 'o2-spare-pack');
+  PERFORM public.o2_move(o.order_id, 'shipped', 'o2-spare-ship');
+  PERFORM public.o2_move(o.order_id, 'delivered', 'o2-spare-done');
+  PERFORM app.rpc_return_create(jsonb_build_object('order_id', o.order_id, 'reason', 'does not fit', 'items', jsonb_build_array(jsonb_build_object('order_item_id',
+    (SELECT id FROM public.order_items WHERE order_id = o.order_id), 'quantity', 1))), 'o2-spare-ret');
+  PERFORM public.o2_fails(svc, 'OM023', 'open return', 'open_returns');
+END $$;
+RESET ROLE;
 SELECT public.o2_fails('UPDATE public.channel_listings SET status = ''queued'' WHERE id = ''95200000-0000-4000-8000-000000000001''', 'OM024', 'an old draft listing is sent after the change', 'associated_item');
 SELECT ok(true, 'type changes refused while something depends on them');
 
@@ -398,6 +416,12 @@ BEGIN
   PERFORM public.o2_is((pg_get_functiondef('app.quote_apply_margin(uuid,uuid)'::regprocedure) LIKE '%app.product_full_costs(%' AND pg_get_functiondef('app.ai_detect_anomalies(uuid,integer)'::regprocedure) LIKE '%app.product_full_costs(%'
     AND pg_get_functiondef('app.product_costs(uuid[])'::regprocedure) LIKE '%app.product_full_costs(%' AND pg_get_functiondef('app.bundle_component_costs(uuid[])'::regprocedure) LIKE '%app.product_full_costs(%')::text, 'true', 'every cost reader uses the helper');
 END $$;
+-- The daily digest has no workspace in session: a Product's own extras still count.
+GRANT sync_worker, ledger_writer TO postgres;
+DELETE FROM app.context_claims WHERE xid = pg_current_xact_id();
+SET LOCAL ROLE ledger_writer;
+SELECT public.o2_is((SELECT extra_cost::float || ' of ' || full_cost::float FROM app.product_full_costs('15200000-0000-4000-8000-00000000000a', ARRAY['45200000-0000-4000-8000-000000000005']::uuid[])), '3 of 237', 'digest cost');
+RESET ROLE;
 SELECT ok(true, 'profit reports');
 
 -- ---------------------------------------------------------------------------

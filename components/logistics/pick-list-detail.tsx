@@ -7,6 +7,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 
 import { closePickListAction } from "@/app/(dashboard)/logistics/pick-lists/actions";
+import { AlsoPack } from "@/components/logistics/also-pack";
 import { PickListStatusBadge } from "@/components/logistics/pick-list-status-badge";
 import { packingHref } from "@/components/logistics/scan-pack-link";
 import { useActionCall } from "@/components/settings/use-action-call";
@@ -103,6 +104,8 @@ export function PickListDetail({ list, canReallocate, timeZone }: { list: Combin
           </ul>
         </Alert>
       ) : null}
+
+      <AlsoPack items={list.associatedItems} />
 
       <section aria-labelledby="pl-items" className="space-y-2">
         <h2 id="pl-items" className="text-sm font-medium">{t("itemsTitle")}</h2>

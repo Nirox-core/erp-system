@@ -52,7 +52,7 @@ export function invalidInput(error: ZodError): ActionFailure {
 }
 
 /** DETAIL names a column; these forms call it something else. */
-const FORM_FIELD: Record<string, string> = { extra_costs: "extraCosts", item_kind: "itemKind", purchase_cost: "purchaseCost" };
+const FORM_FIELD: Record<string, string> = { bundle_items: "bundleItems", extra_costs: "extraCosts", item_kind: "itemKind", purchase_cost: "purchaseCost" };
 
 /** Unique-index name -> form field, so duplicates show next to the right input. */
 const UNIQUE_FIELD: Record<string, string> = {
@@ -60,7 +60,7 @@ const UNIQUE_FIELD: Record<string, string> = {
   products_tenant_barcode_live_key: "barcode",
   warehouses_tenant_id_code_key: "code",
   warehouse_bins_code_unique: "code",
-  product_bundle_items_unique: "items",
+  product_bundle_items_unique: "bundleItems",
   price_lists_tenant_id_name_key: "name",
   price_lists_one_default_key: "isDefault",
   orders_tenant_store_ref_key: "storeOrderRef",

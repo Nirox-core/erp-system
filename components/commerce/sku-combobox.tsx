@@ -4,13 +4,14 @@ import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 
 import { searchProductsAction, type ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
-import { ComboBadge } from "@/components/catalog/combo-badge";
+import { ItemTypeBadge } from "@/components/catalog/item-type-badge";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { ProductPurpose } from "@/lib/catalog/schemas";
+import { countsStock } from "@/lib/catalog/stock-counted";
 import { formatNumber } from "@/lib/format";
 
 export function SkuCombobox({
@@ -169,17 +170,17 @@ export function SkuCombobox({
               >
                 <span className="flex min-w-0 flex-wrap items-center gap-2">
                   <span className="font-mono tabular-nums">{hit.sku}</span>
-                  {hit.isBundle ? <ComboBadge className="shrink-0" /> : null}
+                  {hit.isBundle || hit.itemKind !== "goods" ? <ItemTypeBadge itemKind={hit.itemKind} isBundle={hit.isBundle} className="shrink-0" /> : null}
                   <span className="text-muted-foreground"> · {hit.name}</span>
                 </span>
                 <span className="shrink-0">
-                  {stockLabel ? (
+                  {countsStock(hit) ? stockLabel ? (
                     <StatusBadge tone={Number(hit.available) > 0 ? "success" : "warning"}>
                       {stockLabel} <span className="tabular-nums">{formatNumber(hit.available, locale)}</span>
                     </StatusBadge>
                   ) : (
                     <span className="tabular-nums text-muted-foreground">{formatNumber(hit.available, locale)}</span>
-                  )}
+                  ) : null}
                 </span>
               </button>
             </li>

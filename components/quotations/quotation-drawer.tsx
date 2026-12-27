@@ -26,6 +26,7 @@ import {
   taxChoicePayload,
   type TaxChoice,
 } from "@/components/commerce/line-tax";
+import { countsStock } from "@/lib/catalog/stock-counted";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
@@ -358,7 +359,7 @@ export function QuotationDrawer({
         quantity: "1",
         unitPrice: "",
         discount: "",
-        available: hit.available,
+        available: countsStock(hit) ? hit.available : null,
         uom: hit.uom || "ea",
         ...NO_TAX_CHOICE,
       },

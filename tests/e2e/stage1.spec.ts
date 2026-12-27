@@ -135,7 +135,7 @@ test("Refresh and the inactivity warning keep a half-filled form, its focus and 
   await expect(phone).toHaveValue("+91 98765 00000");
 
   await page.goto("/catalog");
-  await page.getByRole("button", { name: "Add product" }).click();
+  await page.getByRole("button", { name: "Add item" }).click();
   const name = page.getByLabel("Product name");
   await name.fill("Half typed");
   await page.clock.fastForward(2 * HOUR - 4 * 60_000);

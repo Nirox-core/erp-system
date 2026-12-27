@@ -11,11 +11,11 @@ export type AiViewDef = { description: string; columns: Readonly<Record<string, 
 
 export const AI_VIEWS: Readonly<Record<AiAllowlistedView, AiViewDef>> = {
   v_sku_profitability: {
-    description: "One row per SKU, combos included. Last 30 days of sales, in the workspace base currency.",
+    description: "One row per SKU: single items and products made from items. Last 30 days of sales, in the workspace base currency.",
     columns: {
       product_id: ["id", "product"], sku: ["text", "SKU code"], name: ["text", "product name"],
-      cost_price: ["money", "full unit cost: purchase cost plus extra costs; products made of other items add up their components"], selling_price: ["money", "list price"],
-      margin_pct: ["percent", "list-price margin before freight"], is_bundle: ["boolean", "true for a virtual combo"], currency: ["text", "base currency"],
+      cost_price: ["money", "full unit cost: purchase cost plus extra costs; products made from items add up those items"], selling_price: ["money", "list price"],
+      margin_pct: ["percent", "list-price margin before freight"], is_bundle: ["boolean", "true for a product made from items"], currency: ["text", "base currency"],
       units_sold_30d: ["number", "units sold less returns"], revenue_30d: ["money", "net of tax, discount and returns"], cogs_30d: ["money", "cost of units sold"],
       freight_30d: ["money", "courier charges allocated to the SKU"], net_profit_30d: ["money", "revenue less cost less freight; null when cost is unknown"],
       net_margin_pct_30d: ["percent", "net profit / revenue"],
@@ -29,7 +29,7 @@ export const AI_VIEWS: Readonly<Record<AiAllowlistedView, AiViewDef>> = {
     },
   },
   v_inventory_velocity: {
-    description: "One row per stock-holding SKU (combos hold no stock; their components include combo demand). Quantities only.",
+    description: "One row per stock-holding SKU (products made from items hold no stock; their items include that demand). Quantities only.",
     columns: {
       product_id: ["id", "product"], sku: ["text", "SKU code"], name: ["text", "product name"],
       units_out_30d_hint: ["number", "all outbound units, including transfers and adjustments"], last_movement_at: ["date", "latest stock movement"],

@@ -9,7 +9,7 @@ import { expect, expectNoHorizontalOverflow, screenCheck, signIn, test, waitForN
  */
 const TENANT_ONE = "b0000000-0000-4000-8000-000000000001";
 const RUN = Date.now().toString(36).toUpperCase();
-const COST = /41\.37|62\.19|cost price|margin/i;
+const COST = /41\.37|62\.19|cost price|purchase price|extra cost|margin/i;
 
 async function withOwner<T>(fn: (sql: postgres.Sql) => Promise<T>): Promise<T> {
   const sql = postgres(process.env.MIGRATION_DATABASE_URL!, { max: 1, prepare: false });
@@ -75,7 +75,7 @@ test("adjustments list: name, place, change, balance and reason; all movements; 
   const drawer = drawerOf(page);
   await drawer.getByLabel("Master SKU").fill(sku);
   await drawer.getByLabel("Product name").fill("Step 1 widget");
-  await drawer.getByLabel("Cost price").fill("41.37");
+  await drawer.getByLabel("Purchase price", { exact: true }).fill("41.37");
   await drawer.getByLabel("Selling price").fill("100");
   await drawer.getByRole("button", { name: "Save changes" }).click();
   await expect(page).toHaveURL(/productId=/, { timeout: 30_000 });
@@ -129,7 +129,7 @@ test("History and the action log: the name and old -> new", async ({ page }, inf
   const drawer = drawerOf(page);
   await waitForNetworkQuiet(page);
   await drawer.getByLabel("Selling price").fill("120");
-  await drawer.getByLabel("Cost price").fill("62.19");
+  await drawer.getByLabel("Purchase price", { exact: true }).fill("62.19");
   await drawer.getByRole("button", { name: "Save changes" }).click();
   await expect(page.locator("[data-toast-item='success']").first()).toBeVisible({ timeout: 30_000 });
   await openTab(page, "History");
@@ -169,7 +169,7 @@ test("a combo has links to its items instead of a list", async ({ page }, info) 
   await signIn(page, "admin");
   await openTab(page, "Inventory", comboId);
   const drawer = drawerOf(page);
-  await expect(section(page)).toContainText("A combo holds no stock of its own");
+  await expect(section(page)).toContainText("A product holds no stock of its own");
   await expect(drawer.getByRole("switch")).toHaveCount(0);
   await shots(page, "combo", (f) => info.outputPath(f));
   await section(page).getByRole("link", { name: new RegExp(sku) }).click();
