@@ -123,6 +123,7 @@
     "mfa_required": "Finish two-step login first, then try again.",
     "mfa_enforced": "Your role needs two-step login, so it can't be turned off. You can connect a different authenticator app instead.",
     "india_only": "This is only available to workspaces in India.",
+    "saved_search_limit": "You already have 50 favourites for this list. Delete one you no longer use, then save again.",
     "mfa_state_changed": "Your two-step login changed in the meantime. Reload the page and try again.",
     "invalid_code": "That code isn't right. Check the app for the current code and try again.",
     "invalid_password": "That isn't your current password.",

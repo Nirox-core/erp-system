@@ -19,6 +19,9 @@ import {
 import { DIMENSION_UNITS, WEIGHT_UNITS } from "@/lib/catalog/units";
 
 import { ruleConditionsSchema } from "./rules";
+import { SHIPMENT_STATUSES } from "./statuses";
+
+export { SHIPMENT_STATUSES };
 
 /** Document operations store keys up to 100 characters. */
 const key = idempotencyKeySchema.refine((v) => v.length <= 100, "key_too_long");
@@ -28,10 +31,6 @@ const printable = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\
 const positive = measurementSchema.refine((v) => !/^0+(\.0+)?$/.test(v), "zero");
 const optional = <T extends z.ZodTypeAny>(schema: T) => z.preprocess((v) => (v === "" || v === undefined ? null : v), schema.nullable()).prefault(null);
 
-export const SHIPMENT_STATUSES = [
-  "pending", "created", "pickup_scheduled", "picked_up", "in_transit", "out_for_delivery", "delivered", "ndr",
-  "rto_in_transit", "rto_delivered", "rto_received", "lost", "cancelled", "failed",
-] as const;
 /** Recorded by admins and operations managers only: a return delivered back closes the RTO and puts stock in play. */
 export const MANAGER_ONLY_STATUSES: ReadonlySet<string> = new Set(["rto_in_transit", "rto_delivered"]);
 export const SIMULATOR_STATUSES = ["picked_up", "in_transit", "out_for_delivery", "delivered", "ndr", "rto_in_transit", "rto_delivered"] as const;

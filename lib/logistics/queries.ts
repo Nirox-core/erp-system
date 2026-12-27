@@ -9,6 +9,8 @@ import type { DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { fromDbAddress } from "@/lib/orders/dto";
 import { withOrdersRead } from "@/lib/orders/queries";
+import { flagIs, oneOf, oneOfIds, textKey } from "@/lib/search/compile";
+import { defineList, requestFromParams, searchRows } from "@/lib/search/engine";
 
 import { isLiveCourierEnabled } from "./credentials";
 import type {
@@ -38,7 +40,6 @@ import { awbSchema, ndrFiltersSchema, pageSchema, shipmentFiltersSchema } from "
  */
 const iso = (v: DbTimestamp | null): string | null => (v === null ? null : toIso(v));
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const like = (q: string) => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
 
 // ---------------------------------------------------------------------------
 // Courier accounts and rules
@@ -305,21 +306,51 @@ function toShipmentItem(r: ShipmentRow): ShipmentListItem {
   };
 }
 
-export async function listShipments(input: unknown = {}): Promise<Paged<ShipmentListItem>> {
-  const f = shipmentFiltersSchema.parse(input ?? {});
-  return withOrdersRead("logistics.view", async (tx) => {
-    const q = f.q ? like(f.q) : null;
-    const rows = await tx.execute<ShipmentRow & { total: number }>(sql`
-      select ${SHIPMENT_COLUMNS}, count(*) over ()::int as total
-      from public.shipments s left join public.orders o on o.tenant_id = s.tenant_id and o.id = s.order_id
-      where (${f.status ?? null}::text is null or s.status = ${f.status ?? null}::text)
-        and (${f.provider ?? null}::text is null or s.provider = ${f.provider ?? null}::text)
-        and (not ${f.unmanifested ?? false}::boolean or (s.manifest_id is null and s.status in ('created', 'pickup_scheduled')))
-        and (${q}::text is null or s.awb ilike ${q}::text or o.order_number ilike ${q}::text or o.external_order_id ilike ${q}::text)
-      order by s.created_at desc, s.id
-      limit ${f.pageSize} offset ${(f.page - 1) * f.pageSize}`);
-    return { page: f.page, pageSize: f.pageSize, total: rows[0]?.total ?? 0, rows: rows.map(toShipmentItem) };
-  });
+const SHIPMENT_FROM = sql`public.shipments s left join public.orders o on o.tenant_id = s.tenant_id and o.id = s.order_id`;
+
+export const SHIPMENT_LIST = defineList("shipments", "main", {
+  read: (fn) => withOrdersRead("logistics.view", (tx, ctx) => fn(tx, ctx.role)),
+  select: () => sql`select ${SHIPMENT_COLUMNS} from ${SHIPMENT_FROM}`,
+  toDto: (r: ShipmentRow) => toShipmentItem(r),
+  binding: {
+    from: SHIPMENT_FROM,
+    root: sql`s`,
+    base: sql`true`,
+    q: (pattern) => sql`s.awb ilike ${pattern} or o.order_number ilike ${pattern} or o.external_order_id ilike ${pattern}`,
+    filters: {
+      status: oneOf(sql`s.status`),
+      provider: oneOf(sql`s.provider`),
+      route: oneOf(sql`s.route`),
+      paymentMode: oneOf(sql`s.payment_mode`),
+      unmanifested: flagIs(sql`s.manifest_id is null and s.status in ('created', 'pickup_scheduled')`),
+      warehouseId: oneOfIds(sql`s.warehouse_id`),
+      createdDate: { at: sql`s.created_at` },
+    },
+    fields: {
+      awb: sql`s.awb`,
+      orderNumber: sql`coalesce(o.order_number, o.external_order_id)`,
+      carrier: sql`coalesce(s.carrier, s.provider)`,
+      destinationCity: sql`s.dest_city`,
+      destinationPostalCode: sql`s.dest_postal_code`,
+      codAmount: sql`s.cod_amount`,
+      createdAt: { at: sql`s.created_at` },
+    },
+    groups: {
+      status: { key: sql`s.status` },
+      provider: { key: sql`s.provider`, label: sql`coalesce(s.carrier, s.provider)` },
+      route: { key: sql`s.route` },
+      paymentMode: { key: sql`s.payment_mode` },
+      warehouse: { key: sql`s.warehouse_id`, lookup: (key) => sql`(select w.name from public.warehouses w where w.id = ${key}::uuid)` },
+      destinationRegion: { key: textKey(sql`s.dest_region`), label: sql`btrim(s.dest_region)` },
+      createdDate: { at: sql`s.created_at` },
+    },
+    sorts: { createdAt: sql`s.created_at`, awb: sql`s.awb` },
+    tie: sql`s.id`,
+  },
+});
+
+export function listShipments(input: unknown = {}): Promise<Paged<ShipmentListItem>> {
+  return searchRows(SHIPMENT_LIST, requestFromParams(SHIPMENT_LIST, shipmentFiltersSchema.parse(input ?? {})));
 }
 
 type NdrRow = {

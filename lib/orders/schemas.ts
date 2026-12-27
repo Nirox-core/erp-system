@@ -6,11 +6,11 @@
  */
 import { z } from "zod";
 
-import { idempotencyKeySchema, moneySchema, quantitySchema } from "@/lib/catalog/schemas";
-import { ACCOUNTING_EXPORT_KINDS } from "@/lib/exports/kinds";
-import { EWAY_MAX_DISTANCE_KM, TRANSPORT_DOC_NO, TRANSPORT_MODES, TRANSPORTER_ID, VEHICLE_NUMBER, VEHICLE_TYPES } from "@/lib/tax/eway-bill";
-import { FY_SERIES } from "@/lib/tax/indian-fy";
-import { TAX_CODE_PATTERN } from "@/lib/tax/rates";
+import { idempotencyKeySchema, moneySchema, quantitySchema } from "../catalog/schemas.ts";
+import { ACCOUNTING_EXPORT_KINDS } from "../exports/kinds.ts";
+import { EWAY_MAX_DISTANCE_KM, TRANSPORT_DOC_NO, TRANSPORT_MODES, TRANSPORTER_ID, VEHICLE_NUMBER, VEHICLE_TYPES } from "../tax/eway-bill.ts";
+import { FY_SERIES } from "../tax/indian-fy.ts";
+import { TAX_CODE_PATTERN } from "../tax/rates.ts";
 
 export const ORDER_STATUSES = [
   "pending",

@@ -8,6 +8,8 @@ import { rpcDto } from "@/lib/db/json";
 import type { FilterInput } from "@/lib/filter-input";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { withOrdersRead } from "@/lib/orders/queries";
+import { flagIs, oneOf, oneOfIds } from "@/lib/search/compile";
+import { defineList, requestFromParams, searchRows, type ListSource } from "@/lib/search/engine";
 
 import { AGING_BUCKETS, type AgingTotals } from "./costing";
 import type {
@@ -77,15 +79,34 @@ const toSupplier = (r: SupplierRow): SupplierListItem => ({
   leadTimeDays: r.lead_time_days, productCount: r.product_count, openPurchaseOrders: r.open_pos, updatedAt: toIso(r.updated_at),
 });
 
-export async function listSuppliers(filters: z.input<typeof supplierFiltersSchema> = {}): Promise<Page<SupplierListItem>> {
-  const f = supplierFiltersSchema.parse(filters);
-  return withOrdersRead("procurement.view", async (tx) => {
-    const rows = await tx.execute<SupplierRow & { total_rows: string }>(sql`
-      select ${SUPPLIER_COLUMNS}, count(*) over () as total_rows from public.suppliers s
-      where s.deleted_at is null ${f.q ? sql`and (s.name ilike ${escapeLike(f.q)} or s.tax_id ilike ${escapeLike(f.q)})` : sql``}
-      order by lower(s.name), s.id ${window(f)}`);
-    return toPage(rows, f, toSupplier);
-  });
+const OPEN_ORDERS = sql`exists (select 1 from public.purchase_orders po where po.tenant_id = s.tenant_id and po.supplier_id = s.id
+  and po.deleted_at is null and po.status in ('draft', 'sent', 'partially_received'))`;
+
+export const SUPPLIER_LIST = defineList("suppliers", "main", {
+  read: (fn) => withOrdersRead("procurement.view", (tx, ctx) => fn(tx, ctx.role)),
+  select: () => sql`select ${SUPPLIER_COLUMNS} from public.suppliers s`,
+  toDto: (r: SupplierRow) => toSupplier(r),
+  binding: {
+    from: sql`public.suppliers s`,
+    root: sql`s`,
+    base: sql`s.deleted_at is null`,
+    q: (like) => sql`s.name ilike ${like} or s.tax_id ilike ${like}`,
+    filters: { openOrders: flagIs(OPEN_ORDERS), currency: oneOf(sql`s.currency`) },
+    fields: { name: sql`s.name`, taxId: sql`s.tax_id`, paymentTermsDays: sql`s.payment_terms_days`, leadTimeDays: sql`s.lead_time_days`, createdAt: { at: sql`s.created_at` } },
+    groups: { currency: { key: sql`s.currency`, label: sql`s.currency::text` }, paymentTermsDays: { key: sql`s.payment_terms_days`, label: sql`s.payment_terms_days::text` } },
+    sorts: { name: sql`lower(s.name)`, leadTimeDays: sql`s.lead_time_days`, createdAt: sql`s.created_at` },
+    tie: sql`s.id`,
+  },
+});
+
+/** The older page shape; bad values in a link fall back instead of failing. */
+async function legacyPage<T>(source: ListSource<never, T>, f: object): Promise<Page<T>> {
+  const { total, ...page } = await searchRows(source as ListSource<Record<string, unknown>, T>, requestFromParams(source, f));
+  return { ...page, totalRows: total };
+}
+
+export function listSuppliers(filters: z.input<typeof supplierFiltersSchema> = {}): Promise<Page<SupplierListItem>> {
+  return legacyPage(SUPPLIER_LIST, supplierFiltersSchema.parse(filters));
 }
 
 export async function getSupplier(supplierId: string): Promise<SupplierDetail | null> {
@@ -141,18 +162,53 @@ const toPo = (r: PoRow): PurchaseOrderListItem => ({
   createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at),
 });
 
-export async function listPurchaseOrders(filters: FilterInput<typeof purchaseOrderFiltersSchema> = {}): Promise<Page<PurchaseOrderListItem>> {
-  const f = purchaseOrderFiltersSchema.parse(filters);
-  return withOrdersRead("procurement.view", async (tx) => {
-    const rows = await tx.execute<PoRow & { total_rows: string }>(sql`
-      select ${PO_COLUMNS}, count(*) over () as total_rows from ${PO_FROM}
-      where po.deleted_at is null
-        ${f.status ? sql`and po.status = ${f.status}` : sql``}
-        ${f.supplierId ? sql`and po.supplier_id = ${f.supplierId}::uuid` : sql``}
-        ${f.q ? sql`and (po.po_number ilike ${escapeLike(f.q)} or s.name ilike ${escapeLike(f.q)})` : sql``}
-      order by po.created_at desc, po.id ${window(f)}`);
-    return toPage(rows, f, toPo);
-  });
+export const PURCHASE_ORDER_LIST = defineList("purchase_orders", "main", {
+  read: (fn) => withOrdersRead("procurement.view", (tx, ctx) => fn(tx, ctx.role)),
+  select: () => sql`select ${PO_COLUMNS} from ${PO_FROM}`,
+  toDto: (r: PoRow) => toPo(r),
+  binding: {
+    from: PO_FROM,
+    root: sql`po`,
+    base: sql`po.deleted_at is null`,
+    q: (like) => sql`po.po_number ilike ${like} or s.name ilike ${like}`,
+    filters: {
+      status: oneOf(sql`po.status`),
+      supplierId: oneOfIds(sql`po.supplier_id`),
+      warehouseId: oneOfIds(sql`po.warehouse_id`),
+      createdDate: { at: sql`po.created_at` },
+      expectedDate: { on: sql`po.expected_at` },
+    },
+    fields: {
+      total: sql`po.total`,
+      balanceDue: PO_BALANCE,
+      poNumber: sql`po.po_number`,
+      supplierName: sql`s.name`,
+      expectedAt: { on: sql`po.expected_at` },
+      dueDate: { on: sql`po.due_date` },
+      createdAt: { at: sql`po.created_at` },
+    },
+    groups: {
+      status: { key: sql`po.status` },
+      supplier: { key: sql`po.supplier_id`, label: sql`s.name` },
+      warehouse: { key: sql`po.warehouse_id`, label: sql`w.name` },
+      currency: { key: sql`po.currency`, label: sql`po.currency::text` },
+      createdDate: { at: sql`po.created_at` },
+    },
+    sorts: {
+      createdAt: sql`po.created_at`,
+      expectedAt: sql`po.expected_at`,
+      dueDate: sql`po.due_date`,
+      poNumber: sql`po.po_number`,
+      supplierName: sql`lower(s.name)`,
+      total: sql`po.total`,
+    },
+    tie: sql`po.id`,
+    money: { amount: sql`po.total`, currency: sql`po.currency`, base: { amount: sql`po.base_total`, currency: sql`po.base_currency` } },
+  },
+});
+
+export function listPurchaseOrders(filters: FilterInput<typeof purchaseOrderFiltersSchema> = {}): Promise<Page<PurchaseOrderListItem>> {
+  return legacyPage(PURCHASE_ORDER_LIST, purchaseOrderFiltersSchema.parse(filters));
 }
 
 export async function getPurchaseOrder(purchaseOrderId: string): Promise<PurchaseOrderDetail | null> {

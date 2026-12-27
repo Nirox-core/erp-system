@@ -95,6 +95,7 @@ export type AppErrorCode =
   | "mfa_required"
   | "mfa_enforced"
   | "india_only"
+  | "saved_search_limit"
   | "mfa_state_changed"
   | "invalid_code"
   | "invalid_password"
@@ -190,6 +191,7 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM096: "mfa_required",
   OM097: "mfa_enforced",
   OM098: "india_only",
+  OM099: "saved_search_limit",
   "23505": "duplicate",
   "40001": "conflict",
   "40P01": "conflict",

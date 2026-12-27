@@ -12,6 +12,9 @@ import { loadOversoldStores } from "@/lib/marketplace/store-queries";
 import { parseUnits } from "@/lib/money/decimal";
 import { normalizeTaxCode, regimeUsesTaxCodes } from "@/lib/tax/engine";
 import { TRANSPORT_MODES, VEHICLE_TYPES } from "@/lib/tax/eway-bill";
+import { anyOf, flagIs, oneOf, oneOfIds, textKey } from "@/lib/search/compile";
+import { defineList, requestFromParams, searchCondition, searchForAudit, searchRows, type SearchPage } from "@/lib/search/engine";
+import { searchFromParams } from "@/lib/search/state";
 import { isMembershipRole, type MembershipRole } from "@/types";
 
 import {
@@ -40,7 +43,6 @@ import {
   type TransportRateHint,
 } from "./dto";
 import { highestGoodsTax, isServiceLine } from "./pricing-core";
-import type { OrderListFilters } from "./schemas";
 
 export class OrdersForbiddenError extends Error {
   readonly permission: Permission;
@@ -153,51 +155,68 @@ function toOrderListItem(r: OrderRow, canViewMoney: boolean): OrderListItem {
   };
 }
 
-/** For `orders o`. */
-function orderWhere(f: OrderListFilters): SQL {
-  const conds: SQL[] = [sql`o.deleted_at is null`];
-  if (f.status) conds.push(sql`o.status = ${f.status}`);
-  if (f.channel) conds.push(sql`o.channel = ${f.channel}`);
-  if (f.store) conds.push(sql`o.manual_store_id = ${f.store}::uuid`);
-  if (f.paymentType) conds.push(sql`o.payment_type = ${f.paymentType}`);
-  if (f.sla === "due_soon") {
-    conds.push(sql`
-      o.sla_due_at is not null and o.sla_due_at > now() and o.sla_due_at <= now() + interval '4 hours'
-      and o.status not in ('cancelled', 'delivered', 'return_rto')
-    `);
-  }
-  if (f.sla === "overdue") {
-    conds.push(sql`
-      o.sla_due_at is not null and o.sla_due_at < now()
-      and o.status not in ('cancelled', 'delivered', 'return_rto')
-    `);
-  }
-  if (f.tax === "check") conds.push(TAX_TO_CHECK);
-  const q = f.q?.trim();
-  if (q) {
-    const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-    conds.push(sql`(o.order_number ilike ${like} or o.external_order_id ilike ${like} or o.store_order_ref ilike ${like}
-      or o.customer_name ilike ${like})`);
-  }
-  return sql.join(conds, sql` and `);
-}
+const WAREHOUSE_NAME = (key: SQL) => sql`(select w.name from public.warehouses w where w.id = ${key}::uuid)`;
 
-export async function listOrders(
-  f: OrderListFilters
-): Promise<{ rows: OrderListItem[]; total: number; page: number; pageSize: number }> {
-  return withOrdersRead("orders.view", async (tx, ctx) => {
-    const where = orderWhere(f);
-    const pageSize = Math.min(Math.max(f.pageSize, 1), 100);
-    const page = Math.max(f.page, 1);
-    const rows = await tx.execute<OrderRow>(sql`
-      select ${ORDER_LIST_COLUMNS} from public.orders o
-      where ${where}
-      order by coalesce(o.placed_at, o.created_at) desc, o.id
-      limit ${pageSize} offset ${(page - 1) * pageSize}
-    `);
-    const total = await tx.execute<{ n: number }>(sql`select count(*)::int as n from public.orders o where ${where}`);
-    return { rows: rows.map((r) => toOrderListItem(r, ctx.canViewMoney)), total: total[0]?.n ?? 0, page, pageSize };
-  });
+/** The one definition of the orders list: page, groups, saved searches and CSV all use it. */
+export const ORDER_LIST = defineList("orders", "main", {
+  read: (fn) => withOrdersRead("orders.view", (tx, ctx) => fn(tx, ctx.role)),
+  select: () => sql`select ${ORDER_LIST_COLUMNS} from public.orders o`,
+  toDto: (r: OrderRow, role) => toOrderListItem(r, can(role, "orders.view_money")),
+  binding: {
+    from: sql`public.orders o`,
+    root: sql`o`,
+    base: sql`o.deleted_at is null`,
+    q: (like) => sql`o.order_number ilike ${like} or o.external_order_id ilike ${like} or o.store_order_ref ilike ${like} or o.customer_name ilike ${like}`,
+    filters: {
+      status: oneOf(sql`o.status`),
+      notCancelled: flagIs(sql`o.status <> 'cancelled'`),
+      sla: (values) =>
+        sql`o.status not in ('cancelled', 'delivered', 'return_rto') and ${anyOf(
+          values.map((v) => (v === "overdue" ? sql`o.sla_due_at < now()` : sql`(o.sla_due_at > now() and o.sla_due_at <= now() + interval '4 hours')`))
+        )}`,
+      stockShort: flagIs(sql`o.stock_short`),
+      tax: flagIs(TAX_TO_CHECK),
+      orderDate: { at: sql`coalesce(o.placed_at, o.created_at)` },
+      channel: oneOf(sql`o.channel`),
+      store: oneOfIds(sql`o.manual_store_id`),
+      paymentType: oneOf(sql`o.payment_type`),
+      paymentStatus: oneOf(sql`o.payment_status`),
+      warehouse: oneOfIds(sql`o.warehouse_id`),
+    },
+    fields: {
+      total: sql`o.grand_total`,
+      orderNumber: sql`o.order_number`,
+      channelOrderId: sql`o.external_order_id`,
+      storeOrderRef: sql`o.store_order_ref`,
+      customerName: sql`o.customer_name`,
+      orderDate: { at: sql`coalesce(o.placed_at, o.created_at)` },
+      dispatchBy: { at: sql`o.sla_due_at` },
+    },
+    groups: {
+      status: { key: sql`o.status` },
+      channel: { key: sql`o.channel` },
+      store: { key: sql`o.manual_store_id`, lookup: (key) => sql`(select ms.name from public.manual_stores ms where ms.id = ${key}::uuid)` },
+      customer: { key: textKey(sql`o.customer_name`), label: sql`btrim(o.customer_name)` },
+      paymentType: { key: sql`o.payment_type` },
+      warehouse: { key: sql`o.warehouse_id`, lookup: WAREHOUSE_NAME },
+      currency: { key: sql`o.currency`, label: sql`o.currency::text` },
+      orderDate: { at: sql`coalesce(o.placed_at, o.created_at)` },
+    },
+    sorts: {
+      orderDate: sql`coalesce(o.placed_at, o.created_at)`,
+      dispatchBy: sql`o.sla_due_at`,
+      orderNumber: sql`o.order_number`,
+      customerName: sql`lower(o.customer_name)`,
+      total: sql`o.grand_total`,
+    },
+    tie: sql`o.id`,
+    money: { amount: sql`o.grand_total`, currency: sql`o.currency`, base: { amount: sql`o.base_grand_total`, currency: sql`o.base_currency` } },
+  },
+});
+
+/** Filters named like the URL parameters; several values and rules are fine. Refuses what the role may not use. */
+export function listOrders(f: object): Promise<SearchPage<OrderListItem>> {
+  return searchRows(ORDER_LIST, requestFromParams(ORDER_LIST, f));
 }
 
 /** Per manual store, archived ones included. Row access follows RLS: a sales rep sums only their own orders. */
@@ -218,8 +237,9 @@ export async function listStoreSales(): Promise<StoreSalesDto[]> {
 export const ORDER_EXPORT_ROW_CAP = 10_000;
 
 /** The filtered orders as formula-safe CSV; the read and its export.csv log share one transaction. */
-export async function exportOrdersCsv(f: OrderListFilters): Promise<{ csv: string; rowCount: number; truncated: boolean }> {
+export async function exportOrdersCsv(f: object): Promise<{ csv: string; rowCount: number; truncated: boolean }> {
   return withOrdersRead("orders.export", async (tx, ctx) => {
+    const { state, where } = await searchCondition(tx, ORDER_LIST, searchFromParams("orders", "main", f), ctx.role);
     const rows = await tx.execute<
       OrderRow & { placed_local: string; subtotal: string; tax_total: string; base_currency: string | null; base_grand_total: string | null }
     >(sql`
@@ -228,7 +248,7 @@ export async function exportOrdersCsv(f: OrderListFilters): Promise<{ csv: strin
              to_char(coalesce(o.placed_at, o.created_at) at time zone
                coalesce((select t.timezone from public.tenants t where t.id = o.tenant_id), 'UTC'), 'YYYY-MM-DD HH24:MI') as placed_local
       from public.orders o
-      where ${orderWhere(f)}
+      where ${where}
       order by coalesce(o.placed_at, o.created_at) desc, o.id
       limit ${ORDER_EXPORT_ROW_CAP + 1}`);
     const truncated = rows.length > ORDER_EXPORT_ROW_CAP;
@@ -258,7 +278,7 @@ export async function exportOrdersCsv(f: OrderListFilters): Promise<{ csv: strin
         row_count: kept.length,
         row_cap: ORDER_EXPORT_ROW_CAP,
         truncated,
-        filters: { q: f.q ?? "", status: f.status ?? "", channel: f.channel ?? "", store: f.store ?? "", payment_type: f.paymentType ?? "", sla: f.sla ?? "", tax: f.tax ?? "" },
+        filters: searchForAudit(state),
       },
     });
     return { csv: lines.join("\r\n") + "\r\n", rowCount: kept.length, truncated };
@@ -582,45 +602,70 @@ export type InvoiceListFilters = {
   pageSize: number;
 };
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const ISSUED = sql`coalesce(i.issued_at, i.created_at)`;
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const INVOICE_LIST = defineList("invoices", "main", {
+  read: (fn) => withOrdersRead("invoices.view", (tx, ctx) => fn(tx, ctx.role)),
+  select: () => sql`select ${INVOICE_LIST_COLUMNS} from public.invoices i`,
+  toDto: (r: InvoiceRow) => toInvoiceListItem(r),
+  binding: {
+    from: sql`public.invoices i`,
+    root: sql`i`,
+    base: sql`i.deleted_at is null`,
+    q: (like) => sql`i.invoice_number ilike ${like} or i.buyer->>'name' ilike ${like}`,
+    filters: {
+      status: oneOf(sql`i.status`),
+      source: oneOf(sql`i.source`),
+      invoiceType: oneOf(sql`i.invoice_type`),
+      overdue: flagIs(sql`i.due_date < current_date and i.balance_due > 0 and i.status not in ('void', 'paid')`),
+      channel: oneOf(sql`i.channel`),
+      b2bAccountId: oneOfIds(sql`i.b2b_account_id`),
+      issuedDate: { at: ISSUED },
+    },
+    fields: {
+      total: sql`i.grand_total`,
+      balanceDue: sql`i.balance_due`,
+      invoiceNumber: sql`i.invoice_number`,
+      buyerName: sql`(i.buyer->>'name')`,
+      dueDate: { on: sql`i.due_date` },
+      issuedAt: { at: ISSUED },
+    },
+    groups: {
+      status: { key: sql`i.status` },
+      source: { key: sql`i.source` },
+      invoiceType: { key: sql`i.invoice_type` },
+      channel: { key: sql`i.channel` },
+      buyer: { key: textKey(sql`i.buyer->>'name'`), label: sql`btrim(i.buyer->>'name')` },
+      currency: { key: sql`i.currency`, label: sql`i.currency::text` },
+      issuedDate: { at: ISSUED },
+    },
+    sorts: {
+      issuedAt: ISSUED,
+      dueDate: sql`i.due_date`,
+      invoiceNumber: sql`i.invoice_number`,
+      buyerName: sql`lower(i.buyer->>'name')`,
+      total: sql`i.grand_total`,
+      balanceDue: sql`i.balance_due`,
+    },
+    tie: sql`i.id`,
+    money: { amount: sql`i.grand_total`, currency: sql`i.currency`, base: { amount: sql`i.base_grand_total`, currency: sql`i.base_currency` } },
+  },
+});
 
-function invoiceConds(f: InvoiceListFilters): SQL[] {
-  const conds: SQL[] = [];
-  if (f.status && /^[a-z_]{1,20}$/.test(f.status)) conds.push(sql`i.status = ${f.status}`);
-  if (f.source === "marketplace") conds.push(sql`i.source = 'marketplace'`);
-  if (f.source === "erp") conds.push(sql`i.source <> 'marketplace'`);
-  if (f.from && DATE.test(f.from)) conds.push(sql`coalesce(i.issued_at, i.created_at) >= ${f.from}::date`);
-  if (f.to && DATE.test(f.to)) conds.push(sql`coalesce(i.issued_at, i.created_at) < ${f.to}::date + 1`);
-  if (f.b2bAccountId && UUID_RE.test(f.b2bAccountId)) conds.push(sql`i.b2b_account_id = ${f.b2bAccountId}::uuid`);
-  if (f.overdue) {
-    conds.push(sql`i.due_date < current_date and i.balance_due > 0 and i.status not in ('void', 'paid')`);
-  }
-  const q = f.q?.trim();
-  if (q) {
-    const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-    conds.push(sql`(i.invoice_number ilike ${like} or i.buyer->>'name' ilike ${like})`);
-  }
-  return conds;
+/**
+ * The invoice filters and rules in the parameters of an accounting or PDF export, or null when there are only dates (and the source
+ * of the PDF export): the whole period with its credit notes, as before the search panel.
+ * The dates are always `from` and `to`, which name the file and have a longest range.
+ */
+export async function invoiceExportFilter(tx: DbTx, role: MembershipRole, params: object, periodOnly: readonly string[]): Promise<{ where: SQL; audit: Record<string, unknown> } | null> {
+  const { state, where } = await searchCondition(tx, INVOICE_LIST, searchFromParams("invoices", "main", { ...params, issuedDate: undefined }), role);
+  if (!state.q && !state.rules.length && Object.keys(state.filters).every((key) => periodOnly.includes(key))) return null;
+  return { where, audit: searchForAudit(state) };
 }
 
-export async function listInvoices(
-  f: InvoiceListFilters
-): Promise<{ rows: InvoiceListItem[]; total: number; page: number; pageSize: number }> {
-  return withOrdersRead("invoices.view", async (tx) => {
-    const conds = invoiceConds(f);
-    const where = sql.join([sql`i.deleted_at is null`, ...conds], sql` and `);
-    const pageSize = Math.min(Math.max(f.pageSize, 1), 100);
-    const page = Math.max(f.page, 1);
-    const total = await tx.execute<{ n: number }>(sql`select count(*)::int as n from public.invoices i where ${where}`);
-    return {
-      rows: await queryInvoices(tx, conds, pageSize, (page - 1) * pageSize),
-      total: total[0]?.n ?? 0,
-      page,
-      pageSize,
-    };
-  });
+/** For links from before the search panel: a filter value the list does not know is left out, as it always was. */
+export function listInvoices(f: InvoiceListFilters): Promise<SearchPage<InvoiceListItem>> {
+  return searchRows(INVOICE_LIST, requestFromParams(INVOICE_LIST, { ...f, q: f.q?.slice(0, 200) }, { lenient: true }));
 }
 
 type InvoiceDetailRow = InvoiceRow & {
@@ -1003,55 +1048,78 @@ type B2bRow = {
   updated_at: DbTimestamp;
 };
 
+const B2B_FROM = sql`
+  public.b2b_accounts a
+  -- Same formula as app.b2b_outstanding (base currency); RLS limits sales_rep to invoices they raised.
+  cross join lateral (
+    select coalesce(sum(round(i.balance_due * coalesce(i.exchange_rate, 1), 4)), 0) as outstanding
+    from public.invoices i
+    where i.b2b_account_id = a.id and i.deleted_at is null and i.source = 'erp'
+      and i.invoice_type = 'tax_invoice' and i.status in ('issued', 'partially_paid')
+  ) o`;
+const B2B_SELECT = sql`
+  select a.id, a.name, a.legal_name, a.tax_id, a.tax_id_type, a.email, a.phone, a.billing_address,
+    a.shipping_address, a.country_code::text as country_code, a.place_of_supply, a.currency::text as currency,
+    a.credit_limit::text as credit_limit, a.credit_terms, a.credit_terms_days, a.credit_hold, a.wholesale_tier,
+    a.tax_exempt, a.notes, o.outstanding::text as outstanding,
+    (a.credit_limit is not null and o.outstanding >= a.credit_limit * 0.8) as credit_warning, a.price_list_id, a.assigned_user_id,
+    a.updated_at
+  from ${B2B_FROM}`;
+
+const toB2bAccount = (a: B2bRow): B2bAccountDto => ({
+  id: a.id,
+  name: a.name,
+  legalName: a.legal_name,
+  taxId: a.tax_id,
+  taxIdType: a.tax_id_type,
+  email: a.email,
+  phone: a.phone,
+  billingAddress: fromDbAddress(a.billing_address),
+  shippingAddress: fromDbAddress(a.shipping_address),
+  countryCode: a.country_code?.trim() ?? null,
+  placeOfSupply: a.place_of_supply,
+  currency: a.currency?.trim() ?? null,
+  creditLimit: a.credit_limit,
+  creditTerms: a.credit_terms,
+  creditTermsDays: a.credit_terms_days,
+  creditHold: a.credit_hold,
+  wholesaleTier: a.wholesale_tier,
+  taxExempt: a.tax_exempt,
+  notes: a.notes,
+  outstanding: a.outstanding,
+  creditWarning: a.credit_warning,
+  priceListId: a.price_list_id,
+  assignedUserId: a.assigned_user_id,
+  updatedAt: toIso(a.updated_at),
+});
+
+export const CUSTOMER_LIST = defineList("crm", "customers", {
+  read: (fn) => withOrdersRead("b2b.view", (tx, ctx) => fn(tx, ctx.role)),
+  select: () => B2B_SELECT,
+  toDto: (r: B2bRow) => toB2bAccount(r),
+  binding: {
+    from: B2B_FROM,
+    root: sql`a`,
+    base: sql`a.deleted_at is null`,
+    q: (like) => sql`a.name ilike ${like} or a.tax_id ilike ${like}`,
+    filters: { assignee: oneOfIds(sql`a.assigned_user_id`), creditHold: flagIs(sql`a.credit_hold`), currency: oneOf(sql`a.currency`) },
+    fields: { name: sql`a.name`, taxId: sql`a.tax_id`, outstanding: sql`o.outstanding`, creditLimit: sql`a.credit_limit`, createdAt: { at: sql`a.created_at` } },
+    groups: {
+      assignee: { key: sql`a.assigned_user_id`, lookup: (key) => sql`(select u.full_name from public.users u where u.id = ${key}::uuid)` },
+      currency: { key: sql`a.currency`, label: sql`a.currency::text` },
+      tier: { key: textKey(sql`a.wholesale_tier`), label: sql`btrim(a.wholesale_tier)` },
+    },
+    sorts: { name: sql`lower(a.name)`, createdAt: sql`a.created_at`, outstanding: sql`o.outstanding` },
+    tie: sql`a.id`,
+  },
+});
+
+/** For pickers: every account, up to 500. */
 export async function listB2bAccounts(q?: string): Promise<B2bAccountDto[]> {
-  return withOrdersRead("b2b.view", async (tx) => {
-    const term = q?.trim();
-    const like = term ? `%${term.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null;
-    const rows = await tx.execute<B2bRow>(sql`
-      select a.id, a.name, a.legal_name, a.tax_id, a.tax_id_type, a.email, a.phone, a.billing_address,
-        a.shipping_address, a.country_code::text as country_code, a.place_of_supply, a.currency::text as currency,
-        a.credit_limit::text as credit_limit, a.credit_terms, a.credit_terms_days, a.credit_hold, a.wholesale_tier,
-        a.tax_exempt, a.notes, o.outstanding::text as outstanding,
-        (a.credit_limit is not null and o.outstanding >= a.credit_limit * 0.8) as credit_warning, a.price_list_id, a.assigned_user_id,
-        a.updated_at
-      from public.b2b_accounts a
-      -- Same formula as app.b2b_outstanding (base currency); RLS limits sales_rep to invoices they raised.
-      cross join lateral (
-        select coalesce(sum(round(i.balance_due * coalesce(i.exchange_rate, 1), 4)), 0) as outstanding
-        from public.invoices i
-        where i.b2b_account_id = a.id and i.deleted_at is null and i.source = 'erp'
-          and i.invoice_type = 'tax_invoice' and i.status in ('issued', 'partially_paid')
-      ) o
-      where a.deleted_at is null
-        and (${like}::text is null or a.name ilike ${like} or a.tax_id ilike ${like})
-      order by a.name limit 500
-    `);
-    return rows.map((a) => ({
-      id: a.id,
-      name: a.name,
-      legalName: a.legal_name,
-      taxId: a.tax_id,
-      taxIdType: a.tax_id_type,
-      email: a.email,
-      phone: a.phone,
-      billingAddress: fromDbAddress(a.billing_address),
-      shippingAddress: fromDbAddress(a.shipping_address),
-      countryCode: a.country_code?.trim() ?? null,
-      placeOfSupply: a.place_of_supply,
-      currency: a.currency?.trim() ?? null,
-      creditLimit: a.credit_limit,
-      creditTerms: a.credit_terms,
-      creditTermsDays: a.credit_terms_days,
-      creditHold: a.credit_hold,
-      wholesaleTier: a.wholesale_tier,
-      taxExempt: a.tax_exempt,
-      notes: a.notes,
-      outstanding: a.outstanding,
-      creditWarning: a.credit_warning,
-      priceListId: a.price_list_id,
-      assignedUserId: a.assigned_user_id,
-      updatedAt: toIso(a.updated_at),
-    }));
+  return CUSTOMER_LIST.read(async (tx, role) => {
+    const { where } = await searchCondition(tx, CUSTOMER_LIST, { q: q?.slice(0, 200) }, role);
+    const rows = await tx.execute<B2bRow>(sql`${B2B_SELECT} where ${where} order by a.name limit 500`);
+    return rows.map(toB2bAccount);
   });
 }
 

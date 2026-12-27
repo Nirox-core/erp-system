@@ -5,8 +5,8 @@
  */
 import { z } from "zod";
 
-import { idempotencyKeySchema, moneySchema, quantitySchema } from "@/lib/catalog/schemas";
-import { addressSchema, customerSchema, documentLineSchema } from "@/lib/orders/schemas";
+import { idempotencyKeySchema, moneySchema, quantitySchema } from "../catalog/schemas.ts";
+import { addressSchema, customerSchema, documentLineSchema } from "../orders/schemas.ts";
 
 export const LEAD_STATUSES = ["new", "contacted", "qualified", "unqualified", "converted", "lost"] as const;
 export const DEAL_STAGES = ["qualification", "proposal", "negotiation", "won", "lost"] as const;

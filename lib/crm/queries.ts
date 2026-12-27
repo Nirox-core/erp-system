@@ -7,6 +7,8 @@ import type { DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { fromDbAddress, fromRegisteredAddress } from "@/lib/orders/dto";
 import { withOrdersRead } from "@/lib/orders/queries";
+import { flagIs, oneOf, oneOfIds, oneOfTexts, textKey } from "@/lib/search/compile";
+import { defineList, requestFromParams, searchRows } from "@/lib/search/engine";
 import type { MembershipRole } from "@/types";
 
 import {
@@ -27,7 +29,7 @@ import {
   type QuoteSettingsDto,
 } from "./dto";
 import type { MarginStatus } from "./margin-core";
-import { DEAL_STAGES, LEAD_STATUSES, QUOTE_STATUSES } from "./schemas";
+import { DEAL_STAGES } from "./schemas";
 
 /**
  * Phase 5B reads. Every function runs in the caller's verified tenant transaction
@@ -38,11 +40,6 @@ import { DEAL_STAGES, LEAD_STATUSES, QUOTE_STATUSES } from "./schemas";
 const iso = (v: DbTimestamp | null): string | null => (v === null ? null : toIso(v));
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const like = (q: string) => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-const paging = (f: { page: number; pageSize: number }) => {
-  const pageSize = Math.min(Math.max(Math.trunc(f.pageSize) || 25, 1), 100);
-  const page = Math.max(Math.trunc(f.page) || 1, 1);
-  return { page, pageSize, offset: (page - 1) * pageSize };
-};
 export type Paged<T> = { rows: T[]; total: number; page: number; pageSize: number };
 
 // ---------------------------------------------------------------------------
@@ -63,15 +60,13 @@ type LeadRow = {
   updated_at: DbTimestamp;
 };
 
-async function queryLeads(tx: DbTx, conds: SQL[], limit: number, offset: number): Promise<LeadDto[]> {
-  const rows = await tx.execute<LeadRow>(sql`
-    select l.id, l.title, l.company_name, l.status, l.source, l.notes, l.b2b_account_id, l.price_list_id,
-      l.assigned_user_id, u.full_name as assignee, l.created_at, l.updated_at
-    from public.crm_leads l left join public.users u on u.id = l.assigned_user_id
-    where ${sql.join([sql`l.deleted_at is null`, ...conds], sql` and `)}
-    order by l.created_at desc, l.id limit ${limit} offset ${offset}
-  `);
-  return rows.map((r) => ({
+const LEAD_SELECT = sql`
+  select l.id, l.title, l.company_name, l.status, l.source, l.notes, l.b2b_account_id, l.price_list_id,
+    l.assigned_user_id, u.full_name as assignee, l.created_at, l.updated_at
+  from public.crm_leads l left join public.users u on u.id = l.assigned_user_id`;
+
+function toLead(r: LeadRow): LeadDto {
+  return {
     id: r.id,
     title: r.title,
     companyName: r.company_name,
@@ -84,23 +79,42 @@ async function queryLeads(tx: DbTx, conds: SQL[], limit: number, offset: number)
     assigneeName: r.assignee,
     createdAt: toIso(r.created_at),
     updatedAt: toIso(r.updated_at),
-  }));
+  };
 }
 
-export async function listLeads(f: { status?: string; q?: string; assignedUserId?: string; page: number; pageSize: number }): Promise<Paged<LeadDto>> {
-  return withOrdersRead("crm.view", async (tx) => {
-    const conds: SQL[] = [];
-    if (f.status && (LEAD_STATUSES as readonly string[]).includes(f.status)) conds.push(sql`l.status = ${f.status}`);
-    if (f.assignedUserId && UUID.test(f.assignedUserId)) conds.push(sql`l.assigned_user_id = ${f.assignedUserId}::uuid`);
-    const q = f.q?.trim();
-    if (q) conds.push(sql`(l.title ilike ${like(q)} or l.company_name ilike ${like(q)})`);
-    const { page, pageSize, offset } = paging(f);
-    const rows = await queryLeads(tx, conds, pageSize, offset);
-    const total = await tx.execute<{ n: number }>(sql`
-      select count(*)::int as n from public.crm_leads l where ${sql.join([sql`l.deleted_at is null`, ...conds], sql` and `)}
-    `);
-    return { rows, total: total[0]?.n ?? 0, page, pageSize };
-  });
+const USER_NAME = (key: SQL) => sql`(select u.full_name from public.users u where u.id = ${key}::uuid)`;
+
+export const LEAD_LIST = defineList("crm", "leads", {
+  read: (fn) => withOrdersRead("crm.view", (tx, ctx) => fn(tx, ctx.role)),
+  select: () => LEAD_SELECT,
+  toDto: (r: LeadRow) => toLead(r),
+  binding: {
+    from: sql`public.crm_leads l`,
+    root: sql`l`,
+    base: sql`l.deleted_at is null`,
+    q: (pattern) => sql`l.title ilike ${pattern} or l.company_name ilike ${pattern}`,
+    filters: {
+      status: oneOf(sql`l.status`),
+      source: oneOfTexts(sql`l.source`),
+      assignee: oneOfIds(sql`l.assigned_user_id`),
+      createdDate: { at: sql`l.created_at` },
+    },
+    fields: { title: sql`l.title`, companyName: sql`l.company_name`, createdAt: { at: sql`l.created_at` } },
+    groups: {
+      status: { key: sql`l.status` },
+      source: { key: textKey(sql`l.source`), label: sql`btrim(l.source)` },
+      assignee: { key: sql`l.assigned_user_id`, lookup: USER_NAME },
+      createdDate: { at: sql`l.created_at` },
+    },
+    sorts: { createdAt: sql`l.created_at`, title: sql`lower(l.title)`, companyName: sql`lower(l.company_name)` },
+    tie: sql`l.id`,
+  },
+});
+
+/** Filter values the list does not know are left out, as in older links. */
+export function listLeads(f: { status?: string; q?: string; assignedUserId?: string; page: number; pageSize: number }): Promise<Paged<LeadDto>> {
+  const raw = { status: f.status, assignee: f.assignedUserId, q: f.q?.slice(0, 200), page: f.page, pageSize: f.pageSize };
+  return searchRows(LEAD_LIST, requestFromParams(LEAD_LIST, raw, { lenient: true }));
 }
 
 type ContactRow = {
@@ -153,19 +167,65 @@ type DealRow = {
   updated_at: DbTimestamp;
 };
 
+const DEAL_FROM = sql`
+  public.crm_deals d
+  left join public.crm_leads l on l.id = d.lead_id
+  left join public.b2b_accounts a on a.id = d.b2b_account_id`;
+const DEAL_SELECT = sql`
+  select d.id, d.name, d.stage, d.amount::text as amount, d.currency::text as currency, d.lead_id, l.title as lead_title,
+    d.b2b_account_id, a.name as account_name, d.assigned_user_id, u.full_name as assignee,
+    d.expected_close_date::text as expected_close_date, d.notes, d.lost_reason, d.closed_at, d.updated_at
+  from ${DEAL_FROM}
+  left join public.users u on u.id = d.assigned_user_id`;
+const DEAL_CUSTOMER = sql`coalesce(a.name, l.company_name, l.title)`;
+
+/** Every deal, closed ones included; the board (getDealPipeline) leaves out those closed more than 30 days ago. */
+export const DEAL_LIST = defineList("crm", "deals", {
+  read: (fn) => withOrdersRead("crm.view", (tx, ctx) => fn(tx, ctx.role)),
+  select: () => DEAL_SELECT,
+  toDto: (r: DealRow) => toDeal(r),
+  binding: {
+    from: DEAL_FROM,
+    root: sql`d`,
+    base: sql`d.deleted_at is null`,
+    q: (pattern) => sql`d.name ilike ${pattern}`,
+    filters: {
+      stage: oneOf(sql`d.stage`),
+      open: flagIs(sql`d.closed_at is null`),
+      assignee: oneOfIds(sql`d.assigned_user_id`),
+      expectedCloseDate: { on: sql`d.expected_close_date` },
+    },
+    fields: {
+      name: sql`d.name`,
+      customerName: DEAL_CUSTOMER,
+      amount: sql`d.amount`,
+      expectedCloseDate: { on: sql`d.expected_close_date` },
+      updatedAt: { at: sql`d.updated_at` },
+    },
+    groups: {
+      stage: { key: sql`d.stage` },
+      assignee: { key: sql`d.assigned_user_id`, lookup: USER_NAME },
+      customer: { key: textKey(DEAL_CUSTOMER), label: sql`btrim(${DEAL_CUSTOMER})` },
+      currency: { key: sql`d.currency`, label: sql`d.currency::text` },
+      expectedCloseDate: { on: sql`d.expected_close_date` },
+    },
+    sorts: { updatedAt: sql`d.updated_at`, expectedCloseDate: sql`d.expected_close_date`, name: sql`lower(d.name)`, amount: sql`d.amount` },
+    tie: sql`d.id`,
+    money: { amount: sql`coalesce(d.amount, 0)`, currency: sql`d.currency` },
+  },
+});
+
 async function queryDeals(tx: DbTx, conds: SQL[], limit: number): Promise<DealDto[]> {
   const rows = await tx.execute<DealRow>(sql`
-    select d.id, d.name, d.stage, d.amount::text as amount, d.currency::text as currency, d.lead_id, l.title as lead_title,
-      d.b2b_account_id, a.name as account_name, d.assigned_user_id, u.full_name as assignee,
-      d.expected_close_date::text as expected_close_date, d.notes, d.lost_reason, d.closed_at, d.updated_at
-    from public.crm_deals d
-    left join public.crm_leads l on l.id = d.lead_id
-    left join public.b2b_accounts a on a.id = d.b2b_account_id
-    left join public.users u on u.id = d.assigned_user_id
+    ${DEAL_SELECT}
     where ${sql.join([sql`d.deleted_at is null`, ...conds], sql` and `)}
     order by d.updated_at desc, d.id limit ${limit}
   `);
-  return rows.map((r) => ({
+  return rows.map(toDeal);
+}
+
+function toDeal(r: DealRow): DealDto {
+  return {
     id: r.id,
     name: r.name,
     stage: r.stage,
@@ -182,7 +242,7 @@ async function queryDeals(tx: DbTx, conds: SQL[], limit: number): Promise<DealDt
     lostReason: r.lost_reason,
     closedAt: iso(r.closed_at),
     updatedAt: toIso(r.updated_at),
-  }));
+  };
 }
 
 /** One deal by id, so a deep link works even when the board's filters or caps leave it out. */
@@ -411,7 +471,55 @@ async function queryQuotes(tx: DbTx, conds: SQL[], limit: number, offset = 0): P
   return rows.map(toQuoteListItem);
 }
 
-export async function listQuotations(f: {
+const QUOTE_BUYER = sql`(q.buyer->>'name')`;
+
+export const QUOTATION_LIST = defineList("quotations", "main", {
+  read: (fn) => withOrdersRead("quotes.view", (tx, ctx) => fn(tx, ctx.role)),
+  select: () => sql`select ${QUOTE_LIST_COLUMNS} from public.quotations q`,
+  toDto: (r: QuoteRow) => toQuoteListItem(r),
+  binding: {
+    from: sql`public.quotations q`,
+    root: sql`q`,
+    base: sql`q.deleted_at is null`,
+    q: (pattern) => sql`q.quote_number ilike ${pattern} or ${QUOTE_BUYER} ilike ${pattern}`,
+    filters: {
+      status: oneOf(sql`q.status`),
+      expired: flagIs(sql`q.status in ('sent', 'revision_requested') and q.expires_at <= now()`),
+      needsApproval: flagIs(sql`q.status = 'pending_margin_approval'`),
+      assignee: oneOfIds(sql`q.assigned_user_id`),
+      dealId: oneOfIds(sql`q.deal_id`),
+      leadId: oneOfIds(sql`q.lead_id`),
+      b2bAccountId: oneOfIds(sql`q.b2b_account_id`),
+      createdDate: { at: sql`q.created_at` },
+    },
+    fields: {
+      total: sql`q.grand_total`,
+      quoteNumber: sql`q.quote_number`,
+      buyerName: QUOTE_BUYER,
+      expiresAt: { at: sql`q.expires_at` },
+      createdAt: { at: sql`q.created_at` },
+    },
+    groups: {
+      status: { key: sql`q.status` },
+      buyer: { key: textKey(QUOTE_BUYER), label: sql`btrim(${QUOTE_BUYER})` },
+      assignee: { key: sql`q.assigned_user_id`, lookup: USER_NAME },
+      currency: { key: sql`q.currency`, label: sql`q.currency::text` },
+      createdDate: { at: sql`q.created_at` },
+    },
+    sorts: {
+      createdAt: sql`q.created_at`,
+      expiresAt: sql`q.expires_at`,
+      quoteNumber: sql`q.quote_number`,
+      buyerName: sql`lower(${QUOTE_BUYER})`,
+      total: sql`q.grand_total`,
+    },
+    tie: sql`q.id`,
+    money: { amount: sql`q.grand_total`, currency: sql`q.currency`, base: { amount: sql`q.base_grand_total`, currency: sql`q.base_currency` } },
+  },
+});
+
+/** Filter values the list does not know are left out, as in older links. */
+export function listQuotations(f: {
   status?: string;
   q?: string;
   dealId?: string;
@@ -420,21 +528,7 @@ export async function listQuotations(f: {
   page: number;
   pageSize: number;
 }): Promise<Paged<QuoteListItem>> {
-  return withOrdersRead("quotes.view", async (tx) => {
-    const conds: SQL[] = [];
-    if (f.status && (QUOTE_STATUSES as readonly string[]).includes(f.status)) conds.push(sql`q.status = ${f.status}`);
-    if (f.dealId && UUID.test(f.dealId)) conds.push(sql`q.deal_id = ${f.dealId}::uuid`);
-    if (f.leadId && UUID.test(f.leadId)) conds.push(sql`q.lead_id = ${f.leadId}::uuid`);
-    if (f.b2bAccountId && UUID.test(f.b2bAccountId)) conds.push(sql`q.b2b_account_id = ${f.b2bAccountId}::uuid`);
-    const term = f.q?.trim();
-    if (term) conds.push(sql`(q.quote_number ilike ${like(term)} or q.buyer->>'name' ilike ${like(term)})`);
-    const { page, pageSize, offset } = paging(f);
-    const rows = await queryQuotes(tx, conds, pageSize, offset);
-    const total = await tx.execute<{ n: number }>(sql`
-      select count(*)::int as n from public.quotations q where ${sql.join([sql`q.deleted_at is null`, ...conds], sql` and `)}
-    `);
-    return { rows, total: total[0]?.n ?? 0, page, pageSize };
-  });
+  return searchRows(QUOTATION_LIST, requestFromParams(QUOTATION_LIST, { ...f, q: f.q?.slice(0, 200) }, { lenient: true }));
 }
 
 type QuoteDetailRow = QuoteRow & {
@@ -756,7 +850,7 @@ export async function getCustomer360(ref: { leadId?: string; b2bAccountId?: stri
   if (!leadId && !askedAccount) return null;
   return withOrdersRead("crm.view", async (tx, { role }) => {
     const isRep = role === "sales_rep";
-    const lead = leadId ? (await queryLeads(tx, [sql`l.id = ${leadId}::uuid`], 1, 0))[0] ?? null : null;
+    const lead = leadId ? ((await tx.execute<LeadRow>(sql`${LEAD_SELECT} where l.deleted_at is null and ${sql`l.id = ${leadId}::uuid`}`)).map(toLead))[0] ?? null : null;
     if (leadId && !lead) return null;
     const accountId = askedAccount ?? lead?.b2bAccountId ?? null;
     const accounts = accountId

@@ -5,6 +5,8 @@ import { sql, type SQL } from "drizzle-orm";
 import type { DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { withOrdersRead } from "@/lib/orders/queries";
+import { flagIs, oneOf, textKey } from "@/lib/search/compile";
+import { defineList, requestFromParams, searchRows, searchRowsIn } from "@/lib/search/engine";
 
 import type {
   FreightReport,
@@ -45,15 +47,37 @@ const toSettlement = (r: SettlementRow): SettlementListItem => ({
   reviewNote: r.review_note, createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at),
 });
 
+export const SETTLEMENT_LIST = defineList("reconciliation", "settlements", {
+  read: (fn) => withOrdersRead("reconciliation.view", (tx, ctx) => fn(tx, ctx.role)),
+  select: () => sql`select ${SETTLEMENT_COLUMNS} from public.marketplace_settlements s`,
+  toDto: (r: SettlementRow) => toSettlement(r),
+  binding: {
+    from: sql`public.marketplace_settlements s`,
+    root: sql`s`,
+    base: sql`true`,
+    q: (like) => sql`s.settlement_ref ilike ${like}`,
+    filters: { status: oneOf(sql`s.status`), channel: oneOf(sql`s.channel`), flagged: flagIs(sql`s.flagged_count > 0`), periodEnd: { on: sql`s.period_end` } },
+    fields: {
+      settlementRef: sql`s.settlement_ref`,
+      periodEnd: { on: sql`s.period_end` },
+      expectedPayout: sql`s.expected_payout`,
+      payoutVariance: sql`s.payout_variance`,
+    },
+    groups: {
+      status: { key: sql`s.status` },
+      channel: { key: sql`s.channel` },
+      currency: { key: sql`s.currency`, label: sql`s.currency::text` },
+      periodEnd: { on: sql`s.period_end` },
+    },
+    sorts: { periodEnd: sql`s.period_end`, settlementRef: sql`s.settlement_ref`, expectedPayout: sql`s.expected_payout` },
+    tie: sql`s.created_at desc, s.id`,
+    money: { amount: sql`s.expected_payout`, currency: sql`s.currency` },
+  },
+});
+
 export async function listSettlements(filters: FilterInput<typeof settlementFiltersSchema> = {}): Promise<Page<SettlementListItem>> {
-  const f = settlementFiltersSchema.parse(filters);
-  return withOrdersRead("reconciliation.view", async (tx) => {
-    const rows = await tx.execute<SettlementRow & { total_rows: string }>(sql`
-      select ${SETTLEMENT_COLUMNS}, count(*) over () as total_rows from public.marketplace_settlements s
-      where true ${f.status ? sql`and s.status = ${f.status}` : sql``} ${f.channel ? sql`and s.channel = ${f.channel}` : sql``}
-      order by s.period_end desc, s.created_at desc, s.id ${windowSql(f)}`);
-    return { rows: rows.map(toSettlement), totalRows: Number(rows[0]?.total_rows ?? 0), page: f.page, pageSize: f.pageSize };
-  });
+  const { total, ...page } = await searchRows(SETTLEMENT_LIST, requestFromParams(SETTLEMENT_LIST, settlementFiltersSchema.parse(filters)));
+  return { ...page, totalRows: total };
 }
 
 type LineRow = {
@@ -105,13 +129,67 @@ type FreightDbRow = {
   billed_kg: string | null; weight_variance: string | null; bill_reference: string | null; bill_source: FreightRow["billSource"]; billed_at: DbTimestamp | null;
   cod_expected: string; cod_remitted: string | null; cod_status: FreightRow["codRemittanceStatus"]; cod_remitted_at: string | null; dispute_reason: string | null;
   disputed_at: DbTimestamp | null; resolved_at: DbTimestamp | null; resolution: FreightRow["resolution"]; resolution_note: string | null; credit: string | null;
-  updated_at: DbTimestamp; total_rows: string;
+  updated_at: DbTimestamp;
 };
+const FREIGHT_FROM = sql`
+  public.freight_reconciliation fr join public.shipments s on s.id = fr.shipment_id left join public.orders o on o.id = s.order_id`;
+const FREIGHT_SELECT = sql`
+  select fr.id, fr.shipment_id, s.order_id, o.order_number, s.awb, coalesce(s.carrier, s.provider) as carrier, s.sandbox, fr.status,
+    fr.currency::text as currency, fr.expected_amount::text as expected, fr.billed_amount::text as billed, fr.variance::text as variance,
+    fr.quoted_weight_kg::text as quoted_kg, fr.billed_weight_kg::text as billed_kg, fr.weight_variance_kg::text as weight_variance, fr.bill_reference,
+    fr.bill_source, fr.billed_at, fr.cod_expected_amount::text as cod_expected, fr.cod_remitted_amount::text as cod_remitted,
+    fr.cod_remittance_status as cod_status, fr.cod_remitted_at::text as cod_remitted_at, fr.dispute_reason, fr.disputed_at, fr.resolved_at,
+    fr.resolution, fr.resolution_note, fr.credit_amount::text as credit, fr.updated_at
+  from ${FREIGHT_FROM}`;
+const toFreightRow = (r: FreightDbRow): FreightRow => ({
+  id: r.id, shipmentId: r.shipment_id, orderId: r.order_id, orderNumber: r.order_number, awb: r.awb, carrier: r.carrier, sandbox: r.sandbox,
+  status: r.status, currency: r.currency, expectedAmount: r.expected, billedAmount: r.billed, variance: r.variance, quotedWeightKg: r.quoted_kg,
+  billedWeightKg: r.billed_kg, weightVarianceKg: r.weight_variance, billReference: r.bill_reference, billSource: r.bill_source,
+  billedAt: toIso(r.billed_at), codExpectedAmount: r.cod_expected, codRemittedAmount: r.cod_remitted, codRemittanceStatus: r.cod_status,
+  codRemittedAt: r.cod_remitted_at, disputeReason: r.dispute_reason, disputedAt: toIso(r.disputed_at), resolvedAt: toIso(r.resolved_at),
+  resolution: r.resolution, resolutionNote: r.resolution_note, creditAmount: r.credit, updatedAt: toIso(r.updated_at),
+});
+
+export const FREIGHT_LIST = defineList("reconciliation", "freight", {
+  read: (fn) => withOrdersRead("reconciliation.view", (tx, ctx) => fn(tx, ctx.role)),
+  select: () => FREIGHT_SELECT,
+  toDto: (r: FreightDbRow) => toFreightRow(r),
+  binding: {
+    from: FREIGHT_FROM,
+    root: sql`fr`,
+    base: sql`fr.status <> 'void'`,
+    q: (like) => sql`s.awb ilike ${like} or o.order_number ilike ${like} or fr.bill_reference ilike ${like}`,
+    filters: {
+      status: oneOf(sql`fr.status`),
+      cod: oneOf(sql`fr.cod_remittance_status`),
+      overchargedOnly: flagIs(sql`(fr.variance > 0 or fr.weight_variance_kg > 0)`),
+      billedDate: { at: sql`fr.billed_at` },
+    },
+    fields: {
+      awb: sql`s.awb`,
+      orderNumber: sql`o.order_number`,
+      carrier: sql`coalesce(s.carrier, s.provider)`,
+      billReference: sql`fr.bill_reference`,
+      billedAmount: sql`fr.billed_amount`,
+      variance: sql`fr.variance`,
+      billedAt: { at: sql`fr.billed_at` },
+    },
+    groups: {
+      status: { key: sql`fr.status` },
+      cod: { key: sql`fr.cod_remittance_status` },
+      carrier: { key: textKey(sql`coalesce(s.carrier, s.provider)`), label: sql`btrim(coalesce(s.carrier, s.provider))` },
+      currency: { key: sql`fr.currency`, label: sql`fr.currency::text` },
+      billedDate: { at: sql`fr.billed_at` },
+    },
+    sorts: { updatedAt: sql`fr.updated_at`, awb: sql`s.awb`, billedAmount: sql`fr.billed_amount`, variance: sql`fr.variance` },
+    tie: sql`fr.id`,
+    money: { amount: sql`coalesce(fr.billed_amount, 0)`, currency: sql`fr.currency` },
+  },
+});
 
 export async function getFreightReport(filters: FilterInput<typeof freightFiltersSchema> = {}): Promise<FreightReport> {
   const f = freightFiltersSchema.parse(filters);
-  const like = f.q ? `%${f.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
-  return withOrdersRead("reconciliation.view", async (tx) => {
+  return FREIGHT_LIST.read(async (tx, role) => {
     const counts = await tx.execute<{ open: number; disputed: number }>(sql`
       select count(*) filter (where status = 'open')::int as open, count(*) filter (where status = 'disputed')::int as disputed from public.freight_reconciliation`);
     const sums = await tx.execute<{ currency: string; expected: string; billed: string; overcharged: string; credited: string; cod: string }>(sql`
@@ -120,19 +198,7 @@ export async function getFreightReport(filters: FilterInput<typeof freightFilter
         coalesce(sum(fr.credit_amount), 0)::text as credited,
         coalesce(sum(greatest(fr.cod_expected_amount - coalesce(fr.cod_remitted_amount, 0), 0)), 0)::text as cod
       from public.freight_reconciliation fr where fr.status <> 'void' and fr.currency is not null group by fr.currency order by fr.currency`);
-    const rows = await tx.execute<FreightDbRow>(sql`
-      select fr.id, fr.shipment_id, s.order_id, o.order_number, s.awb, coalesce(s.carrier, s.provider) as carrier, s.sandbox, fr.status,
-        fr.currency::text as currency, fr.expected_amount::text as expected, fr.billed_amount::text as billed, fr.variance::text as variance,
-        fr.quoted_weight_kg::text as quoted_kg, fr.billed_weight_kg::text as billed_kg, fr.weight_variance_kg::text as weight_variance, fr.bill_reference,
-        fr.bill_source, fr.billed_at, fr.cod_expected_amount::text as cod_expected, fr.cod_remitted_amount::text as cod_remitted,
-        fr.cod_remittance_status as cod_status, fr.cod_remitted_at::text as cod_remitted_at, fr.dispute_reason, fr.disputed_at, fr.resolved_at,
-        fr.resolution, fr.resolution_note, fr.credit_amount::text as credit, fr.updated_at, count(*) over () as total_rows
-      from public.freight_reconciliation fr join public.shipments s on s.id = fr.shipment_id left join public.orders o on o.id = s.order_id
-      where fr.status <> 'void'
-        ${f.status ? sql`and fr.status = ${f.status}` : sql``} ${f.cod ? sql`and fr.cod_remittance_status = ${f.cod}` : sql``}
-        ${f.overchargedOnly ? sql`and (fr.variance > 0 or fr.weight_variance_kg > 0)` : sql``}
-        ${like ? sql`and (s.awb ilike ${like} or o.order_number ilike ${like} or fr.bill_reference ilike ${like})` : sql``}
-      order by fr.updated_at desc, fr.id ${windowSql(f)}`);
+    const page = await searchRowsIn(tx, FREIGHT_LIST, requestFromParams(FREIGHT_LIST, f), role);
     return {
       summary: {
         open: counts[0]?.open ?? 0,
@@ -141,19 +207,7 @@ export async function getFreightReport(filters: FilterInput<typeof freightFilter
           currency: r.currency, expected: r.expected, billed: r.billed, overcharged: r.overcharged, credited: r.credited, codOutstanding: r.cod,
         })),
       },
-      page: {
-        totalRows: Number(rows[0]?.total_rows ?? 0),
-        page: f.page,
-        pageSize: f.pageSize,
-        rows: rows.map((r): FreightRow => ({
-          id: r.id, shipmentId: r.shipment_id, orderId: r.order_id, orderNumber: r.order_number, awb: r.awb, carrier: r.carrier, sandbox: r.sandbox,
-          status: r.status, currency: r.currency, expectedAmount: r.expected, billedAmount: r.billed, variance: r.variance, quotedWeightKg: r.quoted_kg,
-          billedWeightKg: r.billed_kg, weightVarianceKg: r.weight_variance, billReference: r.bill_reference, billSource: r.bill_source,
-          billedAt: toIso(r.billed_at), codExpectedAmount: r.cod_expected, codRemittedAmount: r.cod_remitted, codRemittanceStatus: r.cod_status,
-          codRemittedAt: r.cod_remitted_at, disputeReason: r.dispute_reason, disputedAt: toIso(r.disputed_at), resolvedAt: toIso(r.resolved_at),
-          resolution: r.resolution, resolutionNote: r.resolution_note, creditAmount: r.credit, updatedAt: toIso(r.updated_at),
-        })),
-      },
+      page: { totalRows: page.total, page: page.page, pageSize: page.pageSize, rows: page.rows },
     };
   });
 }

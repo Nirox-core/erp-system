@@ -5,10 +5,12 @@ import { logAction } from "@/lib/audit/log-action";
 import { withSessionTenant } from "@/lib/db/pool";
 import { loadCreditNoteLines, loadZipCandidates, loadTenantTimeZone, loadUpiPayee } from "@/lib/documents/queries";
 import { creditNoteDocument, documentFileName, invoiceDocument, renderA4, type DocumentModel } from "@/lib/documents/render";
-import { binaryResponse, guardRoute, textResponse } from "@/lib/documents/route-helpers";
+import { binaryResponse, guardRoute, NO_STORE, textResponse } from "@/lib/documents/route-helpers";
 import { buildZip, type ZipEntry } from "@/lib/exports/zip";
-import { listCreditNotes, loadInvoiceDetail } from "@/lib/orders/queries";
+import { invoiceExportFilter, listCreditNotes, loadInvoiceDetail } from "@/lib/orders/queries";
 import { PDF_ZIP_MAX, pdfZipSchema } from "@/lib/orders/schemas";
+import { searchFailureResponse } from "@/lib/search/errors";
+import { rawParams } from "@/lib/search/state";
 import { downloadMarketplaceDocument } from "@/lib/supabase/storage";
 
 export const dynamic = "force-dynamic";
@@ -23,13 +25,17 @@ export const maxDuration = 60;
 export async function GET(request: Request): Promise<Response> {
   const guard = await guardRoute("invoices.export", "invoices.export.pdf_zip");
   if (!guard.ok) return guard.response;
-  const parsed = pdfZipSchema.safeParse(Object.fromEntries(new URL(request.url).searchParams));
+  const { searchParams } = new URL(request.url);
+  // The list may name both sources, which is all of them here.
+  const source = searchParams.getAll("source").join(",") || undefined;
+  const parsed = pdfZipSchema.safeParse({ ...Object.fromEntries(searchParams), source: source?.includes(",") ? "all" : source });
   if (!parsed.success) return textResponse(400, "Invalid export parameters");
   const v = parsed.data;
   const { session } = guard;
 
-  const plan = await withSessionTenant(session, async (tx) => {
-    const candidates = await loadZipCandidates(tx, v.from, v.to, v.source, PDF_ZIP_MAX);
+  const readPlan = () => withSessionTenant(session, async (tx) => {
+    const filter = await invoiceExportFilter(tx, session.role, rawParams(searchParams), ["issuedDate", "source"]);
+    const candidates = await loadZipCandidates(tx, v.from, v.to, v.source, PDF_ZIP_MAX, filter?.where);
     if (candidates.length > PDF_ZIP_MAX) return null;
     const timeZone = await loadTenantTimeZone(tx);
     const payee = await loadUpiPayee(tx);
@@ -48,8 +54,16 @@ export async function GET(request: Request): Promise<Response> {
         if (data && inv && note) documents.push({ kind: "render", model: creditNoteDocument(inv, note, data.lines, timeZone), modified });
       }
     }
-    return { documents, candidates: candidates.length };
+    return { documents, candidates: candidates.length, filters: filter?.audit };
   });
+  let plan: Awaited<ReturnType<typeof readPlan>>;
+  try {
+    plan = await readPlan();
+  } catch (err) {
+    const refused = searchFailureResponse(err, NO_STORE);
+    if (refused) return refused;
+    throw err;
+  }
   if (!plan) return tooLarge();
 
   // No connection is held from here on: Storage downloads and PDF rendering can take many seconds.
@@ -87,7 +101,7 @@ export async function GET(request: Request): Promise<Response> {
       entityType: "invoice",
       summary: `Exported ${exported} PDFs ${v.from}..${v.to}`,
       status: "success",
-      metadata: { from: v.from, to: v.to, source: v.source, documents: plan.candidates, missing: missing.length },
+      metadata: { from: v.from, to: v.to, source: v.source, documents: plan.candidates, missing: missing.length, ...(plan.filters ? { filters: plan.filters } : {}) },
     })
   );
   return binaryResponse(zip, "application/zip", `documents-${v.from}-${v.to}.zip`, "attachment", {

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { sql, type SQL } from "drizzle-orm";
-import type { z } from "zod";
+import { z } from "zod";
 
 import { resolveActor } from "@/lib/audit/actor";
 import { csvCell } from "@/lib/audit/csv";
@@ -10,6 +10,9 @@ import { AUDIT_ACTIONS } from "@/lib/audit/actions";
 import { can, type Permission } from "@/lib/auth/rbac";
 import { NoTenantSessionError, withTenant, type DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
+import { anyOf, flagIs, oneOf, oneOfIds, oneOfTexts, textKey } from "@/lib/search/compile";
+import { defineList, requestFromParams, searchCondition, searchForAudit, searchRows, searchRowsIn } from "@/lib/search/engine";
+import { searchFromParams } from "@/lib/search/state";
 import { signProductImageUrls } from "@/lib/supabase/storage";
 import { isMembershipRole, type MembershipRole } from "@/types";
 
@@ -38,16 +41,12 @@ import {
 import {
   alertListFiltersSchema,
   ledgerFiltersSchema,
-  productListFiltersSchema,
+  PRODUCT_PURPOSES,
   productMovementsSchema,
-  stockLevelFiltersSchema,
   transferListFiltersSchema,
   type AlertListFilters,
   type ItemKind,
-  type LedgerFilters,
-  type ProductListFilters,
   type ProductPurpose,
-  type StockLevelFilters,
   type TransferListFilters,
 } from "./schemas";
 import { LISTING_SUMMARY_SQL, listedOnSql, stockAttentionSql } from "@/lib/marketplace/store-queries";
@@ -182,80 +181,118 @@ const PURPOSE_WHERE: Record<ProductPurpose, SQL> = {
   publish: sql`p.item_kind = 'goods'`,
 };
 
-function productWhere(f: ProductListFilters): SQL {
-  const parts: SQL[] = [sql`p.deleted_at is null`];
-  if (f.q) {
-    parts.push(sql`(
-      strpos(lower(p.sku), lower(${f.q})) > 0
-      or strpos(lower(p.name), lower(${f.q})) > 0
-      or p.barcode = ${f.q}
-    )`);
-  }
-  if (f.category) parts.push(sql`lower(p.category) = lower(${f.category})`);
-  if (f.brand) parts.push(sql`lower(p.brand) = lower(${f.brand})`);
-  const hasChildren = sql`exists (
-    select 1 from public.products c
-    where c.tenant_id = p.tenant_id and c.variant_of = p.id and c.deleted_at is null)`;
-  if (f.section) parts.push(f.section === "products" ? sql`p.is_bundle` : sql`not p.is_bundle`);
-  // Products carry item_kind 'goods' too; a type names items only.
-  if (f.itemKind) parts.push(sql`not p.is_bundle and p.item_kind = ${f.itemKind}`);
-  if (f.purpose) parts.push(PURPOSE_WHERE[f.purpose]);
-  if (f.kind === "bundle") parts.push(sql`p.is_bundle`);
-  if (f.kind === "variant") parts.push(sql`p.variant_of is not null`);
-  if (f.kind === "parent") parts.push(hasChildren);
-  if (f.kind === "simple") parts.push(sql`not p.is_bundle and p.variant_of is null and not ${hasChildren}`);
-  if (f.tax === "none") parts.push(sql`p.tax_code is null`);
-  else if (f.tax === "unknown") parts.push(UNKNOWN_TAX_CODE);
-  else if (f.tax) parts.push(sql`lower(btrim(p.tax_code)) = ${normalizeTaxCode(f.tax.slice("code:".length))}`);
-  // A store alone means "listed there".
-  const listing = f.listing ?? (f.store && !f.stockAttention ? "listed" : null);
-  if (listing === "listed") parts.push(listedOnSql(f.store ?? null));
-  if (listing === "unlisted") parts.push(sql`not ${listedOnSql(f.store ?? null)}`);
-  // Boxes, tape and services are never listed, so they are not "missing" anywhere.
-  if (listing === "nowhere") parts.push(sql`p.item_kind = 'goods' and not ${listedOnSql(null)}`);
-  if (f.stockAttention) parts.push(stockAttentionSql(f.store ?? null));
-  if (f.lowStockOnly) {
-    parts.push(sql`exists (
-      select 1 from public.stock_alerts a
-      where a.tenant_id = p.tenant_id and a.product_id = p.id and a.status = 'open')`);
-  }
-  return sql.join(parts, sql` and `);
-}
-
-const PRODUCT_ORDER: Record<ProductListFilters["sort"], SQL> = {
-  sku: sql`p.sku`,
-  name: sql`lower(p.name)`,
-  updatedAt: sql`p.updated_at`,
-  available: AVAILABLE_EXPR,
+const HAS_CHILDREN = sql`exists (
+  select 1 from public.products c
+  where c.tenant_id = p.tenant_id and c.variant_of = p.id and c.deleted_at is null)`;
+const PRODUCT_KIND: Record<string, SQL> = {
+  bundle: sql`p.is_bundle`,
+  variant: sql`p.variant_of is not null`,
+  parent: HAS_CHILDREN,
+  simple: sql`(not p.is_bundle and p.variant_of is null and not ${HAS_CHILDREN})`,
 };
+const nameOrSku = (term: string) => sql`strpos(lower(p.sku), lower(${term})) > 0 or strpos(lower(p.name), lower(${term})) > 0 or p.barcode = ${term}`;
 
-function productOrder(f: ProductListFilters): SQL {
-  const dir = f.dir === "desc" ? sql`desc` : sql`asc`;
-  return sql`order by ${PRODUCT_ORDER[f.sort]} ${dir}, p.sku asc`;
+/** Costs of the whole catalog at once: app.product_costs() per row is slow. Answers nothing to a role without catalog.view_cost. */
+const costField = (column: SQL) => ({ where: (test: (value: SQL) => SQL) => sql`p.id in (select pc.product_id from app.product_costs(null) pc where ${test(column)})` });
+
+/** Every `store` with every `listing`: "not listed" with two stores finds what is missing on either. */
+function listingSql(listing: readonly string[], stores: readonly string[]): SQL {
+  const at = stores.length ? stores : [null];
+  return anyOf(
+    listing.flatMap((l) => {
+      // Boxes, tape and services are never listed, so they are not "missing" anywhere.
+      if (l === "nowhere") return [sql`(p.item_kind = 'goods' and not ${listedOnSql(null)})`];
+      return at.map((store) => (l === "listed" ? sql`${listedOnSql(store)}` : sql`not ${listedOnSql(store)}`));
+    })
+  );
 }
 
-/** Paginated catalog list for TanStack Table (server-side filter / sort / page). */
-export async function listProducts(input: Partial<Record<keyof ProductListFilters, unknown>> = {}): Promise<ProductListResult> {
-  const f = productListFiltersSchema.parse(input);
-  return withCatalogRead("catalog.view", async (tx, ctx) => {
-    const where = productWhere(f);
-    const rows = await tx.execute<ProductRow>(sql`
-      ${productSelect(ctx.costVisible)}
-      where ${where}
-      ${productOrder(f)}
-      limit ${f.pageSize} offset ${(f.page - 1) * f.pageSize}
-    `);
-    const total = await tx.execute<{ n: number }>(sql`
-      select count(*)::int as n from public.products p where ${where}
-    `);
-    return {
-      rows: rows.map((r) => toProductDTO(r, ctx.costVisible)),
-      total: total[0]?.n ?? 0,
-      page: f.page,
-      pageSize: f.pageSize,
-      meta: await loadMeta(tx, ctx.costVisible),
-    };
+/** Items, Products, or both (pickers and older links). One definition for list, groups, saved searches and CSV. */
+/** AVAILABLE_EXPR without the joins of productSelect. */
+const AVAILABLE_NOW = sql`(case when p.is_bundle then app.bundle_available_qty(p.tenant_id, p.id, null)
+  else (select coalesce(sum(b.available - ${EXPIRED_AT_B}), 0) from public.stock_balances b where b.tenant_id = p.tenant_id and b.product_id = p.id) end)`;
+
+const productList = (listKey: "catalog_items" | "catalog_products", scope: SQL) =>
+  defineList(listKey, "main", {
+    read: (fn) => withCatalogRead("catalog.view", (tx, ctx) => fn(tx, ctx.role)),
+    select: (role) => productSelect(can(role, "catalog.view_cost")),
+    toDto: (r: ProductRow, role) => toProductDTO(r, can(role, "catalog.view_cost")),
+    binding: {
+      from: sql`public.products p`,
+      root: sql`p`,
+      base: sql`p.deleted_at is null and ${scope}`,
+      q: (_like, term) => nameOrSku(term),
+      filters: {
+        // Products carry item_kind 'goods' too; a type names items only.
+        itemKind: (values) => sql`not p.is_bundle and ${oneOf(sql`p.item_kind`)(values, {})}`,
+        kind: (values) => anyOf(values.map((v) => PRODUCT_KIND[v]!)),
+        lowStockOnly: flagIs(sql`exists (
+          select 1 from public.stock_alerts a
+          where a.tenant_id = p.tenant_id and a.product_id = p.id and a.status = 'open')`),
+        listing: (values, all) => listingSql(values, all.store ?? []),
+        stockAttention: (_values, all) => anyOf((all.store ?? [null]).map((store) => stockAttentionSql(store))),
+        tax: (values) =>
+          anyOf(
+            values.map((v) =>
+              v === "none" ? sql`p.tax_code is null` : v === "unknown" ? sql`(${UNKNOWN_TAX_CODE})` : sql`lower(btrim(p.tax_code)) = ${normalizeTaxCode(v.slice("code:".length))}`
+            )
+          ),
+        category: oneOfTexts(sql`p.category`),
+        brand: oneOfTexts(sql`p.brand`),
+        // A store narrows the two filters above; alone it means "listed there".
+        store: (values, all) => (all.listing || all.stockAttention ? sql`true` : listingSql(["listed"], values)),
+      },
+      fields: {
+        sku: sql`p.sku`,
+        name: sql`p.name`,
+        barcode: sql`p.barcode`,
+        hsnSac: sql`p.hsn_sac`,
+        taxCode: sql`p.tax_code`,
+        category: sql`p.category`,
+        brand: sql`p.brand`,
+        sellingPrice: sql`p.selling_price`,
+        mrp: sql`p.mrp`,
+        available: AVAILABLE_NOW,
+        reorderPoint: sql`p.reorder_point`,
+        createdAt: { at: sql`p.created_at` },
+        updatedAt: { at: sql`p.updated_at` },
+        costPrice: costField(sql`pc.cost_price`),
+        purchaseCost: costField(sql`pc.purchase_cost`),
+        extraCost: costField(sql`pc.extra_cost`),
+        marginPct: costField(sql`(case when p.selling_price > 0 then round((p.selling_price - pc.cost_price) / p.selling_price * 100, 2) end)`),
+      },
+      groups: {
+        category: { key: textKey(sql`p.category`), label: sql`btrim(p.category)` },
+        brand: { key: textKey(sql`p.brand`), label: sql`btrim(p.brand)` },
+        // `product`, or the item type.
+        type: { key: sql`case when p.is_bundle then 'product' else p.item_kind end` },
+        taxCode: { key: textKey(sql`p.tax_code`), label: sql`btrim(p.tax_code)` },
+      },
+      sorts: { sku: sql`p.sku`, name: sql`lower(p.name)`, updatedAt: sql`p.updated_at`, available: AVAILABLE_NOW, sellingPrice: sql`p.selling_price` },
+      tie: sql`p.sku, p.id`,
+    },
   });
+
+export const CATALOG_ITEM_LIST = productList("catalog_items", sql`not p.is_bundle`);
+export const CATALOG_PRODUCT_LIST = productList("catalog_products", sql`p.is_bundle`);
+
+const productScopeSchema = z.object({ section: z.enum(["items", "products"]).optional(), purpose: z.enum(PRODUCT_PURPOSES).optional() });
+
+/** `section` and `purpose` choose which products are looked at; they are not filters of the search panel. */
+function productListFor(input: object) {
+  const { section, purpose } = productScopeSchema.parse(input);
+  if (!purpose && section) return section === "products" ? CATALOG_PRODUCT_LIST : CATALOG_ITEM_LIST;
+  const scope = [...(section ? [section === "products" ? sql`p.is_bundle` : sql`not p.is_bundle`] : []), ...(purpose ? [PURPOSE_WHERE[purpose]] : [])];
+  return productList(section === "products" ? "catalog_products" : "catalog_items", scope.length ? sql.join(scope, sql` and `) : sql`true`);
+}
+
+/** Paginated catalog list for TanStack Table (server-side filter / sort / page). Filters are named like the URL parameters. */
+export async function listProducts(input: object = {}): Promise<ProductListResult> {
+  const source = productListFor(input);
+  return withCatalogRead("catalog.view", async (tx, ctx) => ({
+    ...(await searchRowsIn(tx, source, requestFromParams(source, input), ctx.role)),
+    meta: await loadMeta(tx, ctx.costVisible),
+  }));
 }
 
 /** Scanner / quick lookup by exact barcode or SKU (live products only), among those the purpose allows. */
@@ -540,18 +577,6 @@ export async function listTaxProfileOptions(): Promise<
 // ---------------------------------------------------------------------------
 // Inventory reads
 // ---------------------------------------------------------------------------
-function stockLevelWhere(f: StockLevelFilters): SQL {
-  const parts: SQL[] = [sql`p.deleted_at is null`, sql`p.track_inventory`];
-  if (f.warehouseId) parts.push(sql`w.id = ${f.warehouseId}`);
-  if (f.q) {
-    parts.push(sql`(strpos(lower(p.sku), lower(${f.q})) > 0 or strpos(lower(p.name), lower(${f.q})) > 0
-                    or p.barcode = ${f.q})`);
-  }
-  if (f.lowStockOnly) parts.push(sql`a.id is not null`);
-  return sql.join(parts, sql` and `);
-}
-
-/** Per-warehouse x SKU availability grid. Readable by every role (no cost fields). */
 /**
  * Available quantity per product at one location (POS / order / quote pickers). Simple SKUs read
  * stock_balances less expired batches; bundles are virtual (app.bundle_available_by_warehouse) and never get balance rows.
@@ -576,115 +601,173 @@ export async function listAvailabilityAt(warehouseId: string, productIds: string
   });
 }
 
-export async function listStockLevels(
-  input: Partial<Record<keyof StockLevelFilters, unknown>> = {}
-): Promise<StockLevelListResult> {
-  const f = stockLevelFiltersSchema.parse(input);
-  return withCatalogRead("inventory.view", async (tx) => {
-    const where = stockLevelWhere(f);
-    const rows = await tx.execute<StockLevelRow>(sql`
-      select ${STOCK_LEVEL_COLUMNS}
-      from public.stock_balances b
-      join public.warehouses w on w.tenant_id = b.tenant_id and w.id = b.warehouse_id
-      join public.products p on p.tenant_id = b.tenant_id and p.id = b.product_id
-      ${STOCK_LEVEL_JOINS}
-      where ${where}
-      order by w.code, p.sku
-      limit ${f.pageSize} offset ${(f.page - 1) * f.pageSize}
-    `);
-    const total = await tx.execute<{ n: number }>(sql`
-      select count(*)::int as n
-      from public.stock_balances b
-      join public.warehouses w on w.tenant_id = b.tenant_id and w.id = b.warehouse_id
-      join public.products p on p.tenant_id = b.tenant_id and p.id = b.product_id
-      left join public.stock_alerts a
-        on a.tenant_id = b.tenant_id and a.warehouse_id = w.id and a.product_id = p.id and a.status = 'open'
-      where ${where}
-    `);
-    return { rows: rows.map(toStockLevel), total: total[0]?.n ?? 0, page: f.page, pageSize: f.pageSize };
-  });
+/** Per-warehouse x SKU availability grid. Readable by every role (no cost fields). */
+const STOCK_AVAILABLE = sql`(coalesce(b.available, 0) - ${EXPIRED_AT_B})`;
+const STOCK_FROM = sql`
+  public.stock_balances b
+  join public.warehouses w on w.tenant_id = b.tenant_id and w.id = b.warehouse_id
+  join public.products p on p.tenant_id = b.tenant_id and p.id = b.product_id
+  left join public.stock_alerts a
+    on a.tenant_id = b.tenant_id and a.warehouse_id = w.id and a.product_id = p.id and a.status = 'open'`;
+
+export const INVENTORY_LIST = defineList("inventory", "main", {
+  read: (fn) => withCatalogRead("inventory.view", (tx, ctx) => fn(tx, ctx.role)),
+  select: () => sql`
+    select ${STOCK_LEVEL_COLUMNS}
+    from public.stock_balances b
+    join public.warehouses w on w.tenant_id = b.tenant_id and w.id = b.warehouse_id
+    join public.products p on p.tenant_id = b.tenant_id and p.id = b.product_id
+    ${STOCK_LEVEL_JOINS}`,
+  toDto: (r: StockLevelRow) => toStockLevel(r),
+  binding: {
+    from: STOCK_FROM,
+    root: sql`b`,
+    key: ["warehouse_id", "product_id"],
+    base: sql`p.deleted_at is null and p.track_inventory`,
+    q: (_like, term) => nameOrSku(term),
+    filters: { warehouseId: oneOfIds(sql`w.id`), lowStockOnly: flagIs(sql`a.id is not null`), category: oneOfTexts(sql`p.category`), brand: oneOfTexts(sql`p.brand`) },
+    fields: {
+      sku: sql`p.sku`,
+      name: sql`p.name`,
+      available: STOCK_AVAILABLE,
+      reserved: sql`b.reserved`,
+      damaged: sql`b.damaged`,
+      inTransit: sql`b.in_transit`,
+      expired: EXPIRED_AT_B,
+      lastMovementAt: { at: sql`b.last_movement_at` },
+    },
+    groups: {
+      warehouse: { key: sql`w.id`, label: sql`w.name` },
+      category: { key: textKey(sql`p.category`), label: sql`btrim(p.category)` },
+      brand: { key: textKey(sql`p.brand`), label: sql`btrim(p.brand)` },
+      alert: { key: sql`a.alert_type` },
+    },
+    sorts: { warehouse: sql`w.code`, sku: sql`p.sku`, name: sql`lower(p.name)`, available: STOCK_AVAILABLE },
+    tie: sql`p.sku, w.code, p.id`,
+  },
+});
+
+export function listStockLevels(input: object = {}): Promise<StockLevelListResult> {
+  return searchRows(INVENTORY_LIST, requestFromParams(INVENTORY_LIST, { pageSize: 50, ...withoutUndefined(input) }, { maxPageSize: 200 }));
 }
 
-/** Ledger history (stock roles only; RLS also hides it from sales_rep / viewer). Keyset by seq. */
-export async function listLedgerEntries(
-  input: Partial<Record<keyof LedgerFilters, unknown>> = {}
-): Promise<LedgerEntryDTO[]> {
-  const f = ledgerFiltersSchema.parse(input);
-  return withCatalogRead("inventory.ledger", async (tx) => {
-    const parts: SQL[] = [sql`true`];
-    if (f.productId) parts.push(sql`sl.product_id = ${f.productId}`);
-    if (f.warehouseId) parts.push(sql`sl.warehouse_id = ${f.warehouseId}`);
-    if (f.transferId) parts.push(sql`sl.transfer_id = ${f.transferId}`);
-    if (f.movementType) parts.push(sql`sl.movement_type = ${f.movementType}`);
-    if (f.beforeSeq) parts.push(sql`sl.seq < ${f.beforeSeq}::bigint`);
-    const rows = await tx.execute<{
-      id: string;
-      seq: string;
-      created_at: DbTimestamp;
-      warehouse_id: string;
-      warehouse_code: string;
-      product_id: string;
-      sku: string;
-      product_deleted: boolean;
-      track_expiry: boolean;
-      bucket: LedgerEntryDTO["bucket"];
-      quantity_delta: string;
-      balance_after: string;
-      movement_type: LedgerEntryDTO["movementType"];
-      reason: string | null;
-      notes: string | null;
-      reference_type: string | null;
-      reference_id: string | null;
-      channel: string | null;
-      actor_user_id: string | null;
-      actor_name: string | null;
-      movement_group_id: string | null;
-      transfer_id: string | null;
-      batch_id: string | null;
-      batch_number: string | null;
-      expiry_date: string | null;
-    }>(sql`
-      select sl.id, sl.seq::text as seq, sl.created_at, sl.warehouse_id, w.code as warehouse_code,
-             sl.product_id, p.sku, p.deleted_at is not null as product_deleted, p.track_expiry, sl.bucket, sl.quantity_delta::text as quantity_delta,
-             sl.balance_after::text as balance_after, sl.movement_type, sl.reason, sl.notes,
-             sl.reference_type, sl.reference_id, sl.channel, sl.actor_user_id,
-             case when app.current_role() = 'warehouse_staff' then u.full_name
-                  else coalesce(u.full_name, u.email) end as actor_name, sl.movement_group_id, sl.transfer_id,
-             sl.batch_id, sb.batch_number, sb.expiry_date::text as expiry_date
-      from public.stock_ledger sl
-      join public.warehouses w on w.tenant_id = sl.tenant_id and w.id = sl.warehouse_id
-      join public.products p on p.tenant_id = sl.tenant_id and p.id = sl.product_id
-      left join public.stock_batches sb on sb.tenant_id = sl.tenant_id and sb.id = sl.batch_id
-      left join public.users u on u.id = sl.actor_user_id and u.deleted_at is null
-      where ${sql.join(parts, sql` and `)}
-      order by sl.seq desc
-      limit ${f.limit}
-    `);
-    return rows.map((r) => ({
-      id: r.id,
-      seq: r.seq,
-      createdAt: toIso(r.created_at),
-      warehouseId: r.warehouse_id,
-      warehouseCode: r.warehouse_code,
-      productId: r.product_id,
-      sku: r.sku,
-      productDeleted: r.product_deleted,
-      bucket: r.bucket,
-      quantityDelta: r.quantity_delta,
-      balanceAfter: r.balance_after,
-      movementType: r.movement_type,
-      reason: r.reason,
-      notes: r.notes,
-      referenceType: r.reference_type,
-      referenceId: r.reference_id,
-      channel: r.channel,
-      actorUserId: r.actor_user_id,
-      actorName: r.actor_name,
-      operationId: r.movement_group_id,
-      transferId: r.transfer_id,
-      trackExpiry: r.track_expiry,
-      batch: r.batch_id && r.batch_number && r.expiry_date ? { id: r.batch_id, batchNumber: r.batch_number, expiryDate: r.expiry_date } : null,
-    }));
+const withoutUndefined = (input: object): object => Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
+
+type LedgerRow = {
+  id: string;
+  seq: string;
+  created_at: DbTimestamp;
+  warehouse_id: string;
+  warehouse_code: string;
+  product_id: string;
+  sku: string;
+  product_deleted: boolean;
+  track_expiry: boolean;
+  bucket: LedgerEntryDTO["bucket"];
+  quantity_delta: string;
+  balance_after: string;
+  movement_type: LedgerEntryDTO["movementType"];
+  reason: string | null;
+  notes: string | null;
+  reference_type: string | null;
+  reference_id: string | null;
+  channel: string | null;
+  actor_user_id: string | null;
+  actor_name: string | null;
+  movement_group_id: string | null;
+  transfer_id: string | null;
+  batch_id: string | null;
+  batch_number: string | null;
+  expiry_date: string | null;
+};
+
+const LEDGER_FROM = sql`
+  public.stock_ledger sl
+  join public.warehouses w on w.tenant_id = sl.tenant_id and w.id = sl.warehouse_id
+  join public.products p on p.tenant_id = sl.tenant_id and p.id = sl.product_id`;
+const LEDGER_SELECT = sql`
+  select sl.id, sl.seq::text as seq, sl.created_at, sl.warehouse_id, w.code as warehouse_code,
+         sl.product_id, p.sku, p.deleted_at is not null as product_deleted, p.track_expiry, sl.bucket, sl.quantity_delta::text as quantity_delta,
+         sl.balance_after::text as balance_after, sl.movement_type, sl.reason, sl.notes,
+         sl.reference_type, sl.reference_id, sl.channel, sl.actor_user_id,
+         case when app.current_role() = 'warehouse_staff' then u.full_name
+              else coalesce(u.full_name, u.email) end as actor_name, sl.movement_group_id, sl.transfer_id,
+         sl.batch_id, sb.batch_number, sb.expiry_date::text as expiry_date
+  from public.stock_ledger sl
+  join public.warehouses w on w.tenant_id = sl.tenant_id and w.id = sl.warehouse_id
+  join public.products p on p.tenant_id = sl.tenant_id and p.id = sl.product_id
+  left join public.stock_batches sb on sb.tenant_id = sl.tenant_id and sb.id = sl.batch_id
+  left join public.users u on u.id = sl.actor_user_id and u.deleted_at is null`;
+/** Warehouse staff never see a colleague's e-mail address. */
+const ACTOR_NAME = sql`case when app.current_role() = 'warehouse_staff' then u.full_name else coalesce(u.full_name, u.email) end`;
+
+const toLedgerEntry = (r: LedgerRow): LedgerEntryDTO => ({
+  id: r.id,
+  seq: r.seq,
+  createdAt: toIso(r.created_at),
+  warehouseId: r.warehouse_id,
+  warehouseCode: r.warehouse_code,
+  productId: r.product_id,
+  sku: r.sku,
+  productDeleted: r.product_deleted,
+  bucket: r.bucket,
+  quantityDelta: r.quantity_delta,
+  balanceAfter: r.balance_after,
+  movementType: r.movement_type,
+  reason: r.reason,
+  notes: r.notes,
+  referenceType: r.reference_type,
+  referenceId: r.reference_id,
+  channel: r.channel,
+  actorUserId: r.actor_user_id,
+  actorName: r.actor_name,
+  operationId: r.movement_group_id,
+  transferId: r.transfer_id,
+  trackExpiry: r.track_expiry,
+  batch: r.batch_id && r.batch_number && r.expiry_date ? { id: r.batch_id, batchNumber: r.batch_number, expiryDate: r.expiry_date } : null,
+});
+
+/** Stock roles only; RLS hides the ledger from sales_rep and viewer as well. */
+export const LEDGER_LIST = defineList("ledger", "main", {
+  read: (fn) => withCatalogRead("inventory.ledger", (tx, ctx) => fn(tx, ctx.role)),
+  select: () => LEDGER_SELECT,
+  toDto: (r: LedgerRow) => toLedgerEntry(r),
+  binding: {
+    from: LEDGER_FROM,
+    root: sql`sl`,
+    base: sql`true`,
+    q: (_like, term) => nameOrSku(term),
+    filters: {
+      movementType: oneOf(sql`sl.movement_type`),
+      bucket: oneOf(sql`sl.bucket::text`),
+      warehouseId: oneOfIds(sql`sl.warehouse_id`),
+      productId: oneOfIds(sql`sl.product_id`),
+      transferId: oneOfIds(sql`sl.transfer_id`),
+      createdDate: { at: sql`sl.created_at` },
+    },
+    fields: { sku: sql`p.sku`, name: sql`p.name`, reason: sql`sl.reason`, quantity: sql`sl.quantity_delta`, createdAt: { at: sql`sl.created_at` } },
+    groups: {
+      movementType: { key: sql`sl.movement_type` },
+      bucket: { key: sql`sl.bucket` },
+      warehouse: { key: sql`sl.warehouse_id`, label: sql`w.name` },
+      product: { key: sql`sl.product_id`, label: sql`p.sku` },
+      user: { key: sql`sl.actor_user_id`, lookup: (key) => sql`(select ${ACTOR_NAME} from public.users u where u.id = ${key}::uuid and u.deleted_at is null)` },
+      createdDate: { at: sql`sl.created_at` },
+    },
+    sorts: { createdAt: sql`sl.seq` },
+    tie: sql`sl.id`,
+  },
+});
+
+/** Ledger history, newest first. Keyset by seq: `beforeSeq` is the last row of the previous page. */
+export async function listLedgerEntries(input: object = {}): Promise<LedgerEntryDTO[]> {
+  const { beforeSeq, limit } = ledgerFiltersSchema.pick({ beforeSeq: true, limit: true }).parse(input);
+  return LEDGER_LIST.read(async (tx, role) => {
+    const { where } = await searchCondition(tx, LEDGER_LIST, searchFromParams("ledger", "main", input), role);
+    const rows = await tx.execute<LedgerRow>(sql`
+      ${LEDGER_SELECT} where ${where} ${beforeSeq ? sql`and sl.seq < ${beforeSeq}::bigint` : sql``}
+      order by sl.seq desc limit ${limit}`);
+    return rows.map(toLedgerEntry);
   });
 }
 
@@ -915,17 +998,16 @@ function textCell(value: string | null): string {
 
 export type CsvExport = { csv: string; rowCount: number; truncated: boolean };
 
-export async function exportProductsCsv(
-  input: Partial<Record<keyof ProductListFilters, unknown>> = {}
-): Promise<CsvExport> {
-  const f = productListFiltersSchema.parse({ ...input, page: 1, pageSize: 1 });
+export async function exportProductsCsv(input: object = {}): Promise<CsvExport> {
+  const source = productListFor(input);
   return withCatalogRead("catalog.export", async (tx, ctx) => {
+    const { state, where } = await searchCondition(tx, source, searchFromParams(source.listKey, source.view, input), ctx.role);
     const rows = await tx.execute<
       ProductRow & { parent_sku: string | null; listed_on: string | null; website_quantities: string | null; stock_attention: boolean | null }
     >(sql`
       select q.*, parent.sku as parent_sku, st.listed_on, st.website_quantities, st.stock_attention from (
         ${productSelect(ctx.costVisible)}
-        where ${productWhere(f)}
+        where ${where}
         order by p.sku
         limit ${CATALOG_EXPORT_ROW_CAP + 1}
       ) q
@@ -974,25 +1056,23 @@ export async function exportProductsCsv(
         row_cap: CATALOG_EXPORT_ROW_CAP,
         truncated,
         cost_included: ctx.costVisible,
-        filters: { q: f.q ?? null, category: f.category ?? null, brand: f.brand ?? null, kind: f.kind, section: f.section ?? null, item_kind: f.itemKind ?? null, tax: f.tax ?? null, store: f.store ?? null, listing: f.listing ?? null, stock_attention: f.stockAttention, low_stock_only: f.lowStockOnly },
+        filters: { section: source.listKey, ...searchForAudit(state) },
       },
     });
     return { csv: lines.join("\r\n") + "\r\n", rowCount: kept.length, truncated };
   });
 }
 
-export async function exportStockLevelsCsv(
-  input: Partial<Record<keyof StockLevelFilters, unknown>> = {}
-): Promise<CsvExport> {
-  const f = stockLevelFiltersSchema.parse({ ...input, page: 1, pageSize: 1 });
-  return withCatalogRead("inventory.export", async (tx) => {
+export async function exportStockLevelsCsv(input: object = {}): Promise<CsvExport> {
+  return withCatalogRead("inventory.export", async (tx, ctx) => {
+    const { state, where } = await searchCondition(tx, INVENTORY_LIST, searchFromParams("inventory", "main", input), ctx.role);
     const rows = await tx.execute<StockLevelRow>(sql`
       select ${STOCK_LEVEL_COLUMNS}
       from public.stock_balances b
       join public.warehouses w on w.tenant_id = b.tenant_id and w.id = b.warehouse_id
       join public.products p on p.tenant_id = b.tenant_id and p.id = b.product_id
       ${STOCK_LEVEL_JOINS}
-      where ${stockLevelWhere(f)}
+      where ${where}
       order by w.code, p.sku
       limit ${CATALOG_EXPORT_ROW_CAP + 1}
     `);
@@ -1021,7 +1101,7 @@ export async function exportStockLevelsCsv(
         row_count: kept.length,
         row_cap: CATALOG_EXPORT_ROW_CAP,
         truncated,
-        filters: { q: f.q ?? null, warehouse_id: f.warehouseId ?? null, low_stock_only: f.lowStockOnly },
+        filters: searchForAudit(state),
       },
     });
     return { csv: lines.join("\r\n") + "\r\n", rowCount: kept.length, truncated };

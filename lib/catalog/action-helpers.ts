@@ -63,6 +63,8 @@ const UNIQUE_FIELD: Record<string, string> = {
   product_bundle_items_unique: "bundleItems",
   price_lists_tenant_id_name_key: "name",
   price_lists_one_default_key: "isDefault",
+  saved_searches_name_key: "name",
+  saved_searches_one_default_key: "isDefault",
   orders_tenant_store_ref_key: "storeOrderRef",
   orders_tenant_channel_external_key: "externalOrderId",
 };

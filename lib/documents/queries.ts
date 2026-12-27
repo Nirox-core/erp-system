@@ -170,9 +170,11 @@ const hasErpInvoice = (orderId: SQL) => sql`exists (
 /**
  * Invoices (issued in range, not soft-deleted) plus credit notes issued in range, with lines. Marketplace documents have
  * lines only when the channel's tax data was verified on ingestion; the others come back with none and reach no export.
+ * `only` (the invoice list's own condition, dates included) narrows the file to exactly the listed invoices: no credit notes, and a
+ * marketplace invoice stays in it beside the ERP invoice of its order, as in the list. Drafts are never documents.
  * Throws ExportTooLargeError above EXPORT_MAX_DOCUMENTS (the route answers 413, nothing logged as success).
  */
-export async function loadExportDocuments(tx: DbTx, from: string, to: string): Promise<ExportDocument[]> {
+export async function loadExportDocuments(tx: DbTx, from: string, to: string, only: SQL | null = null): Promise<ExportDocument[]> {
   // Document dates are calendar days in the tenant's time zone, not UTC (filing periods).
   const tz = await loadTenantTimeZone(tx);
   const local = (col: SQL) => sql`(${col} at time zone ${tz})`;
@@ -186,8 +188,9 @@ export async function loadExportDocuments(tx: DbTx, from: string, to: string): P
         i.subtotal::text as subtotal, i.tax_total::text as tax_total, i.grand_total::text as grand_total,
         i.base_grand_total::text as base_grand_total, null::text as against_number, null::text as against_total
       from public.invoices i
-      where i.deleted_at is null and i.status <> 'draft' and ${range(sql`coalesce(i.issued_at, i.created_at)`)}
-        and not (i.source = 'marketplace' and ${hasErpInvoice(sql`i.order_id`)})
+      where i.deleted_at is null and i.status <> 'draft' and ${
+        only ?? sql`${range(sql`coalesce(i.issued_at, i.created_at)`)} and not (i.source = 'marketplace' and ${hasErpInvoice(sql`i.order_id`)})`
+      }
       union all
       select c.id, 'credit_note', c.credit_number, 'credit_note', ${local(sql`coalesce(c.issued_at, c.created_at)`)}::date::text, null,
         c.status, c.source, coalesce(i.channel, cc.channel), coalesce(c.buyer_name, i.buyer->>'name'), coalesce(c.buyer_tax_id, i.buyer->>'tax_id'),
@@ -197,7 +200,7 @@ export async function loadExportDocuments(tx: DbTx, from: string, to: string): P
       from public.credit_notes c
       left join public.invoices i on i.id = c.invoice_id
       left join public.channel_connections cc on cc.id = c.channel_connection_id
-      where ${range(sql`coalesce(c.issued_at, c.created_at)`)}
+      where ${only ? sql`false` : sql`true`} and ${range(sql`coalesce(c.issued_at, c.created_at)`)}
         and (i.id is null or (i.deleted_at is null and i.status <> 'void')) and (i.id is not null or c.source = 'marketplace')
         and not (c.source = 'marketplace' and ${hasErpInvoice(sql`coalesce(c.order_id, i.order_id)`)})
     ) d
@@ -441,7 +444,9 @@ export async function loadZipCandidates(
   from: string,
   to: string,
   source: "erp" | "marketplace" | "all",
-  limit: number
+  limit: number,
+  /** The invoice list's own condition, dates included: only those invoices, no credit notes. */
+  only: SQL | null = null
 ): Promise<ZipCandidate[]> {
   const sourceFilter = (col: SQL) =>
     source === "marketplace" ? sql`${col} = 'marketplace'` : source === "erp" ? sql`${col} <> 'marketplace'` : sql`true`;
@@ -457,12 +462,14 @@ export async function loadZipCandidates(
       select i.id, 'invoice' as kind, i.invoice_number as number, i.source, i.pdf_storage_path as storage_path,
         coalesce(i.issued_at, i.created_at) as issued_at
       from public.invoices i
-      where i.deleted_at is null and i.status <> 'draft' and ${sourceFilter(sql`i.source`)}
-        and coalesce(i.issued_at, i.created_at) >= ${from}::date and coalesce(i.issued_at, i.created_at) < ${to}::date + 1
+      where i.deleted_at is null and i.status <> 'draft' and ${
+        only ??
+        sql`${sourceFilter(sql`i.source`)} and coalesce(i.issued_at, i.created_at) >= ${from}::date and coalesce(i.issued_at, i.created_at) < ${to}::date + 1`
+      }
       union all
       select c.id, 'credit_note', c.credit_number, c.source, c.pdf_storage_path, coalesce(c.issued_at, c.created_at)
       from public.credit_notes c
-      where ${sourceFilter(sql`c.source`)}
+      where ${only ? sql`false` : sql`true`} and ${sourceFilter(sql`c.source`)}
         and coalesce(c.issued_at, c.created_at) >= ${from}::date and coalesce(c.issued_at, c.created_at) < ${to}::date + 1
     ) d
     order by d.issued_at desc, d.number
