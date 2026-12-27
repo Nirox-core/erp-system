@@ -4,12 +4,11 @@ import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { stockAdjustSchema, stockMoveBucketSchema } from "@/lib/catalog/schemas";
 import { adjustStockAction, moveStockBucketAction } from "@/app/(dashboard)/inventory/actions";
-import { FieldError } from "@/components/catalog/field-hint";
 import { ProductBatchFields } from "@/components/inventory/batch-fields";
 import { useActionCall } from "@/components/settings/use-action-call";
-import { useActionMessage } from "@/components/settings/use-action-message";
-import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { toastError, toastSuccess } from "@/components/ui/toaster";
+import { toastError } from "@/components/ui/toaster";
 import type { StockLevelDTO } from "@/lib/catalog/dto";
 import { newIdempotencyKey } from "@/lib/catalog/idempotency";
 import { batchRowsPayload, newBatchRow, type BatchBucket, type BatchRow } from "@/lib/inventory/batch-rows";
@@ -56,12 +55,11 @@ export function StockAdjustSheet({
 }) {
   const t = useTranslations("catalog");
   const tCommon = useTranslations("common");
-  const message = useActionMessage();
+  const tBatches = useTranslations("batches");
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const fields = useFormErrors({ groupKey: "stock-adjust", labels: { batches: tBatches("fieldsTitle") } });
   const [pending, startTransition] = useTransition();
-  const fieldMessages = useFieldMessages();
   const [mode, setMode] = useState<Mode>("adjust");
   // Null until the first edit: the sheet stays mounted, so its defaults follow the current row or preset.
   const [edited, setEdited] = useState<Draft | null>(null);
@@ -74,7 +72,7 @@ export function StockAdjustSheet({
 
   function reset() {
     setError(null);
-    setFieldErrors({});
+    fields.clear();
     setEdited(null);
     key.current = newIdempotencyKey("adj");
   }
@@ -119,48 +117,40 @@ export function StockAdjustSheet({
     if (!target) return;
     const fd = new FormData(e.currentTarget);
     setError(null);
-    setFieldErrors({});
+    const reason = String(fd.get("reason") ?? "");
+    const shared = {
+      warehouseId: draft.warehouseId || target.warehouseId,
+      productId: target.productId,
+      notes: String(fd.get("notes") ?? "") || null,
+      batches: target.trackExpiry ? batchRowsPayload(draft.rows, draft.quantity) : [],
+      idempotencyKey: key.current,
+    };
+    const move: Parameters<typeof moveStockBucketAction>[0] = {
+      ...shared,
+      fromBucket: draft.bucket,
+      toBucket: draft.bucket === "available" ? "damaged" : "available",
+      quantity: draft.quantity,
+      reason,
+    };
+    const adjust = {
+      ...shared,
+      bucket: draft.bucket,
+      movementType: draft.movementType as "opening" | "receipt" | "adjustment",
+      quantityDelta: draft.quantity,
+      reason: reason || null,
+    };
+    if (!(mode === "move" ? fields.validate(stockMoveBucketSchema, move) : fields.validate(stockAdjustSchema, adjust))) return;
     startTransition(async () => {
-      const shared = {
-        warehouseId: draft.warehouseId || target.warehouseId,
-        productId: target.productId,
-        notes: String(fd.get("notes") ?? "") || null,
-        batches: target.trackExpiry ? batchRowsPayload(draft.rows, draft.quantity) : [],
-        idempotencyKey: key.current,
-      };
-      const reason = String(fd.get("reason") ?? "");
-      const res =
-        mode === "move"
-          ? await call(() => moveStockBucketAction({
-              ...shared,
-              fromBucket: draft.bucket,
-              toBucket: draft.bucket === "available" ? "damaged" : "available",
-              quantity: draft.quantity,
-              reason,
-            }))
-          : await call(() => adjustStockAction({
-              ...shared,
-              bucket: draft.bucket,
-              movementType: draft.movementType as "opening" | "receipt" | "adjustment",
-              quantityDelta: draft.quantity,
-              reason: reason || null,
-            }));
+      const res = await call(() => (mode === "move" ? moveStockBucketAction(move) : adjustStockAction(adjust)));
       if (!res) return;
       if (res.ok) {
-        toastSuccess(res.data.replayed ? t("idempotentReplay") : t("stockUpdated"));
+        fields.saved(res.data.replayed ? t("idempotentReplay") : t("stockUpdated"));
         router.refresh();
         onAdjusted?.();
         close();
         return;
       }
-      if (res.fieldErrors) {
-        const next: Record<string, string[]> = {};
-        for (const [key, val] of Object.entries(res.fieldErrors)) {
-          if (val?.length) next[key] = val;
-        }
-        setFieldErrors(next);
-      }
-      showError(message(res));
+      setError(fields.report(res));
     });
   }
 
@@ -196,12 +186,12 @@ export function StockAdjustSheet({
           </div>
         ) : null}
         {target ? (
-          <form key={mode} onSubmit={onSubmit} className="mt-4 space-y-3" noValidate>
+          <ErrorForm form={fields} key={mode} onSubmit={onSubmit} className="mt-4 space-y-3" noValidate>
             <fieldset disabled={pending} className="min-w-0 space-y-3">
               {warehouses && !row ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="adj-warehouse">{t("adjustLocation")}</Label>
-                  <NativeSelect id="adj-warehouse" value={draft.warehouseId} onChange={(e) => patch({ warehouseId: e.target.value, rows: [newBatchRow()] })} className="min-h-11">
+                  <NativeSelect id="adj-warehouse" data-field="warehouseId" value={draft.warehouseId} onChange={(e) => patch({ warehouseId: e.target.value, rows: [newBatchRow()] })} className="min-h-11">
                     {warehouses.map((w) => (
                       <option key={w.id} value={w.id}>{w.code} — {w.name}</option>
                     ))}
@@ -211,7 +201,7 @@ export function StockAdjustSheet({
               {mode === "adjust" ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="adj-type">{t("movementType")}</Label>
-                  <NativeSelect id="adj-type" value={draft.movementType} onChange={(e) => patch({ movementType: e.target.value })} className="min-h-11">
+                  <NativeSelect id="adj-type" data-field="movementType" value={draft.movementType} onChange={(e) => patch({ movementType: e.target.value })} className="min-h-11">
                     <option value="adjustment">{t("movAdjustment")}</option>
                     <option value="receipt">{t("movReceipt")}</option>
                     <option value="opening">{t("movOpening")}</option>
@@ -222,29 +212,29 @@ export function StockAdjustSheet({
                 <Label htmlFor="adj-bucket">{t(mode === "move" ? "moveDirection" : "bucket")}</Label>
                 <NativeSelect
                   id="adj-bucket"
+                  data-field="bucket"
                   value={draft.bucket}
                   onChange={(e) => patch({ bucket: e.target.value as BatchBucket, ...(mode === "move" ? { rows: [newBatchRow()] } : {}) })}
                   className="min-h-11"
-                  aria-describedby={fieldErrors.bucket ? "adj-bucket-error" : undefined}
+                 
                 >
                   <option value="available">{t(mode === "move" ? "moveToDamaged" : "bucketAvailable")}</option>
                   <option value="damaged">{t(mode === "move" ? "moveToAvailable" : "bucketDamaged")}</option>
                 </NativeSelect>
-                <FieldError id="adj-bucket-error" messages={fieldMessages(fieldErrors.bucket)} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="adj-delta">{t(mode === "move" ? "qty" : "quantityDelta")}</Label>
                 <Input
                   id="adj-delta"
+                  data-field={mode === "move" ? "quantity" : "quantityDelta"}
                   required
                   value={draft.quantity}
                   onChange={(e) => patch({ quantity: e.target.value })}
                   inputMode={mode === "move" ? "decimal" : "text"}
                   autoComplete="off"
                   className="min-h-11 tabular-nums"
-                  aria-describedby={fieldErrors.quantityDelta || fieldErrors.quantity ? "adj-delta-error" : undefined}
+                 
                 />
-                <FieldError id="adj-delta-error" messages={fieldMessages(fieldErrors.quantityDelta ?? fieldErrors.quantity)} />
               </div>
               {target.trackExpiry && draft.quantity.trim() !== "" ? (
                 <ProductBatchFields
@@ -258,7 +248,7 @@ export function StockAdjustSheet({
                   target={draft.quantity}
                   allowNew={incoming}
                   warnExpired={incoming}
-                  errors={fieldErrors.batches}
+                  errors={fields.errors.batches}
                 />
               ) : null}
               <div className="space-y-1.5">
@@ -268,9 +258,8 @@ export function StockAdjustSheet({
                   name="reason"
                   defaultValue={preset?.reason ?? ""}
                   className="min-h-11"
-                  aria-describedby={fieldErrors.reason ? "adj-reason-error" : undefined}
+                 
                 />
-                <FieldError id="adj-reason-error" messages={fieldMessages(fieldErrors.reason)} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="adj-notes">{t("notes")}</Label>
@@ -285,7 +274,7 @@ export function StockAdjustSheet({
                 {pending ? tCommon("saving") : t(mode === "move" ? "moveApply" : "applyAdjustment")}
               </Button>
             </div>
-          </form>
+          </ErrorForm>
         ) : null}
       </SheetContent>
     </Sheet>

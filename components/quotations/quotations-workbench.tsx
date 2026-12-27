@@ -11,13 +11,14 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { quoteSettingsSchema } from "@/lib/crm/schemas";
 import { saveQuoteSettingsAction } from "@/app/(dashboard)/quotations/actions";
 import { Pager } from "@/components/crm/pager";
 import { useQueryPatch } from "@/components/crm/use-query-patch";
 import { QuotationDrawer } from "@/components/quotations/quotation-drawer";
 import { QuoteStatusBadges } from "@/components/quotations/quote-status";
 import { isExpiring } from "@/components/quotations/quote-status";
-import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -26,7 +27,6 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { useActionErrorToast } from "@/components/ui/toaster";
 import type { QuoteDetail, QuoteListItem, QuoteSettingsDto } from "@/lib/crm/dto";
 import { QUOTE_STATUSES } from "@/lib/crm/schemas";
 import { formatDateTime, formatMoney } from "@/lib/format";
@@ -315,40 +315,37 @@ function QuoteSettingsForm({ settings }: { settings: QuoteSettingsDto }) {
   const t = useTranslations("quotations");
   const tCommon = useTranslations("common");
   const router = useRouter();
-  const message = useActionMessage();
-  const reportError = useActionErrorToast();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const fields = useFormErrors({ groupKey: "quote-settings" });
   return (
-    <form
+    <ErrorForm form={fields}
       className="space-y-3 rounded-md border p-4"
       onSubmit={(event) => {
         event.preventDefault();
         const fd = new FormData(event.currentTarget);
+        const input = {
+          expectedUpdatedAt: settings.updatedAt ?? undefined,
+          minMarginPct: String(fd.get("minMarginPct") ?? ""),
+          validityDays: String(fd.get("validityDays") ?? ""),
+          reserveOnAccept: fd.get("reserveOnAccept") === "on",
+          defaultTerms: String(fd.get("defaultTerms") ?? ""),
+        };
+        if (!fields.validate(quoteSettingsSchema, input)) return;
         startTransition(async () => {
-          const result = await saveQuoteSettingsAction({
-            expectedUpdatedAt: settings.updatedAt ?? undefined,
-            minMarginPct: String(fd.get("minMarginPct") ?? ""),
-            validityDays: Number(fd.get("validityDays")),
-            reserveOnAccept: fd.get("reserveOnAccept") === "on",
-            defaultTerms: String(fd.get("defaultTerms") ?? ""),
-          });
+          const result = await saveQuoteSettingsAction(input);
           if (!result.ok) {
-            setSaved(false);
-            setError(message(result));
-            reportError(result);
+            setError(fields.report(result));
             return;
           }
           setError(null);
-          setSaved(true);
+          fields.saved();
           router.refresh();
         });
       }}
     >
       <h2 className="text-sm font-medium">{t("settingsTitle")}</h2>
       {error ? <Alert variant="destructive">{error}</Alert> : null}
-      {saved ? <Alert variant="success">{tCommon("saved")}</Alert> : null}
       <fieldset className="grid gap-3 sm:grid-cols-2" disabled={pending}>
         <div className="space-y-1.5">
           <Label htmlFor="qs-margin">{t("minMargin")}</Label>
@@ -368,6 +365,6 @@ function QuoteSettingsForm({ settings }: { settings: QuoteSettingsDto }) {
         </label>
         <Button type="submit" className="min-h-11 cursor-pointer">{pending ? tCommon("saving") : t("saveSettings")}</Button>
       </fieldset>
-    </form>
+    </ErrorForm>
   );
 }

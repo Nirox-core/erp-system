@@ -8,7 +8,8 @@ import { expect, screenCheck, signIn, test } from "./fixtures";
 /** Stage 2: GSTR-1 exports, marketplace tax lines, e-way bills, 0% categories and the 1 April prefix reminder. */
 const TENANT_ONE = "b0000000-0000-4000-8000-000000000001";
 const RUN = Date.now().toString(36).toUpperCase();
-const today = new Date().toISOString().slice(0, 10);
+/** The exports go by the workspace's day, which is ahead of UTC until 05:30. */
+const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 type Json = Record<string, unknown>;
 
 async function db<T>(fn: (sql: postgres.Sql) => Promise<T>): Promise<T> {

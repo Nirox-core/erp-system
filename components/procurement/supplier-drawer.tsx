@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { supplierSaveSchema } from "@/lib/procurement/schemas";
 import { deleteSupplierAction, saveSupplierAction } from "@/app/(dashboard)/procurement/actions";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
@@ -36,7 +38,7 @@ export function SupplierDrawer({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "supplier" });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const open = mode === "create" || Boolean(supplier);
 
@@ -56,24 +58,27 @@ export function SupplierDrawer({
       phone: String(fd.get("contactPhone") ?? "") || null,
       address: String(fd.get("contactAddress") ?? "") || null,
     };
+    /** An emptied number is an error, never 0 or the default. */
+    const days = (name: string) => (String(fd.get(name) ?? "").trim() ? Number(fd.get(name)) : Number.NaN);
     const body = {
       supplierId: supplier?.id,
       expectedUpdatedAt: supplier?.updatedAt,
       name: String(fd.get("name") ?? ""),
       currency: String(fd.get("currency") ?? "").toUpperCase(),
       taxId: String(fd.get("taxId") ?? "") || null,
-      paymentTermsDays: Number(fd.get("paymentTermsDays") ?? 30),
-      leadTimeDays: Number(fd.get("leadTimeDays") ?? 7),
+      paymentTermsDays: days("paymentTermsDays"),
+      leadTimeDays: days("leadTimeDays"),
       notes: String(fd.get("notes") ?? "") || null,
       contact,
     };
+    if (!fields.validate(supplierSaveSchema, body)) return;
     startTransition(async () => {
       const result = await saveSupplierAction(body);
       if (!result.ok) {
-        fail(result);
+        setError(fields.report(result));
         return;
       }
-      setNotice(tCommon("saved"));
+      fields.saved();
       router.refresh();
       if (mode === "create") {
         router.push(`/procurement/suppliers?supplierId=${result.data.supplierId}`, { scroll: false });
@@ -105,9 +110,8 @@ export function SupplierDrawer({
         </SheetHeader>
         <div className="flex-1 space-y-4 p-4 pt-2">
           {error ? <Alert variant="destructive">{error}</Alert> : null}
-          {notice ? <Alert>{notice}</Alert> : null}
           {!canManage ? <Alert>{t("readOnlySupplier")}</Alert> : null}
-          <form className="space-y-4" onSubmit={onSave}>
+          <ErrorForm form={fields} className="space-y-4" onSubmit={onSave}>
             <div className="space-y-1">
               <Label htmlFor="sup-name">{t("supplierName")}</Label>
               <Input id="sup-name" name="name" required maxLength={160} defaultValue={supplier?.name ?? ""} disabled={!canManage} className="min-h-11" />
@@ -134,12 +138,12 @@ export function SupplierDrawer({
             </div>
             <fieldset className="space-y-3 rounded-md border p-3">
               <legend className="px-1 text-sm font-medium">{t("contact")}</legend>
-              <FieldInput label={t("contactName")} id="contactName" name="contactName" defaultValue={supplier?.contact.name ?? ""} disabled={!canManage} />
-              <FieldInput label={t("contactEmail")} id="contactEmail" name="contactEmail" type="email" defaultValue={supplier?.contact.email ?? ""} disabled={!canManage} />
-              <FieldInput label={t("contactPhone")} id="contactPhone" name="contactPhone" defaultValue={supplier?.contact.phone ?? ""} disabled={!canManage} />
+              <FieldInput label={t("contactName")} id="contactName" name="contactName" field="contact.name" defaultValue={supplier?.contact.name ?? ""} disabled={!canManage} />
+              <FieldInput label={t("contactEmail")} id="contactEmail" name="contactEmail" field="contact.email" type="email" defaultValue={supplier?.contact.email ?? ""} disabled={!canManage} />
+              <FieldInput label={t("contactPhone")} id="contactPhone" name="contactPhone" field="contact.phone" defaultValue={supplier?.contact.phone ?? ""} disabled={!canManage} />
               <div className="space-y-1">
                 <Label htmlFor="contactAddress">{t("contactAddress")}</Label>
-                <Textarea id="contactAddress" name="contactAddress" rows={2} defaultValue={supplier?.contact.address ?? ""} disabled={!canManage} />
+                <Textarea id="contactAddress" name="contactAddress" data-field="contact.address" rows={2} defaultValue={supplier?.contact.address ?? ""} disabled={!canManage} />
               </div>
             </fieldset>
             <div className="space-y-1">
@@ -151,7 +155,7 @@ export function SupplierDrawer({
                 {pending ? tCommon("saving") : tCommon("save")}
               </Button>
             ) : null}
-          </form>
+          </ErrorForm>
           {supplier && supplier.products.length > 0 ? (
             <SideSection title={t("linkedSkus")} hint={t("linkedSkusHint")}>
               <ul className="space-y-1 text-sm">
@@ -192,11 +196,11 @@ export function SupplierDrawer({
   );
 }
 
-function FieldInput(props: { label: string; id: string; name: string; defaultValue?: string; disabled?: boolean; type?: string }) {
+function FieldInput(props: { label: string; id: string; name: string; /** Path in the validated form. */ field: string; defaultValue?: string; disabled?: boolean; type?: string }) {
   return (
     <div className="space-y-1">
       <Label htmlFor={props.id}>{props.label}</Label>
-      <Input id={props.id} name={props.name} type={props.type ?? "text"} defaultValue={props.defaultValue} disabled={props.disabled} className="min-h-11" />
+      <Input id={props.id} name={props.name} data-field={props.field} type={props.type ?? "text"} defaultValue={props.defaultValue} disabled={props.disabled} className="min-h-11" />
     </div>
   );
 }

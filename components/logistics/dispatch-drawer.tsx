@@ -4,13 +4,15 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { rateShopSchema, shipmentCreateSchema } from "@/lib/logistics/schemas";
 import { createShipmentAction, shopRatesAction } from "@/app/(dashboard)/logistics/actions";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
-import { useActionMessage } from "@/components/settings/use-action-message";
 import { ScanPackLink, solvedByPackScan } from "@/components/logistics/scan-pack-link";
 import { ShippingModeBadge } from "@/components/logistics/logistics-badges";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useClearOnRowChange } from "@/components/ui/field-slot";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -52,11 +54,11 @@ export function DispatchDrawer({
 }) {
   const t = useTranslations("logistics");
   const tCommon = useTranslations("common");
-  const message = useActionMessage();
   const locale = useLocale();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "dispatch", labels: { boxes: t("multiBox") } });
   const [scanFirst, setScanFirst] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [rates, setRates] = useState<RateShopResult | null>(null);
@@ -74,15 +76,17 @@ export function DispatchDrawer({
     setScanFirst(false);
     setRates(null);
     setSelected(null);
+    const input = {
+      orderId: order.id,
+      boxes: boxes.map((b) => ({ ...b, contents: [] })),
+      weightUnit,
+      dimensionUnit,
+    };
+    if (!fields.validate(rateShopSchema, input)) return;
     startTransition(async () => {
-      const res = await shopRatesAction({
-        orderId: order.id,
-        boxes: boxes.map((b) => ({ ...b, contents: [] })),
-        weightUnit,
-        dimensionUnit,
-      });
+      const res = await shopRatesAction(input);
       if (!res.ok) {
-        setError(message(res));
+        setError(fields.report(res));
         return;
       }
       setRates(res.data);
@@ -90,6 +94,8 @@ export function DispatchDrawer({
       setSelected(rec);
     });
   }
+
+  useClearOnRowChange(fields.clear, "boxes", String(boxes.length));
 
   /** Quotes belong to the cartons they were priced for. */
   function changeBoxes(next: BoxDraft[]) {
@@ -103,45 +109,42 @@ export function DispatchDrawer({
     setError(null);
     setScanFirst(false);
     setNotice(null);
+    const fd = document.getElementById("dispatch-extra") as HTMLFormElement | null;
+    const extra = fd ? new FormData(fd) : new FormData();
+    const ewayRaw = String(extra.get("ewayBillValidUntil") ?? "");
+    const ewayDate = new Date(ewayRaw);
+    // A date that cannot be read is sent as typed, so the field says so.
+    const ewayBillValidUntil = !ewayRaw ? null : Number.isNaN(ewayDate.getTime()) ? ewayRaw : ewayDate.toISOString();
+    const input = {
+      orderId: order.id,
+      boxes: marketplaceManaged ? [] : boxes.map((b) => ({ ...b, contents: [] })),
+      weightUnit,
+      dimensionUnit,
+      labelFormat: (String(extra.get("labelFormat") ?? "thermal_4x6")) as "thermal_4x6" | "a4",
+      courierConnectionId: manualMode || marketplaceManaged ? null : (selected?.connectionId ?? null),
+      serviceCode: manualMode || marketplaceManaged ? null : (selected?.serviceCode ?? null),
+      manual: manualMode
+        ? {
+            transporterName: String(extra.get("transporterName") ?? ""),
+            vehicleNumber: String(extra.get("vehicleNumber") ?? "") || null,
+            lrNumber: String(extra.get("lrNumber") ?? "") || null,
+            freight: canViewCost && extra.get("manualFreight") ? String(extra.get("manualFreight")) : null,
+          }
+        : null,
+      ewayBillNumber: String(extra.get("ewayBillNumber") ?? "").trim() || null,
+      ewayBillValidUntil,
+      idempotencyKey: idem.current,
+    };
+    if (!fields.validate(shipmentCreateSchema, input)) return;
     startTransition(async () => {
-      const fd = document.getElementById("dispatch-extra") as HTMLFormElement | null;
-      const extra = fd ? new FormData(fd) : new FormData();
-      const ewayRaw = String(extra.get("ewayBillValidUntil") ?? "");
-      let ewayBillValidUntil: string | null = null;
-      if (ewayRaw) {
-        const parsed = new Date(ewayRaw);
-        if (Number.isNaN(parsed.getTime())) {
-          setError(t("ewayValidUntil"));
-          return;
-        }
-        ewayBillValidUntil = parsed.toISOString();
-      }
-      const res = await createShipmentAction({
-        orderId: order.id,
-        boxes: marketplaceManaged ? [] : boxes.map((b) => ({ ...b, contents: [] })),
-        weightUnit,
-        dimensionUnit,
-        labelFormat: (String(extra.get("labelFormat") ?? "thermal_4x6")) as "thermal_4x6" | "a4",
-        courierConnectionId: manualMode || marketplaceManaged ? null : (selected?.connectionId ?? null),
-        serviceCode: manualMode || marketplaceManaged ? null : (selected?.serviceCode ?? null),
-        manual: manualMode
-          ? {
-              transporterName: String(extra.get("transporterName") ?? ""),
-              vehicleNumber: String(extra.get("vehicleNumber") ?? "") || null,
-              lrNumber: String(extra.get("lrNumber") ?? "") || null,
-              freight: canViewCost && extra.get("manualFreight") ? String(extra.get("manualFreight")) : null,
-            }
-          : null,
-        ewayBillNumber: String(extra.get("ewayBillNumber") ?? "").trim() || null,
-        ewayBillValidUntil,
-        idempotencyKey: idem.current,
-      });
+      const res = await createShipmentAction(input);
       if (!res.ok) {
-        setError(message(res));
+        setError(fields.report(res));
         setScanFirst(solvedByPackScan(res));
         return;
       }
       idem.current = newIdempotencyKey();
+      fields.saved();
       setNotice(t("shipmentBooked"));
       router.refresh();
       onBooked(res.data.shipmentId);
@@ -178,7 +181,7 @@ export function DispatchDrawer({
         ) : null}
 
         {!marketplaceManaged ? (
-          <>
+          <ErrorForm form={fields} id="dispatch-extra" onSubmit={(e) => e.preventDefault()}>
             <section className="mt-4 space-y-2">
               <h3 className="text-sm font-medium">{t("multiBox")}</h3>
               {boxes.map((box, i) => (
@@ -251,7 +254,7 @@ export function DispatchDrawer({
               </section>
             ) : null}
 
-            <form id="dispatch-extra" className="mt-4 space-y-3">
+            <div className="mt-4 space-y-3">
               <fieldset disabled={pending || !canDispatch} className="space-y-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="label-format">{t("labelFormat")}</Label>
@@ -276,28 +279,29 @@ export function DispatchDrawer({
                   <div className="space-y-2 rounded-md border p-3">
                     <div className="space-y-1.5">
                       <Label htmlFor="tr-name">{t("transporterName")}</Label>
-                      <Input id="tr-name" name="transporterName" className="min-h-11" required />
+                      <Input id="tr-name" data-field="manual.transporterName" name="transporterName" className="min-h-11" required />
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2">
                       <div className="space-y-1.5">
                         <Label htmlFor="tr-veh">{t("vehicleNumber")}</Label>
-                        <Input id="tr-veh" name="vehicleNumber" className="min-h-11 uppercase" />
+                        <Input id="tr-veh" data-field="manual.vehicleNumber" name="vehicleNumber" className="min-h-11 uppercase" />
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="tr-lr">{t("lrNumber")}</Label>
-                        <Input id="tr-lr" name="lrNumber" className="min-h-11 font-mono tabular-nums" />
+                        <Input id="tr-lr" data-field="manual.lrNumber" name="lrNumber" className="min-h-11 font-mono tabular-nums" />
                       </div>
                     </div>
                     {canViewCost ? (
                       <div className="space-y-1.5">
                         <Label htmlFor="tr-fr">{t("manualFreight")}</Label>
-                        <Input id="tr-fr" name="manualFreight" className="min-h-11 tabular-nums" />
+                        <Input id="tr-fr" data-field="manual.freight" name="manualFreight" className="min-h-11 tabular-nums" />
                       </div>
                     ) : null}
                   </div>
                 ) : null}
                 <Button
                   type="button"
+                  data-form-actions
                   className="min-h-11 w-full"
                   disabled={pending || (!manualMode && !selected)}
                   onClick={book}
@@ -305,8 +309,8 @@ export function DispatchDrawer({
                   {pending ? tCommon("saving") : t("bookShipment")}
                 </Button>
               </fieldset>
-            </form>
-          </>
+            </div>
+          </ErrorForm>
         ) : null}
       </SheetContent>
     </Sheet>
@@ -342,7 +346,7 @@ function BoxRow({
           <div key={field} className="space-y-1">
             <Label htmlFor={`box-${index}-${field}`} className="text-xs">{label}</Label>
             <Input
-              id={`box-${index}-${field}`}
+              id={`box-${index}-${field}`} data-field={`boxes.${index}.${field}`}
               inputMode="decimal"
               className="min-h-11 tabular-nums"
               value={box[field]}

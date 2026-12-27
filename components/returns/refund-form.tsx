@@ -4,27 +4,24 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
 import { recordOrderRefundAction } from "@/app/(dashboard)/returns/actions";
-import { FieldError } from "@/components/catalog/field-hint";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { useActionCall } from "@/components/settings/use-action-call";
-import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { toastSuccess } from "@/components/ui/toaster";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import type { CashRefundRegisterDto } from "@/lib/orders/dto";
 import type { RefundDto } from "@/lib/returns/dto";
-import { REFUND_METHODS, type OrderRefundInput, type RefundMethod } from "@/lib/returns/schemas";
+import { orderRefundSchema, REFUND_METHODS, type OrderRefundInput, type RefundMethod } from "@/lib/returns/schemas";
 
-import { useMoneyFieldMessages, useReturnsMessage } from "./use-returns-message";
+import { useReturnsMessage, useReturnsSentence } from "./use-returns-message";
 
 export type RefundDraft = { method: RefundMethod | ""; reference: string; amount: string; registerId: string };
 export const EMPTY_REFUND: RefundDraft = { method: "", reference: "", amount: "", registerId: "" };
-type FieldErrors = Record<string, string[] | undefined>;
 
 /** Only what belongs to the chosen method is sent: cash has no reference, everything else has no register. */
 export function refundPayload(d: RefundDraft) {
@@ -38,9 +35,9 @@ export function refundPayload(d: RefundDraft) {
 }
 
 /** Codes for what is missing; the server checks the same again. */
-export function refundGaps(d: RefundDraft): FieldErrors {
-  if (!d.method) return { method: ["required"] };
-  return d.method !== "cash" && !d.reference.trim() ? { reference: ["required"] } : {};
+export function refundGaps(d: RefundDraft): Record<string, string> {
+  if (!d.method) return { method: "required" };
+  return d.method !== "cash" && !d.reference.trim() ? { reference: "required" } : {};
 }
 
 export function RefundFields({
@@ -49,7 +46,6 @@ export function RefundFields({
   onChange,
   currency,
   registers,
-  errors,
 }: {
   id: string;
   draft: RefundDraft;
@@ -57,42 +53,35 @@ export function RefundFields({
   currency: string;
   /** Open registers; only those counting this currency are offered. */
   registers: CashRefundRegisterDto[];
-  errors: FieldErrors;
 }) {
   const t = useTranslations("refunds");
-  const fieldMessages = useFieldMessages();
-  const moneyMessages = useMoneyFieldMessages();
   const set = (patch: Partial<RefundDraft>) => onChange({ ...draft, ...patch });
   const options = registers.filter((r) => r.currency === currency);
-  const missing = (field: "method" | "reference") => errors[field]?.includes("required");
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <div className="space-y-1.5">
         <Label htmlFor={`${id}-method`}>{t("method")}</Label>
-        <NativeSelect id={`${id}-method`} className="min-h-11" value={draft.method} aria-invalid={Boolean(errors.method)} aria-describedby={`${id}-method-error`} onChange={(e) => set({ method: e.target.value as RefundDraft["method"] })}>
+        <NativeSelect id={`${id}-method`} data-field="method" className="min-h-11" value={draft.method} onChange={(e) => set({ method: e.target.value as RefundDraft["method"] })}>
           <option value="">{t("pickMethod")}</option>
           {REFUND_METHODS.map((m) => <option key={m} value={m}>{t(`methods.${m}`)}</option>)}
         </NativeSelect>
-        <FieldError id={`${id}-method-error`} messages={missing("method") ? [t("methodRequired")] : fieldMessages(errors.method)} />
       </div>
       <div className="space-y-1.5">
         <Label htmlFor={`${id}-amount`}>{t("amount", { currency })}</Label>
-        <Input id={`${id}-amount`} inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" value={draft.amount} aria-invalid={Boolean(errors.amount)} aria-describedby={`${id}-amount-hint ${id}-amount-error`} onChange={(e) => set({ amount: e.target.value })} />
+        <Input id={`${id}-amount`} data-field="amount" inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" value={draft.amount} aria-describedby={`${id}-amount-hint`} onChange={(e) => set({ amount: e.target.value })} />
         <p id={`${id}-amount-hint`} className="text-xs text-muted-foreground">{t("amountHint")}</p>
-        <FieldError id={`${id}-amount-error`} messages={moneyMessages(errors.amount)} />
       </div>
       {draft.method && draft.method !== "cash" ? (
         <div className="space-y-1.5 sm:col-span-2">
           <Label htmlFor={`${id}-reference`}>{t("reference")}</Label>
-          <Input id={`${id}-reference`} autoComplete="off" maxLength={64} className="min-h-11 font-mono tabular-nums" value={draft.reference} aria-invalid={Boolean(errors.reference)} aria-describedby={`${id}-reference-hint ${id}-reference-error`} onChange={(e) => set({ reference: e.target.value })} />
+          <Input id={`${id}-reference`} data-field="reference" autoComplete="off" maxLength={64} className="min-h-11 font-mono tabular-nums" value={draft.reference} aria-describedby={`${id}-reference-hint`} onChange={(e) => set({ reference: e.target.value })} />
           <p id={`${id}-reference-hint`} className="text-xs text-muted-foreground">{t("referenceHint")}</p>
-          <FieldError id={`${id}-reference-error`} messages={missing("reference") ? [t("referenceRequired")] : fieldMessages(errors.reference)} />
         </div>
       ) : null}
       {draft.method === "cash" && options.length > 0 ? (
         <div className="space-y-1.5 sm:col-span-2">
           <Label htmlFor={`${id}-register`}>{t("register")}</Label>
-          <NativeSelect id={`${id}-register`} className="min-h-11" value={draft.registerId} aria-describedby={`${id}-register-hint`} onChange={(e) => set({ registerId: e.target.value })}>
+          <NativeSelect id={`${id}-register`} data-field="registerId" className="min-h-11" value={draft.registerId} aria-describedby={`${id}-register-hint`} onChange={(e) => set({ registerId: e.target.value })}>
             <option value="">{t("noRegister")}</option>
             {options.map((r) => <option key={r.id} value={r.id}>{r.code} · {r.name}</option>)}
           </NativeSelect>
@@ -123,37 +112,35 @@ export function RecordRefundForm({
   const message = useReturnsMessage();
   const [pending, startTransition] = useTransition();
   const [draft, setDraft] = useState(EMPTY_REFUND);
+  const sentence = useReturnsSentence();
   const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const fields = useFormErrors({ groupKey: `refund-${id}`, sentence });
   const call = useActionCall(setError);
   // Kept until a refund is booked, so trying again after a lost reply can't pay twice.
   const key = useRef(newIdempotencyKey());
 
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const gaps = refundGaps(draft);
-    const payload = refundPayload(draft);
+    const { method, ...payment } = refundPayload(draft);
+    const input = { ...target, ...payment, idempotencyKey: key.current };
     setError(null);
-    setFieldErrors(gaps);
-    const { method } = payload;
-    if (!method || Object.keys(gaps).length > 0) return;
+    if (!fields.validate(orderRefundSchema, { ...input, method }) || !method) return;
     startTransition(async () => {
-      const res = await call(() => recordOrderRefundAction({ ...target, ...payload, method, idempotencyKey: key.current }));
+      const res = await call(() => recordOrderRefundAction({ ...input, method }));
       if (!res) return;
       if (!res.ok) {
-        setError(message(res));
-        setFieldErrors(res.fieldErrors ?? {});
+        setError(fields.report(res, message));
         return;
       }
       key.current = newIdempotencyKey();
       setDraft(EMPTY_REFUND);
-      toastSuccess(res.data.replayed ? t("replayed") : t("recorded", { amount: formatMoney(res.data.amount, res.data.currency, locale), invoice: res.data.invoiceNumber }));
+      fields.saved(res.data.replayed ? t("replayed") : t("recorded", { amount: formatMoney(res.data.amount, res.data.currency, locale), invoice: res.data.invoiceNumber }));
       router.refresh();
     });
   }
 
   return (
-    <form onSubmit={submit} noValidate aria-label={t("formTitle")} className="space-y-3 rounded-md border p-3">
+    <ErrorForm form={fields} onSubmit={submit} noValidate aria-label={t("formTitle")} className="space-y-3 rounded-md border p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h4 className="text-sm font-medium">{t("formTitle")}</h4>
         <span className="text-sm tabular-nums">{t("owed", { amount: formatMoney(owed, currency, locale) })}</span>
@@ -161,10 +148,10 @@ export function RecordRefundForm({
       <p className="text-xs text-muted-foreground">{t("formHint")}</p>
       {error ? <Alert variant="destructive">{error}</Alert> : null}
       <fieldset disabled={pending} className="min-w-0 space-y-3">
-        <RefundFields id={id} draft={draft} onChange={setDraft} currency={currency} registers={registers} errors={fieldErrors} />
+        <RefundFields id={id} draft={draft} onChange={setDraft} currency={currency} registers={registers} />
         <Button type="submit" variant="outline" className="min-h-11 w-full cursor-pointer">{t("submit")}</Button>
       </fieldset>
-    </form>
+    </ErrorForm>
   );
 }
 

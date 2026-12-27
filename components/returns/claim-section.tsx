@@ -4,11 +4,10 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
 import { updateMarketplaceClaimAction } from "@/app/(dashboard)/returns/actions";
-import { FieldError } from "@/components/catalog/field-hint";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { useActionCall } from "@/components/settings/use-action-call";
-import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,10 +17,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatDate, formatMoney } from "@/lib/format";
 import { plainQuantity } from "@/lib/inventory/batch-rows";
 import type { ClaimDto } from "@/lib/returns/dto";
-import { CLAIM_NEXT, type ClaimStatus } from "@/lib/returns/schemas";
+import { CLAIM_NEXT, claimUpdateSchema, type ClaimStatus } from "@/lib/returns/schemas";
 
 import { ClaimStatusBadge } from "./return-badges";
-import { useMoneyFieldMessages, useReturnsMessage } from "./use-returns-message";
+import { useReturnsMessage, useReturnsSentence } from "./use-returns-message";
 
 export function ClaimSection({ claim, canManage, timeZone, onSaved }: { claim: ClaimDto; canManage: boolean; timeZone: string; onSaved: (notice: string) => void }) {
   const t = useTranslations("returns.claim");
@@ -53,16 +52,14 @@ export function ClaimSection({ claim, canManage, timeZone, onSaved }: { claim: C
 
 function ClaimForm({ claim, onSaved }: { claim: ClaimDto; onSaved: (notice: string) => void }) {
   const t = useTranslations("returns.claim");
-  const tReturns = useTranslations("returns");
   const tCommon = useTranslations("common");
   const router = useRouter();
   const message = useReturnsMessage();
-  const fieldMessages = useFieldMessages();
-  const moneyMessages = useMoneyFieldMessages();
   const [pending, startTransition] = useTransition();
   const [status, setStatus] = useState<ClaimStatus | "">("");
+  const sentence = useReturnsSentence();
   const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string[] | undefined>>({});
+  const fields = useFormErrors({ groupKey: "return-claim", sentence });
   const call = useActionCall(setError);
   const key = useRef(newIdempotencyKey());
   const claimed = plainQuantity(claim.claimedAmount);
@@ -82,26 +79,27 @@ function ClaimForm({ claim, onSaved }: { claim: ClaimDto; onSaved: (notice: stri
       ...(status === "reimbursed" && { reimbursedAmount: text("reimbursedAmount") }),
       ...(text("evidenceNotes") !== (claim.evidenceNotes ?? "") && { evidenceNotes: text("evidenceNotes") }),
     };
-    setFieldErrors({});
-    if (Object.keys(changes).length === 0) return setError(t("noChange"));
+    if (Object.keys(changes).length === 0) return setError(fields.say(t("noChange")));
     setError(null);
+    const input = { claimId: claim.id, expectedUpdatedAt: claim.updatedAt, ...changes, idempotencyKey: key.current };
+    if (!fields.validate(claimUpdateSchema, input)) return;
     startTransition(async () => {
-      const res = await call(() => updateMarketplaceClaimAction({ claimId: claim.id, expectedUpdatedAt: claim.updatedAt, ...changes, idempotencyKey: key.current }));
+      const res = await call(() => updateMarketplaceClaimAction(input));
       if (!res) return;
       if (!res.ok) {
-        setError(message(res));
-        setFieldErrors(res.fieldErrors ?? {});
+        setError(fields.report(res, message));
         if (res.error === "stale") router.refresh();
         return;
       }
       key.current = newIdempotencyKey();
+      fields.saved();
       onSaved(t("saved"));
       router.refresh();
     });
   }
 
   return (
-    <form onSubmit={submit} noValidate aria-label={t("formTitle")} className="space-y-3 border-t pt-3">
+    <ErrorForm form={fields} onSubmit={submit} noValidate aria-label={t("formTitle")} className="space-y-3 border-t pt-3">
       <h4 className="text-sm font-medium">{t("formTitle")}</h4>
       <p className="text-xs text-muted-foreground">{t("final")}</p>
       {error ? <Alert variant="destructive">{error}</Alert> : null}
@@ -109,39 +107,35 @@ function ClaimForm({ claim, onSaved }: { claim: ClaimDto; onSaved: (notice: stri
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="claim-status">{t("nextStatus")}</Label>
-            <NativeSelect id="claim-status" className="min-h-11" value={status} onChange={(e) => setStatus(e.target.value as ClaimStatus | "")}>
+            <NativeSelect id="claim-status" data-field="status" className="min-h-11" value={status} onChange={(e) => setStatus(e.target.value as ClaimStatus | "")}>
               <option value="">{t("keepStatus", { status: t(`status.${claim.status}`) })}</option>
               {CLAIM_NEXT[claim.status].map((s) => <option key={s} value={s}>{t(`status.${s}`)}</option>)}
             </NativeSelect>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="claim-ref">{t("reference")}</Label>
-            <Input id="claim-ref" name="claimReference" defaultValue={claim.claimReference ?? ""} maxLength={80} autoComplete="off" className="min-h-11 font-mono tabular-nums" aria-invalid={Boolean(fieldErrors.claimReference)} aria-describedby="claim-ref-error" />
-            <FieldError id="claim-ref-error" messages={fieldMessages(fieldErrors.claimReference)} />
+            <Input id="claim-ref" name="claimReference" defaultValue={claim.claimReference ?? ""} maxLength={80} autoComplete="off" className="min-h-11 font-mono tabular-nums" />
           </div>
           {amountOpen ? (
             <div className="space-y-1.5">
               <Label htmlFor="claim-amount">{t("claimedAmount", { currency: claim.currency })}</Label>
-              <Input id="claim-amount" name="claimedAmount" defaultValue={claimed} inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" aria-invalid={Boolean(fieldErrors.claimedAmount)} aria-describedby="claim-amount-error" />
-              <FieldError id="claim-amount-error" messages={fieldErrors.claimedAmount?.includes("invalid") ? [tReturns("claimRange")] : moneyMessages(fieldErrors.claimedAmount)} />
+              <Input id="claim-amount" name="claimedAmount" defaultValue={claimed} inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" />
             </div>
           ) : null}
           {status === "reimbursed" ? (
             <div className="space-y-1.5">
               <Label htmlFor="claim-reimbursed">{t("reimbursedAmount", { currency: claim.currency })}</Label>
-              <Input id="claim-reimbursed" name="reimbursedAmount" inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" aria-invalid={Boolean(fieldErrors.reimbursedAmount)} aria-describedby="claim-reimbursed-hint claim-reimbursed-error" />
+              <Input id="claim-reimbursed" name="reimbursedAmount" inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" aria-describedby="claim-reimbursed-hint" />
               <p id="claim-reimbursed-hint" className="text-xs text-muted-foreground">{t("reimbursedHint")}</p>
-              <FieldError id="claim-reimbursed-error" messages={fieldErrors.reimbursedAmount?.includes("invalid") ? [tReturns("reimbursedRange")] : moneyMessages(fieldErrors.reimbursedAmount)} />
             </div>
           ) : null}
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="claim-evidence">{t("evidence")}</Label>
-          <Textarea id="claim-evidence" name="evidenceNotes" aria-invalid={Boolean(fieldErrors.evidenceNotes)} aria-describedby="claim-evidence-error" defaultValue={claim.evidenceNotes ?? ""} rows={3} maxLength={2000} />
-          <FieldError id="claim-evidence-error" messages={fieldMessages(fieldErrors.evidenceNotes)} />
+          <Textarea id="claim-evidence" name="evidenceNotes" defaultValue={claim.evidenceNotes ?? ""} rows={3} maxLength={2000} />
         </div>
         <Button type="submit" className="min-h-11 w-full cursor-pointer">{pending ? tCommon("saving") : t("submit")}</Button>
       </fieldset>
-    </form>
+    </ErrorForm>
   );
 }

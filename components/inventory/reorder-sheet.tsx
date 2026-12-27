@@ -4,15 +4,15 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { useTranslations } from "next-intl";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { stockReorderSchema } from "@/lib/catalog/schemas";
 import { setReorderSettingsAction } from "@/app/(dashboard)/inventory/actions";
-import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { useActionErrorToast } from "@/components/ui/toaster";
 import type { BinDTO, StockLevelDTO } from "@/lib/catalog/dto";
 
 export function ReorderSheet({
@@ -25,11 +25,10 @@ export function ReorderSheet({
   onClose: () => void;
 }) {
   const t = useTranslations("catalog");
-  const message = useActionMessage();
-  const reportError = useActionErrorToast();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "reorder" });
   const active = bins.filter((bin) => bin.isActive || bin.id === target.binId);
 
   return (
@@ -40,25 +39,27 @@ export function ReorderSheet({
           <SheetDescription className="font-mono tabular-nums">{target.sku} · {target.warehouseCode}</SheetDescription>
         </SheetHeader>
         {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
-        <form
+        <ErrorForm form={fields}
           className="mt-4 space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
             const fd = new FormData(event.currentTarget);
             setError(null);
+            const input = {
+              warehouseId: target.warehouseId,
+              productId: target.productId,
+              reorderPoint: String(fd.get("reorderPoint") ?? "") || null,
+              reorderQty: String(fd.get("reorderQty") ?? "") || null,
+              binId: String(fd.get("binId") ?? "") || null,
+            };
+            if (!fields.validate(stockReorderSchema, input)) return;
             startTransition(async () => {
-              const result = await setReorderSettingsAction({
-                warehouseId: target.warehouseId,
-                productId: target.productId,
-                reorderPoint: String(fd.get("reorderPoint") ?? "") || null,
-                reorderQty: String(fd.get("reorderQty") ?? "") || null,
-                binId: String(fd.get("binId") ?? "") || null,
-              });
+              const result = await setReorderSettingsAction(input);
               if (!result.ok) {
-                setError(message(result));
-                reportError(result);
+                setError(fields.report(result));
                 return;
               }
+              fields.saved();
               router.refresh();
               onClose();
             });
@@ -84,7 +85,7 @@ export function ReorderSheet({
             </div>
             <Button type="submit" className="min-h-11 w-full">{t("saveWarehouse")}</Button>
           </fieldset>
-        </form>
+        </ErrorForm>
       </SheetContent>
     </Sheet>
   );

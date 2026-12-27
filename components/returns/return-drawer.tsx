@@ -5,11 +5,11 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { returnCloseSchema } from "@/lib/returns/schemas";
 import { closeReturnRequestAction } from "@/app/(dashboard)/returns/actions";
-import { FieldError } from "@/components/catalog/field-hint";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { useActionCall } from "@/components/settings/use-action-call";
-import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -144,10 +144,9 @@ function CloseForm({ detail, onSaved }: { detail: ReturnDetail; onSaved: (notice
   const t = useTranslations("returns.close");
   const router = useRouter();
   const message = useReturnsMessage();
-  const fieldMessages = useFieldMessages();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string[] | undefined>>({});
+  const fields = useFormErrors({ groupKey: "return-close" });
   const call = useActionCall(setError);
   const key = useRef(newIdempotencyKey());
   // Once goods arrived it can only be rejected.
@@ -157,30 +156,31 @@ function CloseForm({ detail, onSaved }: { detail: ReturnDetail; onSaved: (notice
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     setError(null);
-    setFieldErrors({});
+    const input = {
+      returnRequestId: detail.id,
+      expectedUpdatedAt: detail.updatedAt,
+      decision: fd.get("decision") === "cancelled" ? ("cancelled" as const) : ("rejected" as const),
+      reason: String(fd.get("reason") ?? ""),
+      idempotencyKey: key.current,
+    };
+    if (!fields.validate(returnCloseSchema, input)) return;
     startTransition(async () => {
-      const res = await call(() => closeReturnRequestAction({
-        returnRequestId: detail.id,
-        expectedUpdatedAt: detail.updatedAt,
-        decision: fd.get("decision") === "cancelled" ? "cancelled" : "rejected",
-        reason: String(fd.get("reason") ?? ""),
-        idempotencyKey: key.current,
-      }));
+      const res = await call(() => closeReturnRequestAction(input));
       if (!res) return;
       if (!res.ok) {
-        setError(message(res));
-        setFieldErrors(res.fieldErrors ?? {});
+        setError(fields.report(res, message));
         if (res.error === "stale") router.refresh();
         return;
       }
       key.current = newIdempotencyKey();
+      fields.saved();
       onSaved(t("saved"));
       router.refresh();
     });
   }
 
   return (
-    <form onSubmit={submit} noValidate aria-label={t("title")} className="space-y-3 rounded-md border p-3">
+    <ErrorForm form={fields} onSubmit={submit} noValidate aria-label={t("title")} className="space-y-3 rounded-md border p-3">
       <h3 className="text-sm font-medium">{t("title")}</h3>
       {error ? <Alert variant="destructive">{error}</Alert> : null}
       <fieldset disabled={pending} className="min-w-0 space-y-3">
@@ -193,11 +193,10 @@ function CloseForm({ detail, onSaved }: { detail: ReturnDetail; onSaved: (notice
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="close-reason">{t("reason")}</Label>
-          <Input id="close-reason" name="reason" maxLength={300} autoComplete="off" className="min-h-11" aria-invalid={Boolean(fieldErrors.reason)} aria-describedby="close-reason-error" />
-          <FieldError id="close-reason-error" messages={fieldMessages(fieldErrors.reason)} />
+          <Input id="close-reason" name="reason" maxLength={300} autoComplete="off" className="min-h-11" />
         </div>
         <Button type="submit" variant="outline" className="min-h-11 w-full cursor-pointer text-destructive">{t("submit")}</Button>
       </fieldset>
-    </form>
+    </ErrorForm>
   );
 }

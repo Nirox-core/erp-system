@@ -4,16 +4,16 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { stockTransferDispatchSchema, stockTransferReceiveSchema } from "@/lib/catalog/schemas";
 import {
   cancelTransferAction,
   dispatchTransferAction,
   receiveTransferAction,
 } from "@/app/(dashboard)/inventory/actions";
-import { FieldError } from "@/components/catalog/field-hint";
 import { BatchFields, ProductBatchFields } from "@/components/inventory/batch-fields";
 import { useActionCall } from "@/components/settings/use-action-call";
 import { useActionMessage } from "@/components/settings/use-action-message";
-import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,11 +47,9 @@ export function TransferSheet({
   const message = useActionMessage();
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "stock-transfer", labels: { batches: tBatches("fieldsTitle") } });
   const [pending, startTransition] = useTransition();
   const locale = useLocale();
-  const fieldMessages = useFieldMessages();
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string[] | undefined>>({});
   // One key per opened form: trying again after a lost reply can't move the stock twice.
   const key = useRef(newIdempotencyKey("xfer"));
   const [quantity, setQuantity] = useState("");
@@ -68,8 +66,7 @@ export function TransferSheet({
   function close() {
     setPickedMode(null);
     setError(null);
-    setSuccess(null);
-    setFieldErrors({});
+    fields.clear();
     setQuantity("");
     setDamaged("0");
     setLost("0");
@@ -83,8 +80,7 @@ export function TransferSheet({
   const showError = (text: string) => { setError(text); toastError(text); };
   const call = useActionCall(showError);
   function fail(res: ActionFailure) {
-    setFieldErrors(res.fieldErrors ?? {});
-    showError(message(res));
+    setError(fields.report(res));
   }
 
   // The server can place a parcel by itself unless units of several batches arrived damaged or not at all.
@@ -106,20 +102,21 @@ export function TransferSheet({
     if (!seed) return;
     const fd = new FormData(e.currentTarget);
     setError(null);
-    setFieldErrors({});
+    const input = {
+      fromWarehouseId: seed.warehouseId,
+      toWarehouseId: String(fd.get("toWarehouseId") ?? ""),
+      productId: seed.productId,
+      quantity,
+      notes: String(fd.get("notes") ?? "") || null,
+      batches: seed.trackExpiry && picked ? batchRowsPayload(picked, quantity) : [],
+      idempotencyKey: key.current,
+    };
+    if (!fields.validate(stockTransferDispatchSchema, input)) return;
     startTransition(async () => {
-      const res = await call(() => dispatchTransferAction({
-        fromWarehouseId: seed.warehouseId,
-        toWarehouseId: String(fd.get("toWarehouseId") ?? ""),
-        productId: seed.productId,
-        quantity,
-        notes: String(fd.get("notes") ?? "") || null,
-        batches: seed.trackExpiry && picked ? batchRowsPayload(picked, quantity) : [],
-        idempotencyKey: key.current,
-      }));
+      const res = await call(() => dispatchTransferAction(input));
       if (!res) return;
       if (res.ok) {
-        setSuccess(t("transferDispatched"));
+        fields.saved(t("transferDispatched"));
         router.refresh();
         close();
         return;
@@ -133,19 +130,20 @@ export function TransferSheet({
     if (!receiveTransfer) return;
     const fd = new FormData(e.currentTarget);
     setError(null);
-    setFieldErrors({});
+    const input = {
+      transferId: receiveTransfer.id,
+      damagedQuantity: damaged || "0",
+      lostQuantity: lost || "0",
+      notes: String(fd.get("notes") ?? "") || null,
+      batches: askArrived ? bucketRowsPayload(arrivedRows) : [],
+      idempotencyKey: key.current,
+    };
+    if (!fields.validate(stockTransferReceiveSchema, input)) return;
     startTransition(async () => {
-      const res = await call(() => receiveTransferAction({
-        transferId: receiveTransfer.id,
-        damagedQuantity: damaged || "0",
-        lostQuantity: lost || "0",
-        notes: String(fd.get("notes") ?? "") || null,
-        batches: askArrived ? bucketRowsPayload(arrivedRows) : [],
-        idempotencyKey: key.current,
-      }));
+      const res = await call(() => receiveTransferAction(input));
       if (!res) return;
       if (res.ok) {
-        setSuccess(t("transferReceived"));
+        fields.saved(t("transferReceived"));
         router.refresh();
         close();
         return;
@@ -164,7 +162,6 @@ export function TransferSheet({
           </SheetDescription>
         </SheetHeader>
         {error ? <Alert variant="destructive" className="mt-4">{error}</Alert> : null}
-        {success ? <Alert variant="success" className="mt-4">{success}</Alert> : null}
 
         {seed && receiveTransfer ? (
         <div className="mt-3 flex gap-2">
@@ -192,14 +189,14 @@ export function TransferSheet({
         ) : null}
 
         {mode === "dispatch" && seed ? (
-          <form onSubmit={onDispatch} className="mt-4 space-y-3" noValidate>
+          <ErrorForm form={fields} onSubmit={onDispatch} className="mt-4 space-y-3" noValidate>
             <fieldset disabled={pending} className="min-w-0 space-y-3">
               <p className="text-sm text-muted-foreground">
                 {t("fromWarehouse")} <span className="font-mono tabular-nums">{seed.warehouseCode}</span>
               </p>
               <div className="space-y-1.5">
                 <Label htmlFor="xfer-to">{t("toWarehouse")}</Label>
-                <NativeSelect id="xfer-to" name="toWarehouseId" required className="min-h-11" aria-describedby={fieldErrors.toWarehouseId ? "xfer-to-error" : undefined}>
+                <NativeSelect id="xfer-to" name="toWarehouseId" required className="min-h-11">
                   <option value="">{t("pickWarehouse")}</option>
                   {warehouses
                     .filter((w) => w.id !== seed.warehouseId)
@@ -209,12 +206,10 @@ export function TransferSheet({
                       </option>
                     ))}
                 </NativeSelect>
-                <FieldError id="xfer-to-error" messages={fieldMessages(fieldErrors.toWarehouseId)} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="xfer-qty">{t("qty")}</Label>
-                <Input id="xfer-qty" name="quantity" required value={quantity} onChange={(e) => setQuantity(e.target.value)} inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" aria-describedby={fieldErrors.quantity ? "xfer-qty-error" : undefined} />
-                <FieldError id="xfer-qty-error" messages={fieldMessages(fieldErrors.quantity)} />
+                <Input id="xfer-qty" name="quantity" required value={quantity} onChange={(e) => setQuantity(e.target.value)} inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" />
               </div>
               {seed.trackExpiry ? (
                 <div className="space-y-2">
@@ -223,7 +218,7 @@ export function TransferSheet({
                     {tBatches("pickMyself")}
                   </label>
                   {picked ? (
-                    <ProductBatchFields id="xfer-batch" productId={seed.productId} warehouseId={seed.warehouseId} rows={picked} onChange={setPicked} target={quantity} errors={fieldErrors.batches} />
+                    <ProductBatchFields id="xfer-batch" productId={seed.productId} warehouseId={seed.warehouseId} rows={picked} onChange={setPicked} target={quantity} errors={fields.errors.batches} />
                   ) : (
                     <p className="text-xs text-muted-foreground">{tBatches("fefoAuto")}</p>
                   )}
@@ -237,11 +232,11 @@ export function TransferSheet({
             <Button type="submit" className="min-h-11 w-full cursor-pointer" disabled={pending}>
               {t("dispatchTransfer")}
             </Button>
-          </form>
+          </ErrorForm>
         ) : null}
 
         {mode === "receive" && receiveTransfer ? (
-          <form onSubmit={onReceive} className="mt-4 space-y-3" noValidate>
+          <ErrorForm form={fields} onSubmit={onReceive} className="mt-4 space-y-3" noValidate>
             <fieldset disabled={pending} className="min-w-0 space-y-3">
             <p className="text-sm tabular-nums">
               {receiveTransfer.fromWarehouseCode} → {receiveTransfer.toWarehouseCode} · {formatNumber(receiveTransfer.quantity, locale)}
@@ -250,13 +245,11 @@ export function TransferSheet({
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1.5">
                 <Label htmlFor="rcv-dmg">{t("damagedOnArrival")}</Label>
-                <Input id="rcv-dmg" value={damaged} onChange={(e) => setDamaged(e.target.value)} inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" aria-describedby={fieldErrors.damagedQuantity ? "rcv-dmg-error" : undefined} />
-                <FieldError id="rcv-dmg-error" messages={fieldMessages(fieldErrors.damagedQuantity)} />
+                <Input id="rcv-dmg" data-field="damagedQuantity" value={damaged} onChange={(e) => setDamaged(e.target.value)} inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="rcv-lost">{t("lostOnArrival")}</Label>
-                <Input id="rcv-lost" value={lost} onChange={(e) => setLost(e.target.value)} inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" aria-describedby={fieldErrors.lostQuantity ? "rcv-lost-error" : undefined} />
-                <FieldError id="rcv-lost-error" messages={fieldMessages(fieldErrors.lostQuantity)} />
+                <Input id="rcv-lost" data-field="lostQuantity" value={lost} onChange={(e) => setLost(e.target.value)} inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" />
               </div>
             </div>
             {askArrived ? (
@@ -269,13 +262,12 @@ export function TransferSheet({
                 buckets
                 target={arrivedTotal}
                 hint={tBatches("arrivedHint")}
-                errors={fieldErrors.batches}
+                errors={fields.errors.batches}
               />
             ) : null}
             <div className="space-y-1.5">
               <Label htmlFor="rcv-notes">{t(isSome(lost) ? "notesLostRequired" : "notes")}</Label>
-              <Textarea id="rcv-notes" name="notes" rows={2} aria-describedby={fieldErrors.notes ? "rcv-notes-error" : undefined} />
-              <FieldError id="rcv-notes-error" messages={fieldMessages(fieldErrors.notes)} />
+              <Textarea id="rcv-notes" name="notes" rows={2} />
             </div>
             <div className="flex flex-col gap-2">
               <Button type="submit" className="min-h-11 cursor-pointer" disabled={pending}>
@@ -308,7 +300,7 @@ export function TransferSheet({
               </Button>
             </div>
             </fieldset>
-          </form>
+          </ErrorForm>
         ) : null}
       </SheetContent>
     </Sheet>

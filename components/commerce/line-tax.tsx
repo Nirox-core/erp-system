@@ -1,8 +1,9 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 
+import { FieldErrorContext } from "@/components/ui/field-slot";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -45,12 +46,15 @@ export function LineTax({ code, rate, fallback = false, children }: { code: stri
 /** Another code from the tenant's list plus the required reason. Only rendered for Tenant Admin / Operations Manager. */
 export function LineTaxOverride({
   id,
+  field,
   table,
   value,
   ownLabel,
   onChange,
 }: {
   id: string;
+  /** Path of the line in the validated form ("lines.0"). */
+  field?: string;
   table: TaxCodeTable;
   value: TaxChoice;
   /** First option: the line's own tax. */
@@ -61,12 +65,15 @@ export function LineTaxOverride({
   const locale = useLocale();
   const incomplete = taxChoiceIncomplete(value);
   const state = taxCodeState(value.taxCode || null, table);
+  // After a Save the field shows its own message; until then this only marks what is still missing.
+  const refused = Boolean(useContext(FieldErrorContext)?.(`${field}.taxReason`));
   return (
     <div className="grid gap-2 sm:grid-cols-2">
       <div className="space-y-1.5">
         <Label htmlFor={`${id}-code`}>{t("change")}</Label>
         <NativeSelect
           id={`${id}-code`}
+          data-field={field ? `${field}.taxCode` : undefined}
           className="min-h-11 tabular-nums"
           value={state.kind === "known" ? state.code : value.taxCode}
           onChange={(e) => onChange(e.target.value ? { ...value, taxCode: e.target.value } : NO_TAX_CHOICE)}
@@ -85,10 +92,11 @@ export function LineTaxOverride({
           <Label htmlFor={`${id}-reason`}>{t("reason")}</Label>
           <Input
             id={`${id}-reason`}
+            data-field={field ? `${field}.taxReason` : undefined}
             value={value.taxReason}
             maxLength={300}
             required
-            aria-invalid={incomplete}
+            aria-invalid={incomplete && !refused ? true : undefined}
             aria-describedby={incomplete ? `${id}-hint` : undefined}
             className="min-h-11"
             onChange={(e) => onChange({ ...value, taxReason: e.target.value })}

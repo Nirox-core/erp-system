@@ -54,8 +54,8 @@ test.describe("settings: tax rates", () => {
     await page.getByLabel("Code, row 5").fill("gst5");
     await page.getByLabel("Rate in percent, row 5").fill("101");
     await page.getByRole("button", { name: "Save tax rates" }).click();
-    await expect(page.getByText("This code is already in the list.")).toBeVisible();
-    await expect(page.getByText("Enter a rate from 0 to 100, with at most 2 decimals.")).toBeVisible();
+    await expect(page.getByText("This code is already in the list.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Enter a rate from 0 to 100, with at most 2 decimals.", { exact: true })).toBeVisible();
     await screenCheck(page);
     await page.screenshot({ path: test.info().outputPath("tax-errors.png"), fullPage: true });
 

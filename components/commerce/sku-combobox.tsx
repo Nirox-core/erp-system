@@ -23,6 +23,7 @@ export function SkuCombobox({
   excludeProductIds,
   excludeBundles,
   forBundleProductId,
+  errorId,
 }: {
   id?: string;
   label: string;
@@ -38,6 +39,8 @@ export function SkuCombobox({
   excludeBundles?: boolean;
   /** Bundle being edited — cannot pick itself as a component. */
   forBundleProductId?: string | null;
+  /** Id of the message when the choice itself is wrong or missing: marks the search box red. */
+  errorId?: string;
 }) {
   const t = useTranslations("catalog");
   const message = useActionMessage();
@@ -118,6 +121,8 @@ export function SkuCombobox({
       <Label htmlFor={inputId}>{label}</Label>
       <Input
         id={inputId}
+        aria-invalid={errorId ? true : undefined}
+        aria-describedby={errorId}
         value={q}
         autoFocus={autoFocus}
         autoComplete="off"

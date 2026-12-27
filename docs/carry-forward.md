@@ -15,7 +15,7 @@
 - [Due: Launch] [From: Phase 7] Verify alert phone numbers (OTP) before enabling live SMS / WhatsApp; today any member can enter any E.164 number.
 - [Due: Launch] [From: Phase 7] An alert that commits more than 100 `seq` numbers late, or just before a page's first check, appears in the feed but is not toasted. `more` in the poll answer is also counted after rows of unknown event types are dropped: count the raw rows.
 - [Due: Launch] [From: Phase 7] Alert titles are composed in English inside SQL; localize from the structured payload.
-- [Due: Launch] [From: Phase 7] Alerts UI polish: delivery-log sorting / filtering / pagination, sticky first column on the preference and rule tables at 390px, `fieldset`/`legend` in the rule drawer, pause toast timeout on hover/focus, let sales reps mute their own quote alerts, translated `loading.tsx` label.
+- [Due: Launch] [From: Phase 7] Alerts UI polish: delivery-log sorting / filtering / pagination, sticky first column on the preference and rule tables at 390px, `fieldset`/`legend` in the rule drawer, let sales reps mute their own quote alerts, translated `loading.tsx` label.
 - [Due: Launch] [From: Phase 7] `lib/notifications/{surge,dedupe,quiet-hours}.ts` mirror the SQL but only unit tests import them; delete them or add a parity test against the database functions.
 - [Due: Launch] [From: Phase 7 Part 1] Verify Flipkart Order Notification signing (`X-Flipkart-Signature`, HMAC-SHA256 hex/base64) and payload fields (`eventType`, `attributes.orderId` / `orderItems[].orderId`) against the live Seller API v3 docs (`lib/notifications/marketplace-events.ts`).
 - [Due: Launch] [From: Phase 7 Part 1] Deploy the Amazon SQS relay that POSTs `ORDER_CHANGE` batches to `/api/webhooks/amazon/order-change` with `MARKETPLACE_RELAY_SECRET`, create the SP-API destination + subscription per connection, and confirm `channel_connections.external_account_ref` holds the SellerId used for routing.
@@ -61,7 +61,7 @@
 - [Due: Launch] [From: Phase 6.5] Catalog import drawer: show errors first / add an errors-only toggle (only the first 50 preview rows render), and use `t.has()` for unknown error codes in import and business-profile forms.
 - [Due: Launch] [From: Phase 6.5] Category combobox a11y: label the trigger (not the hidden search input), add a clear-category option, and remove the button nested in `role=option`.
 - [Due: Launch] [From: Phase 6.5] Product create with image failures reopens in edit mode and drops the queued files; keep the created product id so per-file retry survives, and clear `uploadProgress` on failure.
-- [Due: Launch] [From: Phase 6.5] Product drawer image Retry/Remove buttons are below 44px at 390px; business-profile `FieldError` ids need `aria-invalid`/`aria-describedby`; call `router.refresh()` after My Profile and Branding saves.
+- [Due: Launch] [From: Phase 6.5] Product drawer image Retry/Remove buttons are below 44px at 390px; call `router.refresh()` after My Profile and Branding saves.
 - [Due: Launch] [From: Phase 6.5] Run `VALIDATE CONSTRAINT` on the NOT VALID `legal_name` / `timezone` constraints after checking production rows; consider masking tax IDs in audit values.
 - [Due: Launch] [From: Phase 2 audit] Add a scheduled job to expire trials while exempting Tenant #1 (`Founder/Internal`).
 - [Due: Launch] [From: Action Log review] Add throttling/retention rules so invalid-login and webhook audit writes cannot exhaust storage on free/small database tiers.
@@ -71,7 +71,7 @@
 - [Due: Launch] [From: Phase 2 audit] Verify hosted Supabase Auth has email confirmations ON (plus custom SMTP for production) and `BILLING_MODE` unset or `live`.
 - [Due: Launch] [From: Phase 2 audit] Verify PostgreSQL-side ES256 JWT signature verification if moving past the Node `getClaims` + live `auth.sessions` binding boundary.
 - [Due: Launch] [From: Phase 2 audit] Tighten remaining local auth settings in `supabase/config.jsonc`.
-- [Due: Launch] [From: Phase 3] Product drawer polish: render `FieldError`/`aria-invalid` on every field, aria-labels on bundle lines and image input, 44px checkboxes, translated Columns menu, replace `window.confirm`/`prompt` with accessible dialogs, `router.push(..., { scroll: false })`, and a first-run empty state.
+- [Due: Launch] [From: Phase 3] Product drawer polish: aria-labels on bundle lines and image input, 44px checkboxes, translated Columns menu, replace `window.confirm`/`prompt` with accessible dialogs, `router.push(..., { scroll: false })`, and a first-run empty state.
 - [Due: Launch] [From: Phase 3] Check the pre-deploy migration 016 constraints (`products_sku_format`, `uom_format`, `hsn_sac_format`, `stock_balances_nonneg`) against existing production rows (use NOT VALID + VALIDATE if any violate).
 - [Due: Launch] [From: Phase 3] Add a per-user rate limit on 10k-row CSV exports.
 - [Due: Launch] [From: Phase 3] `/inventory/ledger` returns HTTP 200 with the rendered 403 page because `loading.tsx` streams first; decide between dropping the skeleton and a middleware role check.
@@ -109,7 +109,7 @@
 - [Due: Launch] [From: Pre-launch A] Create the production Supabase project on PostgreSQL 17: migration 027 uses `ALTER COLUMN ... SET EXPRESSION`, which 15 and 16 reject.
 - [Due: Launch] [From: Pre-launch A] The invoice PDF ZIP cuts its date range in the database time zone, the CSV exports in the workspace time zone; use the workspace time zone in `loadZipCandidates` too.
 - [Due: Launch] [From: Phase 5A] Orders bulk print opens one tab per order (popup blockers); produce a single merged PDF.
-- [Due: Launch] [From: Phase 5A] 5A UI polish: table header sorting, B2B and credit-note pagination (credit notes list only the first 25), visible labels for aria-only inputs, field-level errors in 5A forms, formatted rates/quantities, unused `pos.print`/`downloadPdf` message keys, and tenant-timezone date formatting in connections-hub/sync-workbench.
+- [Due: Launch] [From: Phase 5A] 5A UI polish: table header sorting, B2B and credit-note pagination (credit notes list only the first 25), visible labels for aria-only inputs, formatted rates/quantities, unused `pos.print`/`downloadPdf` message keys, and tenant-timezone date formatting in connections-hub/sync-workbench.
 - [Due: Launch] [From: Phase 5A] Decide whether live connections need a manual invoice fetch button.
 - [Due: Launch] [From: Phase 5A] Local E2E on a 7.9 GB Windows laptop hits `CONNECT_TIMEOUT` when under ~1 GB RAM is free; run phase suites separately and stop unused Supabase containers (analytics, studio, pg_meta, vector).
 - [Due: Launch] [From: Phase 5B Part 1] Release stock holds of accepted quotes that are never converted (scheduled job with a per-tenant hold period); today staff release or cancel them by hand.
@@ -120,7 +120,7 @@
 - [Due: Launch] [From: Phase 5B] KNOWN BOUNDARY: conversion lock ordering (B2B credit, number series, stock) has no two-session deadlock test.
 - [Due: Launch] [From: Phase 5B] CRM, deals, price list and quote tables need header sorting, row selection and bulk actions.
 - [Due: Launch] [From: Phase 5B] Audit staff quote PDF downloads.
-- [Due: Launch] [From: Phase 5B] Quote builder: name the field in validation errors, search leads beyond the first 100, merge a re-scanned SKU into its line, and do not offer reserve-on-accept without a location.
+- [Due: Launch] [From: Phase 5B] Quote builder: search leads beyond the first 100, merge a re-scanned SKU into its line, and do not offer reserve-on-accept without a location.
 - [Due: Launch] [From: Phase 5B] CRM / portal polish: translated order status and deal stage in Customer 360, checkbox state in column menus, per-line discount / HSN and place of supply on the public page, `aria-pressed` on the accept / request toggles.
 - [Due: Launch] [From: Phase 5B] Show the saved total margin and below-floor warning when a manager opens an unedited quote.
 - [Due: Launch] [From: Phase 5B] Find the cause of one intermittent Phase 5A E2E failure (desktop Order Hub manual order: no ?orderId= within 60s on a cold server with low RAM; passed on rerun, create response not captured in the trace)
@@ -281,3 +281,8 @@
 - [Due: Launch] [From: Stage 5A] Amazon `ACCEPTED` means received, not listed: poll `getListingStatus` after a live publish or update and mark a later refusal as Action required.
 - [Due: Launch] [From: Stage 5A] Live Shopify and WooCommerce edits: read and store the item id returned by create, send it with Shopify updates, and send `sale_price` in WooCommerce updates, before live calls are switched on.
 - [Due: Launch] [From: Stage 5A] Listing screens: readable labels for marketplace fields (now `hsn`, `procurementSlaDays`), refresh when a job finishes, hide "Queue update" and "Deactivate" on drafts and inactive listings, 44px row checkboxes, translated "selected", column names and channel filter.
+- [Due: Launch] [From: Step 0] Use `useFormErrors` in the forms that still only show a general message: `b2b/account-drawer`, `invoices/*` (e-way bill, invoice drawer, reminders), `integrations/*`, `reconciliation/*`, `notifications/*`, onboarding, sign-in / account, admin, and the AI draft purchase order.
+- [Due: Launch] [From: Step 0] A row error's pop-up counts only the rows that were sent ("row 2" can be the ninth line on the screen; the red field is the right one). Name the SKU instead.
+- [Due: Launch] [From: Step 0] Screen readers hear a general error or a success twice where a form shows it inline and as a pop-up; keep one of the two live.
+- [Due: Launch] [From: Step 0] Refund on a return (`returns/resolve-form.tsx`): with an existing credit note chosen, a typed amount or reference without a payment method is left out without a word. Ask for the method. Older than Step 0.
+- [Due: Launch] [From: Step 0] Visible column labels on the order and POS line inputs (now `aria-label` only), and one fixed row height for the button next to inputs in the bulk dispatch and box rows.

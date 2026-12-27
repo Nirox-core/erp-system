@@ -5,18 +5,16 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { ErrorForm, FormFieldError, useFormErrors } from "@/components/forms/use-form-errors";
 import { updateTaxRatesAction } from "@/app/(dashboard)/settings/actions";
-import { FieldError } from "@/components/catalog/field-hint";
-import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { toastSuccess } from "@/components/ui/toaster";
 import { formatNumber } from "@/lib/format";
 import { normalizeTaxCode } from "@/lib/tax/engine";
-import { INDIA_STARTER, MAX_TAX_CODES, taxRateFieldErrors, taxRatesUpdateSchema, ZERO_RATE_CATEGORIES, type ZeroRateCategory } from "@/lib/tax/rates";
+import { INDIA_STARTER, MAX_TAX_CODES, taxRatesUpdateSchema, ZERO_RATE_CATEGORIES, type ZeroRateCategory } from "@/lib/tax/rates";
 import type { TaxRatesDTO } from "@/lib/tax/queries";
 
 type Row = { key: number; code: string; rate: string; category: ZeroRateCategory | "" };
@@ -37,14 +35,20 @@ const ERROR_CODES = [
 
 export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEdit: boolean }) {
   const t = useTranslations("settings.taxRates");
-  const message = useActionMessage();
   const router = useRouter();
   const locale = useLocale();
   const nextKey = useRef(initial.codes.length);
   const [defaultRate, setDefaultRate] = useState(initial.defaultRate ?? "");
   const [rows, setRows] = useState<Row[]>(() => initial.codes.map((c, key) => ({ key, code: c.code, rate: c.rate, category: c.category ?? "" })));
   const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string[] | undefined>>({});
+  const fields = useFormErrors({
+    groupKey: "tax-rates",
+    labels: { codes: t("codesTitle") },
+    sentence: (_, code) => {
+      const known = ERROR_CODES.find((c) => c === code);
+      return known ? t(`errors.${known}`) : t("errors.invalid");
+    },
+  });
   const [pending, startTransition] = useTransition();
   const readOnly = !canEdit;
   // GSTR-1 table 8 is Indian.
@@ -57,24 +61,16 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
   );
   const saved = new Set(initial.codes.map((c) => normalizeTaxCode(c.code)));
 
-  const texts = (field: string): string[] | undefined =>
-    fieldErrors[field]?.map((code) => {
-      const known = ERROR_CODES.find((c) => c === code);
-      return known ? t(`errors.${known}`) : t("errors.invalid");
-    });
-  const invalid = (field: string, id: string) =>
-    fieldErrors[field] ? { "aria-invalid": true, "aria-describedby": `${id}-error` } : {};
-
   function clearErrors() {
     setError(null);
-    setFieldErrors({});
+    fields.clear("codes");
   }
 
   /** A code that was removed and typed again keeps its saved category on the server, so it is shown (and sent) as that. */
   const categoryOf = (row: Row) => row.category || savedCategories.get(normalizeTaxCode(row.code)) || "";
 
   function change(key: number, patch: Partial<Row>) {
-    clearErrors();
+    setError(null);
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
 
@@ -102,26 +98,20 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
           })
         : [],
     };
-    const parsed = taxRatesUpdateSchema.safeParse(payload);
-    if (!parsed.success) {
-      setFieldErrors(taxRateFieldErrors(parsed.error));
-      setError(t("fixErrors"));
-      return;
-    }
+    if (!fields.validate(taxRatesUpdateSchema, payload)) return;
     startTransition(async () => {
       const result = await updateTaxRatesAction(payload);
       if (!result.ok) {
-        setFieldErrors(result.fieldErrors ?? {});
-        setError(result.fieldErrors ? t("fixErrors") : message(result));
+        setError(fields.report(result));
         return;
       }
-      toastSuccess(t("saved"));
+      fields.saved(t("saved"));
       router.refresh();
     });
   }
 
   return (
-    <form onSubmit={onSubmit} className="space-y-6" noValidate>
+    <ErrorForm form={fields} onSubmit={onSubmit} className="space-y-6" noValidate>
       {readOnly ? <p className="text-sm text-muted-foreground">{t("readOnly")}</p> : null}
 
       <dl className="grid gap-3 rounded-md border p-4 text-sm sm:grid-cols-2">
@@ -144,13 +134,12 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
             autoComplete="off"
             value={defaultRate}
             onChange={(e) => {
-              clearErrors();
+              setError(null);
               setDefaultRate(e.target.value);
             }}
             className="min-h-11 tabular-nums"
-            {...invalid("defaultRate", "tax-default")}
+            data-field="defaultRate"
           />
-          <FieldError id="tax-default-error" messages={texts("defaultRate")} />
           <p className="text-xs text-muted-foreground">{t("defaultRateHint")}</p>
         </div>
 
@@ -188,9 +177,8 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
                           value={row.code}
                           onChange={(e) => change(row.key, { code: e.target.value })}
                           className="min-h-11 font-mono"
-                          {...invalid(`codes.${i}.code`, `tax-code-${row.key}`)}
+                          data-field={`codes.${i}.code`}
                         />
-                        <FieldError id={`tax-code-${row.key}-error`} messages={texts(`codes.${i}.code`)} />
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor={`tax-rate-${row.key}`} className="text-xs text-muted-foreground">
@@ -204,9 +192,8 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
                           value={row.rate}
                           onChange={(e) => change(row.key, { rate: e.target.value })}
                           className="min-h-11 text-right tabular-nums"
-                          {...invalid(`codes.${i}.rate`, `tax-rate-${row.key}`)}
+                          data-field={`codes.${i}.rate`}
                         />
-                        <FieldError id={`tax-rate-${row.key}-error`} messages={texts(`codes.${i}.rate`)} />
                       </div>
                       <div className="col-span-2 flex min-h-11 items-center justify-between gap-2 sm:col-span-1 sm:mt-[1.875rem]">
                         <span className="text-xs text-muted-foreground tabular-nums">
@@ -240,13 +227,12 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
                             value={categoryOf(row)}
                             onChange={(e) => change(row.key, { category: ZERO_RATE_CATEGORIES.find((c) => c === e.target.value) ?? "" })}
                             className="min-h-11"
-                            {...invalid(`codes.${i}.category`, `tax-category-${row.key}`)}
+                            data-field={`codes.${i}.category`}
                           >
                             {/* A saved choice can be changed but not removed. */}
                             {savedCategories.get(code) ? null : <option value="">{t("categories.unset")}</option>}
                             {ZERO_RATE_CATEGORIES.map((c) => <option key={c} value={c}>{t(`categories.${c}`)}</option>)}
                           </NativeSelect>
-                          <FieldError id={`tax-category-${row.key}-error`} messages={texts(`codes.${i}.category`)} />
                           <p className="text-xs text-muted-foreground">{t("categoryHint")}</p>
                         </div>
                       ) : null}
@@ -255,7 +241,7 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
                 })}
               </ul>
             )}
-            <FieldError id="tax-codes-error" messages={texts("codes")} />
+            <FormFieldError form={fields} name="codes" />
             {canEdit ? (
               <div className="space-y-1.5">
                 <div className="flex flex-wrap gap-2">
@@ -308,6 +294,6 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
           </Button>
         ) : null}
       </fieldset>
-    </form>
+    </ErrorForm>
   );
 }

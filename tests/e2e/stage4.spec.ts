@@ -434,7 +434,7 @@ test("supplier return: draft without a PDF, issued debit note, supplier credit i
   await page.goto(`/procurement?poId=${poId}`);
   await dialog(page).getByLabel("Amount (INR)").fill("400");
   await dialog(page).getByRole("button", { name: "Record payment" }).click();
-  await expect(dialog(page).getByText("Payment recorded.")).toBeVisible();
+  await expect(page.locator("[data-toast-item='success']").filter({ hasText: "Payment recorded." })).toBeVisible();
 
   await dialog(page).getByRole("link", { name: "Return goods to supplier" }).click();
   await page.waitForURL(/\/procurement\/debit-notes\?.*forPo=/);
@@ -519,7 +519,7 @@ test("UPI ID: the invoice PDF gets the QR code, and clearing the ID removes it",
   };
   const saved = () => db(async (sql) => (await sql<{ upi_id: string | null }[]>`select upi_id from public.tenants where id = ${TENANT_ONE}`)[0]!.upi_id);
   await save("not a upi id", "");
-  await expect(page.getByText("Enter a UPI ID like shopname@okaxis.")).toBeVisible();
+  await expect(page.getByText("Enter a UPI ID like shopname@okaxis.", { exact: true })).toBeVisible();
   await screenCheck(page);
   await save("founder.shop@okaxis", "Founder & Sons");
   await expect.poll(saved).toBe("founder.shop@okaxis");

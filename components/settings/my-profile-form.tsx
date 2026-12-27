@@ -4,8 +4,9 @@ import { Loader2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { myProfileUpdateSchema } from "@/lib/tenant/business-profile";
 import { updateMyProfileAction } from "@/app/(dashboard)/settings/actions";
-import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,30 +16,29 @@ import type { MyProfileDTO } from "@/lib/tenant/queries";
 export function MyProfileForm({ initial }: { initial: MyProfileDTO }) {
   const t = useTranslations("settings.myProfile");
   const tCommon = useTranslations("common");
-  const message = useActionMessage();
   const [fullName, setFullName] = useState(initial.fullName ?? "");
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "my-profile" });
   const [pending, startTransition] = useTransition();
 
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setSuccess(null);
+    const input = { fullName };
+    if (!fields.validate(myProfileUpdateSchema, input)) return;
     startTransition(async () => {
-      const res = await updateMyProfileAction({ fullName });
+      const res = await updateMyProfileAction(input);
       if (!res.ok) {
-        setError(message(res));
+        setError(fields.report(res));
         return;
       }
-      setSuccess(tCommon("saved"));
+      fields.saved();
     });
   }
 
   return (
-    <form onSubmit={onSubmit} className="space-y-4" noValidate>
+    <ErrorForm form={fields} onSubmit={onSubmit} className="space-y-4" noValidate>
       {error ? <Alert variant="destructive">{error}</Alert> : null}
-      {success ? <Alert variant="success">{success}</Alert> : null}
       <fieldset disabled={pending} className="space-y-4">
         <div className="space-y-1.5">
           <Label htmlFor="mp-email">{t("email")}</Label>
@@ -48,6 +48,7 @@ export function MyProfileForm({ initial }: { initial: MyProfileDTO }) {
           <Label htmlFor="mp-name">{t("fullName")}</Label>
           <Input
             id="mp-name"
+            name="fullName"
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
             required
@@ -62,6 +63,6 @@ export function MyProfileForm({ initial }: { initial: MyProfileDTO }) {
           {pending ? tCommon("saving") : tCommon("save")}
         </Button>
       </fieldset>
-    </form>
+    </ErrorForm>
   );
 }

@@ -1,10 +1,12 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useRef, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { warehouseCreateSchema } from "@/lib/catalog/schemas";
+import { brandingSchema } from "@/lib/tenant/workspace-schemas";
 import { addLocationAction, updateBrandingAction } from "@/app/(dashboard)/settings/actions";
-import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,45 +32,44 @@ function Feedback({ error, success }: { error: string | null; success: string | 
 export function BrandingForm({ initial, canEdit }: { initial: Branding; canEdit: boolean }) {
   const t = useTranslations("settings");
   const tCommon = useTranslations("common");
-  const message = useActionMessage();
   const [accent, setAccent] = useState(initial.accentColor);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-  const [logoError, setLogoError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const formRef = useRef<HTMLFormElement>(null);
+  const fields = useFormErrors({
+    groupKey: "branding",
+    sentence: (field, code) => (field !== "logo" ? null : code === "too_large" ? t("logoTooLarge") : code === "unsupported_type" ? t("logoUnsupported") : null),
+  });
 
-  function checkLogo(file: File | undefined) {
-    setLogoError(null);
-    if (!file) return;
-    if (!LOGO_TYPES.includes(file.type)) setLogoError(t("logoUnsupported"));
-    else if (file.size > LOGO_MAX_BYTES) setLogoError(t("logoTooLarge"));
+  /** False = the file cannot be used, and its field says why. */
+  function checkLogo(file: FormDataEntryValue | null | undefined): boolean {
+    if (!(file instanceof File) || file.size === 0) return true;
+    const problem = !LOGO_TYPES.includes(file.type) ? "unsupported_type" : file.size > LOGO_MAX_BYTES ? "too_large" : null;
+    if (problem) fields.show({ logo: problem });
+    return problem === null;
   }
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (logoError) return;
-    const data = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const data = new FormData(form);
     setError(null);
-    setSuccess(null);
+    if (!fields.validate(brandingSchema, { accentColor: data.get("accentColor"), quoteFooter: data.get("quoteFooter") ?? "", removeLogo: data.get("removeLogo") === "on" })) return;
+    if (!checkLogo(data.get("logo"))) return;
     startTransition(async () => {
       const result = await updateBrandingAction(data);
       if (result.ok) {
-        setSuccess(tCommon("saved"));
-        const file = formRef.current?.querySelector<HTMLInputElement>('input[type="file"]');
+        fields.saved();
+        const file = form.querySelector<HTMLInputElement>('input[type="file"]');
         if (file) file.value = "";
         return;
       }
-      const logoIssue = result.fieldErrors?.logo?.[0];
-      if (logoIssue === "too_large") setLogoError(t("logoTooLarge"));
-      else if (logoIssue === "unsupported_type") setLogoError(t("logoUnsupported"));
-      setError(message(result));
+      setError(fields.report(result));
     });
   }
 
   return (
-    <form ref={formRef} onSubmit={onSubmit} className="space-y-4" noValidate>
-      <Feedback error={error} success={success} />
+    <ErrorForm form={fields} onSubmit={onSubmit} className="space-y-4" noValidate>
+      {error ? <Alert variant="destructive">{error}</Alert> : null}
       {!canEdit ? <p className="text-sm text-muted-foreground">{t("readOnly")}</p> : null}
       <fieldset disabled={!canEdit || pending} className="space-y-4">
         <div className="grid gap-4">
@@ -103,25 +104,21 @@ export function BrandingForm({ initial, canEdit }: { initial: Branding; canEdit:
                 <span className="px-1 text-center text-[10px] leading-tight text-muted-foreground">{t("noLogo")}</span>
               )}
             </span>
-            <Input
-              id="ws-logo"
-              name="logo"
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              onChange={(e) => checkLogo(e.target.files?.[0])}
-              aria-describedby="ws-logo-hint ws-logo-error"
-              aria-invalid={Boolean(logoError) || undefined}
-              className="min-h-11 max-w-xs cursor-pointer py-2"
-            />
+            <div className="min-w-0 max-w-xs flex-1 space-y-1">
+              <Input
+                id="ws-logo"
+                name="logo"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(e) => checkLogo(e.target.files?.[0])}
+                aria-describedby="ws-logo-hint"
+                className="min-h-11 cursor-pointer py-2"
+              />
+            </div>
           </div>
           <p id="ws-logo-hint" className="text-xs text-muted-foreground">
             {t("logoHint")}
           </p>
-          {logoError ? (
-            <p id="ws-logo-error" className="text-xs text-destructive" role="alert">
-              {logoError}
-            </p>
-          ) : null}
           {initial.logoUrl ? (
             <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
               <input type="checkbox" name="removeLogo" className="size-4 cursor-pointer" />
@@ -139,20 +136,20 @@ export function BrandingForm({ initial, canEdit }: { initial: Branding; canEdit:
       </fieldset>
       {canEdit ? (
         <div className="flex justify-end">
-          <Button type="submit" className="min-h-11 cursor-pointer" disabled={pending || Boolean(logoError)}>
+          <Button type="submit" className="min-h-11 cursor-pointer" disabled={pending}>
             {pending ? tCommon("saving") : tCommon("save")}
           </Button>
         </div>
       ) : null}
-    </form>
+    </ErrorForm>
   );
 }
 
 export function AddLocationForm() {
   const t = useTranslations("settings");
   const tOnb = useTranslations("onboarding");
-  const message = useActionMessage();
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "add-location" });
   const [success, setSuccess] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -162,26 +159,30 @@ export function AddLocationForm() {
     const data = new FormData(form);
     setError(null);
     setSuccess(null);
+    const input = {
+      code: String(data.get("code") ?? ""),
+      name: String(data.get("name") ?? ""),
+      type: data.get("type") === "store" ? ("store" as const) : ("warehouse" as const),
+      city: String(data.get("city") ?? ""),
+    };
+    // The same record the server action hands to the locations screen's rules.
+    if (!fields.validate(warehouseCreateSchema, { code: input.code, name: input.name, isRetailStore: input.type === "store", address: input.city ? { city: input.city } : {} })) return;
     startTransition(async () => {
-      const result = await addLocationAction({
-        code: String(data.get("code") ?? ""),
-        name: String(data.get("name") ?? ""),
-        type: data.get("type") === "store" ? "store" : "warehouse",
-        city: String(data.get("city") ?? ""),
-      });
+      const result = await addLocationAction(input);
       if (result.ok) {
         form.reset();
+        fields.saved();
         setSuccess(t("locationAdded"));
       } else {
-        setError(message(result));
+        setError(fields.report(result));
       }
     });
   }
 
   return (
-    <form onSubmit={onSubmit} className="space-y-3" noValidate>
+    <ErrorForm form={fields} onSubmit={onSubmit} className="space-y-3" noValidate>
       <Feedback error={error} success={success} />
-      <fieldset disabled={pending} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[8rem_1fr_9rem_1fr_auto] lg:items-end">
+      <fieldset disabled={pending} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[8rem_1fr_9rem_1fr_auto] lg:items-start">
         <div className="space-y-1.5">
           <Label htmlFor="loc-code">{t("code")}</Label>
           <Input
@@ -207,12 +208,12 @@ export function AddLocationForm() {
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="loc-city">{tOnb("city")}</Label>
-          <Input id="loc-city" name="city" maxLength={100} className="min-h-11" />
+          <Input id="loc-city" data-field="address.city" name="city" maxLength={100} className="min-h-11" />
         </div>
-        <Button type="submit" className="min-h-11 cursor-pointer">
+        <Button type="submit" className="min-h-11 cursor-pointer lg:mt-5">
           {pending ? t("adding") : t("addLocation")}
         </Button>
       </fieldset>
-    </form>
+    </ErrorForm>
   );
 }

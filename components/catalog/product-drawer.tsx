@@ -3,7 +3,7 @@
 import { Loader2, PackagePlus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 
 import {
   createProductAction,
@@ -15,7 +15,7 @@ import {
 } from "@/app/(dashboard)/catalog/actions";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
 import { ComboBadge } from "@/components/catalog/combo-badge";
-import { FieldError } from "@/components/catalog/field-hint";
+import { ErrorForm, FormFieldError, invalidProps, useFormErrors, type FormErrors } from "@/components/forms/use-form-errors";
 import { BUNDLE_MAX_COMPONENT_QTY, BUNDLE_MAX_COMPONENTS } from "@/lib/catalog/bundle-limits";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
@@ -37,9 +37,9 @@ import {
 import { StockingBadges } from "@/components/inventory/batch-badges";
 import { ProductBatches } from "@/components/inventory/product-batches";
 import { StockAdjustSheet } from "@/components/inventory/stock-adjust-sheet";
-import { useFieldMessages } from "@/components/settings/use-field-messages";
 import type { CatalogMeta, ProductDetailDTO, StockLevelDTO } from "@/lib/catalog/dto";
-import { REPLENISHMENT_MODES } from "@/lib/catalog/schemas";
+import { bundleItemsSchema, productCreateSchema, productUpdateSchema, REPLENISHMENT_MODES } from "@/lib/catalog/schemas";
+import { customUnit, UNITS_OF_MEASURE } from "@/lib/catalog/uom";
 import { fromCm, fromKg, toCm, toKg } from "@/lib/catalog/units";
 import { formatMoney, formatNumber } from "@/lib/format";
 import { taxCodeState, type TaxCodeTable } from "@/lib/tax/rates";
@@ -103,7 +103,6 @@ export function ProductDrawer({
   );
   /** Created and opening in edit mode: a second Save here would only try to create it again. */
   const [leaving, setLeaving] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [displayWeightUnit, setDisplayWeightUnit] = useState<"kg" | "lb">(meta.weightUnit);
   const [displayDimUnit, setDisplayDimUnit] = useState<"cm" | "in">(meta.dimensionUnit);
   const [isBundle, setIsBundle] = useState(detail?.product.isBundle ?? false);
@@ -114,7 +113,43 @@ export function ProductDrawer({
     Object.entries(detail?.product.variantAttributes ?? {}).map(([key, value]) => ({ key, value }))
   );
   const tBatches = useTranslations("batches");
-  const fieldMessages = useFieldMessages();
+  const form = useFormErrors({
+    groupKey: "product",
+    labels: {
+      sku: t("fieldSku"),
+      uom: t("fieldUom"),
+      name: t("fieldName"),
+      description: t("fieldDescription"),
+      brand: t("fieldBrand"),
+      category: t("fieldCategory"),
+      barcode: t("fieldBarcode"),
+      barcodeType: t("fieldBarcodeType"),
+      costPrice: t("fieldCost"),
+      mrp: t("fieldMrp"),
+      sellingPrice: t("fieldSell"),
+      weight: t("fieldWeight", { unit: displayWeightUnit }),
+      length: t("fieldLength", { unit: displayDimUnit }),
+      width: t("fieldWidth", { unit: displayDimUnit }),
+      height: t("fieldHeight", { unit: displayDimUnit }),
+      hsnSac: t("fieldHsnSac"),
+      taxCode: t("fieldTaxCode"),
+      isBundle: t("fieldIsBundle"),
+      bundleItems: t("bundleComponents"),
+      "bundleItems.*.componentProductId": t("bundleComponent"),
+      "bundleItems.*.quantity": t("bundleQuantity"),
+      items: t("bundleComponents"),
+      "items.*.componentProductId": t("bundleComponent"),
+      "items.*.quantity": t("bundleQuantity"),
+      variantOf: t("addVariant"),
+      variantAttributes: t("variantAttributes"),
+      trackInventory: t("fieldTrackInventory"),
+      trackExpiry: tBatches("fieldTrackExpiry"),
+      expiryWarningDays: tBatches("fieldWarningDays"),
+      replenishmentMode: tBatches("fieldReplenishment"),
+      reorderPoint: t("fieldReorderPoint"),
+    },
+    sentence: (field, code) => (field === "taxCode" ? t("taxCodeRejected") : field === "expiryWarningDays" && code !== "required" ? tBatches("warningDaysRange") : null),
+  });
   const [trackInventory, setTrackInventory] = useState(detail?.product.trackInventory ?? true);
   const [trackExpiry, setTrackExpiry] = useState(detail?.product.trackExpiry ?? false);
   const [adjustRow, setAdjustRow] = useState<StockLevelDTO | null>(null);
@@ -290,11 +325,9 @@ export function ProductDrawer({
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!canManage) return;
-    const form = e.currentTarget;
-    const fd = new FormData(form);
+    const fd = new FormData(e.currentTarget);
     setError(null);
     setSuccess(null);
-    setFieldErrors({});
 
     const barcodeTypeRaw = String(fd.get("barcodeType") ?? "");
     const barcodeType =
@@ -324,7 +357,7 @@ export function ProductDrawer({
       taxCode: taxCode || null,
       // Not shown (sales use the workspace's default profile); the stored value is kept.
       taxProfileId: product?.taxProfileId ?? null,
-      reorderPoint: Number(fd.get("reorderPoint") ?? 0),
+      reorderPoint: String(fd.get("reorderPoint") ?? ""),
       variantOf: String(fd.get("variantOf") ?? "") || variantParentId || null,
       variantAttributes: Object.fromEntries(
         variantAttrs.filter((row) => row.key.trim() && row.value.trim()).map((row) => [row.key.trim(), row.value.trim()])
@@ -338,13 +371,16 @@ export function ProductDrawer({
       bundleItems: isBundle ? bundleItems : [],
     };
 
+    const update = mode === "edit" && product ? { ...payload, productId: product.id, expectedUpdatedAt: loadedUpdatedAt.current } : null;
+    if (!form.validate(update ? productUpdateSchema : productCreateSchema, update ?? payload)) return;
+
     startTransition(async () => {
       const pendingImages = [...queuedImages];
       const result =
         mode === "create"
           ? await createProductAction(payload)
-          : product
-            ? await saveEdits({ ...payload, productId: product.id, expectedUpdatedAt: loadedUpdatedAt.current })
+          : update
+            ? await saveEdits(update)
             : { ok: false as const, error: "not_found" as const };
 
       if (result.ok) {
@@ -352,6 +388,7 @@ export function ProductDrawer({
           const productId = result.data.productId;
           setLeaving(true);
           const uploadsOk = await uploadQueuedForProduct(productId, pendingImages);
+          form.saved();
           onCreated(productId, uploadsOk ? "saved" : "images_pending");
           return;
         }
@@ -363,20 +400,13 @@ export function ProductDrawer({
             return;
           }
         }
-        setSuccess(tCommon("saved"));
+        form.saved();
         router.refresh();
         return;
       }
-      if (result.fieldErrors) {
-        const next: Record<string, string[]> = {};
-        for (const [key, val] of Object.entries(result.fieldErrors)) {
-          if (val?.length) next[key] = val;
-        }
-        setFieldErrors(next);
-      }
       // The database refuses the switch while there is stock: say so next to the switch as well.
       if (result.error === "expiry_tracking_locked") setExpiryLocked(true);
-      setError(message(result));
+      setError(form.fail(result));
     });
   }
 
@@ -401,6 +431,7 @@ export function ProductDrawer({
     });
   }
 
+  const savedUnit = customUnit(product?.uom);
   const readOnly = !canManage || mode === "closed";
 
   const showExpired = product !== undefined && !product.isBundle && (product.trackExpiry || Number(product.stock.expired) > 0);
@@ -465,7 +496,7 @@ export function ProductDrawer({
 
           {/* Hidden, not unmounted, on the other tabs, so typed but unsaved edits are kept. */}
           <div hidden={tab !== "details"}>
-            <form onSubmit={onSubmit} className="space-y-4" noValidate>
+            <ErrorForm form={form} onSubmit={onSubmit} className="space-y-4">
               <fieldset disabled={readOnly || pending || leaving} className="space-y-4">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
@@ -477,14 +508,18 @@ export function ProductDrawer({
                       defaultValue={product?.sku}
                       className="min-h-11 font-mono tabular-nums"
                       autoComplete="off"
-                      aria-invalid={Boolean(fieldErrors.sku) || undefined}
-                      aria-describedby={fieldErrors.sku ? "pf-sku-error" : undefined}
                     />
-                    <FieldError id="pf-sku-error" messages={fieldErrors.sku} />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="pf-uom">{t("fieldUom")}</Label>
-                    <Input id="pf-uom" name="uom" defaultValue={product?.uom ?? "ea"} className="min-h-11" />
+                    <NativeSelect id="pf-uom" name="uom" defaultValue={product?.uom ?? "ea"} className="min-h-11">
+                      {savedUnit !== null ? <option value={savedUnit}>{savedUnit}</option> : null}
+                      {UNITS_OF_MEASURE.map((unit) => (
+                        <option key={unit} value={unit}>
+                          {t(`uom.${unit}`)}
+                        </option>
+                      ))}
+                    </NativeSelect>
                   </div>
                 </div>
                 <div className="space-y-1.5">
@@ -507,7 +542,8 @@ export function ProductDrawer({
                     defaultValue={product?.category}
                     options={localCategories}
                     disabled={readOnly}
-                    fieldErrors={fieldErrors.category}
+                    fieldErrors={form.messages("category")}
+                    onValueChange={() => form.clear("category")}
                     onCreated={(normalized) => {
                       setLocalCategories((prev) =>
                         prev.some((c) => c.toLowerCase() === normalized.toLowerCase())
@@ -638,14 +674,11 @@ export function ProductDrawer({
                     <Label htmlFor="pf-tax-code">{t("fieldTaxCode")}</Label>
                     <NativeSelect
                       id="pf-tax-code"
+                      data-field="taxCode"
                       value={taxCode}
                       onChange={(e) => setTaxCode(e.target.value)}
                       className="min-h-11 tabular-nums"
-                      aria-invalid={Boolean(fieldErrors.taxCode) || undefined}
-                      aria-describedby={cn(
-                        fieldErrors.taxCode && "pf-tax-code-error",
-                        keepsUnknownTax && "pf-tax-code-warning"
-                      ) || undefined}
+                      aria-describedby={keepsUnknownTax ? "pf-tax-code-warning" : undefined}
                     >
                       <option value="">
                         {tax?.defaultRate ? t("taxCodeNone", { rate: tax.defaultRate }) : t("taxCodeNoneNoRate")}
@@ -661,10 +694,6 @@ export function ProductDrawer({
                         </option>
                       ))}
                     </NativeSelect>
-                    <FieldError
-                      id="pf-tax-code-error"
-                      messages={fieldErrors.taxCode ? [t("taxCodeRejected")] : undefined}
-                    />
                   </div>
                   {keepsUnknownTax ? (
                     <p
@@ -694,30 +723,28 @@ export function ProductDrawer({
                     components={detail?.bundleItems ?? []}
                     bundleProductId={product?.id ?? null}
                     onChange={setBundleItems}
-                    fieldErrors={fieldErrors.bundleItems}
+                    form={form}
                   />
                 ) : null}
                 {mode === "edit" && product?.isBundle && canManage ? (
                   <Button
                     type="button"
+                    data-form-actions
                     variant="outline"
                     className="min-h-11"
                     disabled={pending}
                     onClick={() => {
                       if (!product) return;
                       setError(null);
+                      const input = { bundleProductId: product.id, items: bundleItems };
+                      if (!form.validate(bundleItemsSchema, input)) return;
                       startTransition(async () => {
-                        const result = await setBundleItemsAction({
-                          bundleProductId: product.id,
-                          items: bundleItems
-                            .filter((line) => line.componentProductId)
-                            .map((line) => ({ componentProductId: line.componentProductId, quantity: line.quantity })),
-                        });
+                        const result = await setBundleItemsAction(input);
                         if (!result.ok) {
-                          setError(message(result));
+                          setError(form.fail(result));
                           return;
                         }
-                        setSuccess(t("saveBundle"));
+                        form.saved();
                         router.refresh();
                       });
                     }}
@@ -727,7 +754,16 @@ export function ProductDrawer({
                 ) : null}
                 {mode === "create" && variantParentId ? <input type="hidden" name="variantOf" value={variantParentId} /> : null}
                 {(mode === "create" || product?.variantOf || variantParentId) && !isBundle ? (
-                  <VariantAttributes rows={variantAttrs} onChange={setVariantAttrs} />
+                  <>
+                    <VariantAttributes
+                      rows={variantAttrs}
+                      onChange={(rows) => {
+                        setVariantAttrs(rows);
+                        form.clear("variantAttributes");
+                      }}
+                    />
+                    <FormFieldError form={form} name="variantAttributes" />
+                  </>
                 ) : null}
                 {detail && detail.variants.length > 0 ? (
                   <ul className="divide-y rounded-md border text-sm">
@@ -774,14 +810,15 @@ export function ProductDrawer({
                             checked={trackExpiry && trackInventory}
                             disabled={!trackInventory || expiryLocked}
                             onChange={(e) => setTrackExpiry(e.target.checked)}
-                            aria-describedby={cn("pf-expiry-hint", fieldErrors.trackExpiry && "pf-expiry-error")}
+                            data-field="trackExpiry"
+                            {...invalidProps(form, "trackExpiry", "pf-expiry-error", "pf-expiry-hint")}
                           />
                           {tBatches("fieldTrackExpiry")}
                         </label>
                         <p id="pf-expiry-hint" className="text-xs text-muted-foreground">
                           {tBatches(!trackInventory ? "trackExpiryNeedsStock" : expiryLocked ? "trackExpiryLocked" : "trackExpiryHint")}
                         </p>
-                        <FieldError id="pf-expiry-error" messages={fieldMessages(fieldErrors.trackExpiry)} />
+                        <FormFieldError form={form} name="trackExpiry" id="pf-expiry-error" />
                       </div>
                       {canTrackExpiry && trackExpiry ? (
                         <div className="space-y-1.5">
@@ -795,11 +832,9 @@ export function ProductDrawer({
                             step={1}
                             defaultValue={product?.expiryWarningDays ?? 30}
                             className="min-h-11 tabular-nums"
-                            aria-invalid={Boolean(fieldErrors.expiryWarningDays) || undefined}
-                            aria-describedby={cn("pf-days-hint", fieldErrors.expiryWarningDays && "pf-days-error")}
+                            aria-describedby="pf-days-hint"
                           />
                           <p id="pf-days-hint" className="text-xs text-muted-foreground">{tBatches("warningDaysHint")}</p>
-                          <FieldError id="pf-days-error" messages={fieldErrors.expiryWarningDays ? [tBatches("warningDaysRange")] : undefined} />
                         </div>
                       ) : null}
                       <div className="space-y-1.5">
@@ -819,8 +854,8 @@ export function ProductDrawer({
                   <Input
                     id="pf-reorder"
                     name="reorderPoint"
-                    type="number"
-                    min={0}
+                    inputMode="numeric"
+                    autoComplete="off"
                     defaultValue={product?.reorderPoint ?? 0}
                     className="min-h-11 tabular-nums"
                   />
@@ -914,7 +949,7 @@ export function ProductDrawer({
               ) : (
                 <p className="text-sm text-muted-foreground">{t("readOnlyProduct")}</p>
               )}
-            </form>
+            </ErrorForm>
           </div>
 
           {tab === "inventory" && product ? (
@@ -1066,14 +1101,14 @@ function BundleEditor({
   components,
   bundleProductId,
   onChange,
-  fieldErrors,
+  form,
 }: {
   lines: BundleLine[];
   known: PickerProduct[];
   components: { componentProductId: string; sku: string; name: string }[];
   bundleProductId: string | null;
   onChange: (lines: BundleLine[]) => void;
-  fieldErrors?: string[];
+  form: FormErrors;
 }) {
   const t = useTranslations("catalog");
   const tCommon = useTranslations("common");
@@ -1084,6 +1119,10 @@ function BundleEditor({
     return seed;
   });
 
+  const id = useId();
+  // A new product sends its lines as `bundleItems`; "Save combo items" sends them as `items`.
+  const path = Object.keys(form.errors).some((key) => key.split(".")[0] === "items") ? "items" : "bundleItems";
+
   const filledCount = lines.filter((l) => l.componentProductId).length;
 
   function pick(index: number, hit: ProductSearchHit) {
@@ -1093,6 +1132,7 @@ function BundleEditor({
     if (!line) return;
     next[index] = { ...line, componentProductId: hit.id };
     onChange(next);
+    form.clear(`${path}.${index}.componentProductId`);
   }
 
   function addLine() {
@@ -1117,22 +1157,27 @@ function BundleEditor({
             excludeProductIds={excludeIds.filter((id) => id !== line.componentProductId)}
             forBundleProductId={bundleProductId}
             onPick={(hit) => pick(idx, hit)}
+            errorId={form.messages(`${path}.${idx}.componentProductId`) ? `${id}-${idx}-error` : undefined}
           />
+          <FormFieldError form={form} name={`${path}.${idx}.componentProductId`} id={`${id}-${idx}-error`} />
           <div className="flex gap-2">
-            <Input
-              value={line.quantity}
-              inputMode="numeric"
-              min={1}
-              max={BUNDLE_MAX_COMPONENT_QTY}
-              aria-label={t("qty")}
-              className="min-h-11 tabular-nums"
-              onChange={(e) => {
-                const next = [...lines];
-                next[idx] = { ...line, quantity: e.target.value };
-                onChange(next);
-              }}
-            />
-            <Button type="button" variant="outline" className="min-h-11" onClick={() => onChange(lines.filter((_, i) => i !== idx))}>
+            <div className="min-w-0 flex-1 space-y-1">
+              <Input
+                value={line.quantity}
+                data-field={`${path}.${idx}.quantity`}
+                inputMode="numeric"
+                min={1}
+                max={BUNDLE_MAX_COMPONENT_QTY}
+                aria-label={t("qty")}
+                className="min-h-11 tabular-nums"
+                onChange={(e) => {
+                  const next = [...lines];
+                  next[idx] = { ...line, quantity: e.target.value };
+                  onChange(next);
+                }}
+              />
+            </div>
+            <Button type="button" variant="outline" className="min-h-11" onClick={() => { onChange(lines.filter((_, i) => i !== idx)); form.clear(path); }}>
               {tCommon("remove")}
             </Button>
           </div>
@@ -1147,7 +1192,7 @@ function BundleEditor({
       >
         {t("addBundleLine")}
       </Button>
-      <FieldError id="bundle-errors" messages={fieldErrors} />
+      <FormFieldError form={form} name={path} />
     </div>
   );
 }

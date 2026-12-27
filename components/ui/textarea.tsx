@@ -1,9 +1,15 @@
+"use client";
+
 import * as React from "react";
 
+import { useFieldSlot } from "@/components/ui/field-slot";
 import { cn } from "@/lib/utils";
 
 const Textarea = React.forwardRef<HTMLTextAreaElement, React.ComponentProps<"textarea">>(
-  ({ className, ...props }, ref) => (
+  ({ className, ...props }, ref) => {
+    const { aria, error } = useFieldSlot(props);
+    return (
+      <>
     <textarea
       ref={ref}
       className={cn(
@@ -11,8 +17,12 @@ const Textarea = React.forwardRef<HTMLTextAreaElement, React.ComponentProps<"tex
         className
       )}
       {...props}
+      {...aria}
     />
-  )
+      {error}
+      </>
+    );
+  }
 );
 Textarea.displayName = "Textarea";
 

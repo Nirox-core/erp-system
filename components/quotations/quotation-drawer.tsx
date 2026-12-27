@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 
+import { ErrorForm, FormFieldError, useFormErrors } from "@/components/forms/use-form-errors";
 import type { ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
 import {
   convertQuotationAction,
@@ -39,7 +40,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import type { QuoteDetail, QuotePreview } from "@/lib/crm/dto";
 import { endOfDayIso } from "@/lib/crm/end-of-day";
-import { QUOTE_CONVERT_TARGETS } from "@/lib/crm/schemas";
+import { QUOTE_CONVERT_TARGETS, quoteSaveSchema } from "@/lib/crm/schemas";
 import type { ActionFailure } from "@/lib/db/errors";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
 import type { AddressDto, B2bAccountDto } from "@/lib/orders/dto";
@@ -141,7 +142,6 @@ export function QuotationDrawer({
   notice: string | null;
 }) {
   const t = useTranslations("quotations");
-  const tCrm = useTranslations("crm");
   const tTax = useTranslations("lineTax");
   const tCommon = useTranslations("common");
   const locale = useLocale();
@@ -176,6 +176,7 @@ export function QuotationDrawer({
   const [assignee, setAssignee] = useState(quote?.assignedUserId ?? "");
   const [preview, setPreview] = useState<QuotePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "quotation", labels: { lines: t("linesLabel"), expiresAt: t("expiresOn") } });
   const [pending, startTransition] = useTransition();
   const [, startPreview] = useTransition();
   const [convertOpen, setConvertOpen] = useState(false);
@@ -190,7 +191,10 @@ export function QuotationDrawer({
   const [confirming, setConfirming] = useState<"cancel" | "delete" | "revoke_link" | null>(null);
   const idempotencyKey = useRef(newIdempotencyKey());
   const convertKey = useRef(newIdempotencyKey());
-  const formRef = useRef<HTMLFormElement>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const attachForm = useCallback((element: HTMLFormElement | null) => {
+    formRef.current = element;
+  }, []);
   const previewSeq = useRef(0);
   const currencyRef = useRef<string | null>(null);
 
@@ -215,26 +219,10 @@ export function QuotationDrawer({
     }
   }, [documentCurrency]);
 
-  function fail(result: ActionFailure) {
-    const extra = Object.values(result.fieldErrors ?? {})
-      .flat()
-      .filter((code): code is string => Boolean(code))
-      .map((code) => {
-        switch (code) {
-          case "required":
-            return tCrm("validationRequired");
-          case "invalid_phone":
-            return tCrm("validationPhone");
-          case "invalid_currency":
-            return tCrm("validationCurrency");
-          case "discount_exceeds":
-            return tCrm("validationDiscount");
-          default:
-            return code;
-        }
-      })
-      .join(" ");
-    setError(extra || message(result));
+  const fail = (result: ActionFailure) => setError(fields.report(result));
+  /** For the steps that are not part of this form (convert). */
+  function failStep(result: ActionFailure) {
+    setError(message(result));
     reportError(result);
   }
 
@@ -242,7 +230,7 @@ export function QuotationDrawer({
     const form = formRef.current;
     if (!form) return { billingAddress: billing, shippingAddress: shipping };
     const fd = new FormData(form);
-    return { billingAddress: readAddress(fd, "billing"), shippingAddress: readAddress(fd, "shipping") };
+    return { billingAddress: readAddress(fd, "billingAddress"), shippingAddress: readAddress(fd, "shippingAddress") };
   }
 
   function payload() {
@@ -416,7 +404,7 @@ export function QuotationDrawer({
             )}
           </SheetDescription>
         </SheetHeader>
-        <form ref={formRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4" onSubmit={(event) => event.preventDefault()}>
+        <ErrorForm form={fields} onAttach={attachForm} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4" onSubmit={(event) => event.preventDefault()}>
           {notice ? <Alert variant="success">{notice}</Alert> : null}
           {error ? <Alert variant="destructive">{error}</Alert> : null}
           {confirmClose ? (
@@ -444,7 +432,7 @@ export function QuotationDrawer({
               <div className="space-y-1.5">
                 <Label htmlFor="q-lead">{t("lead")}</Label>
                 <NativeSelect
-                  id="q-lead"
+                  id="q-lead" data-field="leadId"
                   className="min-h-11"
                   value={leadId}
                   onChange={(event) => {
@@ -466,7 +454,7 @@ export function QuotationDrawer({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="q-account">{t("account")}</Label>
-                <NativeSelect id="q-account" className="min-h-11" value={accountId} onChange={(event) => chooseAccount(event.target.value)}>
+                <NativeSelect id="q-account" data-field="b2bAccountId" className="min-h-11" value={accountId} onChange={(event) => chooseAccount(event.target.value)}>
                   <option value="">{t("none")}</option>
                   {accounts.map((item) => (
                     <option key={item.id} value={item.id}>
@@ -477,7 +465,7 @@ export function QuotationDrawer({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="q-warehouse">{t("warehouse")}</Label>
-                <NativeSelect id="q-warehouse" className="min-h-11" value={warehouseId} onChange={(event) => {
+                <NativeSelect id="q-warehouse" data-field="warehouseId" className="min-h-11" value={warehouseId} onChange={(event) => {
                   setWarehouseId(event.target.value);
                   setLines((current) => current.map((line) => ({ ...line, available: null })));
                 }}>
@@ -491,11 +479,11 @@ export function QuotationDrawer({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="q-currency">{t("currency")}</Label>
-                <Input id="q-currency" value={currency} maxLength={3} placeholder={t("currencyHint")} onChange={(event) => setCurrency(event.target.value)} className="min-h-11 font-mono uppercase tabular-nums" />
+                <Input id="q-currency" data-field="currency" value={currency} maxLength={3} placeholder={t("currencyHint")} onChange={(event) => setCurrency(event.target.value)} className="min-h-11 font-mono uppercase tabular-nums" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="q-list">{t("priceList")}</Label>
-                <NativeSelect id="q-list" className="min-h-11" value={priceListId} onChange={(event) => setPriceListId(event.target.value)}>
+                <NativeSelect id="q-list" data-field="priceListId" className="min-h-11" value={priceListId} onChange={(event) => setPriceListId(event.target.value)}>
                   <option value="">{t("none")}</option>
                   {priceLists.map((list) => (
                     <option key={list.id} value={list.id}>
@@ -506,7 +494,7 @@ export function QuotationDrawer({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="q-tax">{t("taxProfile")}</Label>
-                <NativeSelect id="q-tax" className="min-h-11" value={taxProfileId} onChange={(event) => {
+                <NativeSelect id="q-tax" data-field="taxProfileId" className="min-h-11" value={taxProfileId} onChange={(event) => {
                   setTaxProfileId(event.target.value);
                   // Codes belong to one tax profile.
                   setLines((current) => current.map((line) => ({ ...line, ...NO_TAX_CHOICE })));
@@ -523,28 +511,28 @@ export function QuotationDrawer({
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="q-buyer">{t("buyerName")}</Label>
-                <Input id="q-buyer" value={buyerName} maxLength={200} onChange={(event) => setBuyerName(event.target.value)} className="min-h-11" />
+                <Input id="q-buyer" data-field="buyer.name" value={buyerName} maxLength={200} onChange={(event) => setBuyerName(event.target.value)} className="min-h-11" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="q-phone">{t("buyerPhone")}</Label>
-                <Input id="q-phone" value={buyerPhone} maxLength={24} onChange={(event) => setBuyerPhone(event.target.value)} className="min-h-11 tabular-nums" />
+                <Input id="q-phone" data-field="buyer.phone" value={buyerPhone} maxLength={24} onChange={(event) => setBuyerPhone(event.target.value)} className="min-h-11 tabular-nums" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="q-email">{t("buyerEmail")}</Label>
-                <Input id="q-email" type="email" value={buyerEmail} maxLength={254} onChange={(event) => setBuyerEmail(event.target.value)} className="min-h-11" />
+                <Input id="q-email" data-field="buyer.email" type="email" value={buyerEmail} maxLength={254} onChange={(event) => setBuyerEmail(event.target.value)} className="min-h-11" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="q-taxid">{t("buyerTaxId")}</Label>
-                <Input id="q-taxid" value={buyerTaxId} maxLength={32} onChange={(event) => setBuyerTaxId(event.target.value)} className="min-h-11 font-mono uppercase tabular-nums" />
+                <Input id="q-taxid" data-field="buyer.taxId" value={buyerTaxId} maxLength={32} onChange={(event) => setBuyerTaxId(event.target.value)} className="min-h-11 font-mono uppercase tabular-nums" />
               </div>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="q-pos">{t("placeOfSupply")}</Label>
-              <Input id="q-pos" value={placeOfSupply} maxLength={10} onChange={(event) => setPlaceOfSupply(event.target.value)} className="min-h-11 font-mono uppercase" />
+              <Input id="q-pos" data-field="placeOfSupply" value={placeOfSupply} maxLength={10} onChange={(event) => setPlaceOfSupply(event.target.value)} className="min-h-11 font-mono uppercase" />
             </div>
             <div key={addressKey} className="grid gap-3 lg:grid-cols-2" onChange={() => setAddressTick((value) => value + 1)}>
-              <AddressFields prefix="billing" legend={t("billing")} defaults={billing} />
-              <AddressFields prefix="shipping" legend={t("shipping")} defaults={shipping} />
+              <AddressFields prefix="billingAddress" legend={t("billing")} defaults={billing} />
+              <AddressFields prefix="shippingAddress" legend={t("shipping")} defaults={shipping} />
             </div>
             {!locked ? (
               <div className="space-y-2">
@@ -592,21 +580,21 @@ export function QuotationDrawer({
                     {!line.productId ? (
                       <div className="space-y-1.5">
                         <Label htmlFor={`desc-${line.key}`}>{t("description")}</Label>
-                        <Input id={`desc-${line.key}`} value={line.description} maxLength={300} className="min-h-11" onChange={(event) => setLines((current) => current.map((item) => (item.key === line.key ? { ...item, description: event.target.value } : item)))} />
+                        <Input id={`desc-${line.key}`} data-field={`lines.${index}.description`} value={line.description} maxLength={300} className="min-h-11" onChange={(event) => setLines((current) => current.map((item) => (item.key === line.key ? { ...item, description: event.target.value } : item)))} />
                       </div>
                     ) : null}
                     <div className="grid gap-2 sm:grid-cols-3">
                       <div className="space-y-1.5">
                         <Label htmlFor={`qty-${line.key}`}>{t("qty")}</Label>
-                        <Input id={`qty-${line.key}`} inputMode="decimal" value={line.quantity} className="min-h-11 tabular-nums" onChange={(event) => setLines((current) => current.map((item) => (item.key === line.key ? { ...item, quantity: event.target.value } : item)))} />
+                        <Input id={`qty-${line.key}`} data-field={`lines.${index}.quantity`} inputMode="decimal" value={line.quantity} className="min-h-11 tabular-nums" onChange={(event) => setLines((current) => current.map((item) => (item.key === line.key ? { ...item, quantity: event.target.value } : item)))} />
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor={`price-${line.key}`}>{t("unitPrice")}</Label>
-                        <Input id={`price-${line.key}`} inputMode="decimal" value={line.unitPrice} placeholder={resolved ? formatMoney(resolved.unitPrice, totals?.currency, locale) : undefined} className="min-h-11 tabular-nums" onChange={(event) => setLines((current) => current.map((item) => (item.key === line.key ? { ...item, unitPrice: event.target.value } : item)))} />
+                        <Input id={`price-${line.key}`} data-field={`lines.${index}.unitPrice`} inputMode="decimal" value={line.unitPrice} placeholder={resolved ? formatMoney(resolved.unitPrice, totals?.currency, locale) : undefined} className="min-h-11 tabular-nums" onChange={(event) => setLines((current) => current.map((item) => (item.key === line.key ? { ...item, unitPrice: event.target.value } : item)))} />
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor={`disc-${line.key}`}>{t("discount")}</Label>
-                        <Input id={`disc-${line.key}`} inputMode="decimal" value={line.discount} className="min-h-11 tabular-nums" onChange={(event) => setLines((current) => current.map((item) => (item.key === line.key ? { ...item, discount: event.target.value } : item)))} />
+                        <Input id={`disc-${line.key}`} data-field={`lines.${index}.discount`} inputMode="decimal" value={line.discount} className="min-h-11 tabular-nums" onChange={(event) => setLines((current) => current.map((item) => (item.key === line.key ? { ...item, discount: event.target.value } : item)))} />
                       </div>
                     </div>
                     {resolved ? (
@@ -623,6 +611,7 @@ export function QuotationDrawer({
                     {!locked && canOverrideTax && taxCodes?.usesCodes && taxCodes.codes.length > 0 ? (
                       <LineTaxOverride
                         id={`tax-${line.key}`}
+                        field={`lines.${index}`}
                         table={taxCodes}
                         value={line}
                         ownLabel={line.productId ? tTax("ownProduct") : tTax("ownDefault")}
@@ -638,7 +627,7 @@ export function QuotationDrawer({
                       </p>
                     ) : null}
                     {!locked ? (
-                      <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={() => { setDirty(true); setLines((current) => current.filter((item) => item.key !== line.key)); }}>
+                      <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={() => { setDirty(true); setLines((current) => current.filter((item) => item.key !== line.key)); fields.clear("lines"); }}>
                         {t("removeLine")}
                       </Button>
                     ) : null}
@@ -647,6 +636,7 @@ export function QuotationDrawer({
               })}
             </ul>
             {lines.length === 0 ? <p className="text-sm text-muted-foreground">{t("noLines")}</p> : null}
+            <FormFieldError form={fields} name="lines" />
             {liveMargin || savedStaff ? <p className="text-xs text-muted-foreground">{t("costCaption")}</p> : null}
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
@@ -659,7 +649,7 @@ export function QuotationDrawer({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="q-discount-value">{t("discount")}</Label>
-                <Input id="q-discount-value" inputMode="decimal" value={discountValue} onChange={(event) => setDiscountValue(event.target.value)} className="min-h-11 tabular-nums" />
+                <Input id="q-discount-value" data-field="discount.value" inputMode="decimal" value={discountValue} onChange={(event) => setDiscountValue(event.target.value)} className="min-h-11 tabular-nums" />
               </div>
             </div>
             {totals ? (
@@ -676,7 +666,7 @@ export function QuotationDrawer({
             ) : null}
             <div className="space-y-1.5">
               <Label htmlFor="q-expires">{t("expiresOn")}</Label>
-              <Input id="q-expires" type="date" value={expiresOn} onChange={(event) => setExpiresOn(event.target.value)} className="min-h-11 tabular-nums" />
+              <Input id="q-expires" data-field="expiresAt" type="date" value={expiresOn} onChange={(event) => setExpiresOn(event.target.value)} className="min-h-11 tabular-nums" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="q-buyer-notes">{t("buyerNotes")}</Label>
@@ -693,7 +683,7 @@ export function QuotationDrawer({
             {canAssign ? (
               <div className="space-y-1.5">
                 <Label htmlFor="q-owner">{t("colAssignee")}</Label>
-                <NativeSelect id="q-owner" className="min-h-11" value={assignee} onChange={(event) => setAssignee(event.target.value)}>
+                <NativeSelect id="q-owner" data-field="assignedUserId" className="min-h-11" value={assignee} onChange={(event) => setAssignee(event.target.value)}>
                   <option value="">{t("none")}</option>
                   {assignees.map((person) => (
                     <option key={person.userId} value={person.userId}>
@@ -722,31 +712,35 @@ export function QuotationDrawer({
             {needsRevise ? (
               <div className="space-y-1.5">
                 <Label htmlFor="q-summary">{t("changeSummary")}</Label>
-                <Input id="q-summary" value={changeSummary} maxLength={500} onChange={(event) => setChangeSummary(event.target.value)} className="min-h-11" />
+                <Input id="q-summary" data-field="changeSummary" value={changeSummary} maxLength={500} onChange={(event) => setChangeSummary(event.target.value)} className="min-h-11" />
               </div>
             ) : null}
             {canManage && !locked ? (
               <Button
                 type="button"
+                data-form-actions
                 className="min-h-11 cursor-pointer"
                 disabled={pending || lines.length === 0 || taxIncomplete}
-                onClick={() =>
+                onClick={() => {
+                  const input = {
+                    ...payload(),
+                    quotationId: quote?.id,
+                    expectedUpdatedAt: quote?.updatedAt,
+                    revise: needsRevise,
+                    changeSummary: needsRevise ? changeSummary : null,
+                    idempotencyKey: idempotencyKey.current,
+                  };
+                  if (!fields.validate(quoteSaveSchema, input)) return;
                   startTransition(async () => {
-                    const result = await saveQuotationAction({
-                      ...payload(),
-                      quotationId: quote?.id,
-                      expectedUpdatedAt: quote?.updatedAt,
-                      revise: needsRevise,
-                      changeSummary: needsRevise ? changeSummary : null,
-                      idempotencyKey: idempotencyKey.current,
-                    });
+                    const result = await saveQuotationAction(input);
                     if (!result.ok) {
                       fail(result);
                       return;
                     }
+                    fields.saved();
                     await afterSave(result.data.quotationId, t("savedQuote", { number: result.data.quoteNumber }));
-                  })
-                }
+                  });
+                }}
               >
                 {pending ? tCommon("saving") : needsRevise ? t("revise") : t("save")}
               </Button>
@@ -952,7 +946,7 @@ export function QuotationDrawer({
             </section>
           ) : null}
           {historySlot}
-        </form>
+        </ErrorForm>
         <ConvertDialog
           open={convertOpen && quote != null}
           defaultWarehouseId={quote?.warehouseId ?? ""}
@@ -973,7 +967,7 @@ export function QuotationDrawer({
                 idempotencyKey: convertKey.current,
               });
               if (!result.ok) {
-                fail(result);
+                failStep(result);
                 return;
               }
               convertKey.current = newIdempotencyKey();

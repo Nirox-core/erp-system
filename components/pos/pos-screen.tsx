@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState, useTransition } from "react";
 
+import { ErrorForm, FormFieldError, useFormErrors } from "@/components/forms/use-form-errors";
 import { lookupProductAction } from "@/app/(dashboard)/catalog/actions";
 import { previewDocumentAction, type PreviewDocumentResult } from "@/app/(dashboard)/orders/actions";
 import {
@@ -18,6 +19,7 @@ import { LineTax } from "@/components/commerce/line-tax";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useClearOnRowChange } from "@/components/ui/field-slot";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -27,7 +29,7 @@ import type { WarehouseDTO } from "@/lib/catalog/dto";
 import { formatMoney, formatNumber } from "@/lib/format";
 import { currencyMinorUnits, formatUnits, isPlainDecimal, lineGross, parseUnits, shareOf, sumUnits } from "@/lib/money/decimal";
 import type { PosRegisterDto } from "@/lib/orders/dto";
-import { POS_PAYMENT_METHODS } from "@/lib/orders/schemas";
+import { POS_PAYMENT_METHODS, posCheckoutSchema, posRegisterCreateSchema, posRegisterUpdateSchema, posSessionCloseSchema, posSessionOpenSchema } from "@/lib/orders/schemas";
 
 type CartLine = {
   productId: string;
@@ -82,8 +84,11 @@ export function PosScreen({
   const [cartDiscount, setCartDiscount] = useState("0");
   const [placeOfSupply, setPlaceOfSupply] = useState("");
   const [payments, setPayments] = useState<Tender[]>([emptyTender()]);
+  const [refusal, setRefusal] = useState<ActionFailure | null>(null);
   const [preview, setPreview] = useState<PreviewDocumentResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const checkoutFields = useFormErrors({ groupKey: "pos-checkout", labels: { lines: t("linesLabel"), payments: t("methodLabel") } });
+  const sessionFields = useFormErrors({ groupKey: "pos-session" });
   const [notice, setNotice] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [layout, setLayout] = useState<"a4" | "thermal">("a4");
@@ -114,6 +119,7 @@ export function PosScreen({
   useEffect(() => {
     // Every change invalidates older in-flight previews.
     const seq = ++previewSeq.current;
+    setRefusal(null);
     if (!session || lines.length === 0) {
       setPreview(null);
       setStale(false);
@@ -136,6 +142,7 @@ export function PosScreen({
         setStale(false);
         if (!result.ok) {
           setPreview(null);
+          setRefusal(result);
           setError(message(result));
           return;
         }
@@ -210,11 +217,20 @@ export function PosScreen({
     setPayments([emptyTender()]);
     setReceipt(null);
     setError(null);
+    checkoutFields.clear();
+    sessionFields.clear();
   }
+
+  useClearOnRowChange(checkoutFields.clear, "payments", payments.map((p) => (p.amount.trim() ? "x" : "-")).join(""));
 
   function checkout(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!session || lines.length === 0 || stale || scanning > 0 || !preview) return;
+    if (!session || lines.length === 0 || stale || scanning > 0) return;
+    if (!preview) {
+      // The totals were refused: Checkout says which line is wrong.
+      if (refusal) setError(checkoutFields.report(refusal));
+      return;
+    }
     // One tender left blank means "the whole bill".
     const tenders =
       payments.length === 1 && payments[0] && !payments[0].amount.trim()
@@ -222,31 +238,39 @@ export function PosScreen({
         : payments;
     const fd = new FormData(event.currentTarget);
     setError(null);
+    // The cart leaves out what is not a number, so these must be caught before they are read as 0.
+    const wrong = Object.fromEntries([
+      ...lines.flatMap((line, index) => (canOverridePrice && line.discount.trim() && !isPlainDecimal(line.discount) ? [[`lines.${index}.discount`, "invalid_decimal"]] : [])),
+      ...(canOverridePrice && cartDiscount.trim() && !isPlainDecimal(cartDiscount) ? [["cartDiscount", "invalid_decimal"]] : []),
+    ]);
+    if (Object.keys(wrong).length > 0) return checkoutFields.show(wrong);
     const snapshot = lines.map((line) => ({ ...line }));
+    const input = {
+      registerId,
+      lines: documentLines(lines, cartDiscount, canOverridePrice, minorUnits),
+      payments: tenders
+        .filter((payment) => payment.amount.trim())
+        .map((payment) => ({
+          method: payment.method,
+          amount: payment.amount,
+          tendered: payment.method === "cash" && payment.tendered.trim() ? payment.tendered.trim() : undefined,
+          reference: payment.reference || null,
+        })),
+      customer: {
+        name: String(fd.get("customerName") ?? "") || null,
+        phone: String(fd.get("customerPhone") ?? "") || null,
+        email: String(fd.get("customerEmail") ?? "") || null,
+        taxId: null,
+      },
+      placeOfSupply: placeOfSupply.trim() || null,
+      notes: String(fd.get("notes") ?? "") || null,
+      idempotencyKey: checkoutKey.current,
+    };
+    if (!checkoutFields.validate(posCheckoutSchema, input)) return;
     startTransition(async () => {
-      const result = await posCheckoutAction({
-        registerId,
-        lines: documentLines(lines, cartDiscount, canOverridePrice, minorUnits),
-        payments: tenders
-          .filter((payment) => isPlainDecimal(payment.amount))
-          .map((payment) => ({
-            method: payment.method,
-            amount: payment.amount,
-            tendered: payment.method === "cash" && isPlainDecimal(payment.tendered) ? payment.tendered : undefined,
-            reference: payment.reference || null,
-          })),
-        customer: {
-          name: String(fd.get("customerName") ?? "") || null,
-          phone: String(fd.get("customerPhone") ?? "") || null,
-          email: String(fd.get("customerEmail") ?? "") || null,
-          taxId: null,
-        },
-        placeOfSupply: placeOfSupply.trim() || null,
-        notes: String(fd.get("notes") ?? "") || null,
-        idempotencyKey: checkoutKey.current,
-      });
+      const result = await posCheckoutAction(input);
       if (!result.ok) {
-        fail(result);
+        setError(checkoutFields.report(result));
         return;
       }
       setReceipt({
@@ -303,19 +327,21 @@ export function PosScreen({
       ) : null}
 
       {register && !session ? (
-        <form
+        <ErrorForm form={sessionFields}
           className="flex flex-wrap items-end gap-2 rounded-md border p-3"
           onSubmit={(e) => {
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
+            const input = {
+              registerId,
+              openingFloat: String(fd.get("openingFloat") ?? ""),
+              idempotencyKey: sessionKey.current,
+            };
+            if (!sessionFields.validate(posSessionOpenSchema, input)) return;
             startTransition(async () => {
-              const result = await openPosSessionAction({
-                registerId,
-                openingFloat: String(fd.get("openingFloat") ?? "0"),
-                idempotencyKey: sessionKey.current,
-              });
+              const result = await openPosSessionAction(input);
               if (!result.ok) {
-                fail(result);
+                setError(sessionFields.report(result));
                 return;
               }
               sessionKey.current = newIdempotencyKey();
@@ -324,31 +350,33 @@ export function PosScreen({
             });
           }}
         >
-          <fieldset disabled={pending} className="flex flex-wrap items-end gap-2">
+          <fieldset disabled={pending} className="flex flex-wrap items-start gap-2">
             <div className="space-y-1.5">
               <Label htmlFor="pos-float">{t("openingFloat")}</Label>
               <Input id="pos-float" name="openingFloat" defaultValue="0" inputMode="decimal" className="min-h-11 w-40 tabular-nums" />
             </div>
-            <Button type="submit" className="min-h-11">{t("openSession")}</Button>
+            <Button type="submit" className="mt-5 min-h-11">{t("openSession")}</Button>
           </fieldset>
-        </form>
+        </ErrorForm>
       ) : null}
 
       {session ? (
-        <form
+        <ErrorForm form={sessionFields}
           className="flex flex-wrap items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
+            const input = {
+              sessionId: session.id,
+              countedCash: String(fd.get("countedCash") ?? ""),
+              notes: null,
+              idempotencyKey: sessionKey.current,
+            };
+            if (!sessionFields.validate(posSessionCloseSchema, input)) return;
             startTransition(async () => {
-              const result = await closePosSessionAction({
-                sessionId: session.id,
-                countedCash: String(fd.get("countedCash") ?? "0"),
-                notes: null,
-                idempotencyKey: sessionKey.current,
-              });
+              const result = await closePosSessionAction(input);
               if (!result.ok) {
-                fail(result);
+                setError(sessionFields.report(result));
                 return;
               }
               sessionKey.current = newIdempotencyKey();
@@ -357,14 +385,14 @@ export function PosScreen({
             });
           }}
         >
-          <fieldset disabled={pending} className="flex flex-wrap items-end gap-2">
+          <fieldset disabled={pending} className="flex flex-wrap items-start gap-2">
             <div className="space-y-1.5">
               <Label htmlFor="pos-count">{t("countedCash")}</Label>
               <Input id="pos-count" name="countedCash" inputMode="decimal" required className="min-h-11 w-40 tabular-nums" />
             </div>
-            <Button type="submit" variant="outline" className="min-h-11">{t("closeSession")}</Button>
+            <Button type="submit" variant="outline" className="mt-5 min-h-11">{t("closeSession")}</Button>
           </fieldset>
-        </form>
+        </ErrorForm>
       ) : null}
 
       <form onSubmit={onScan} className="space-y-1.5">
@@ -373,7 +401,7 @@ export function PosScreen({
         <p className="text-xs text-muted-foreground">{t("shortcuts")}</p>
       </form>
 
-      <form
+      <ErrorForm form={checkoutFields}
         onSubmit={checkout}
         onKeyDown={(event) => {
           // Enter (every barcode scanner sends one) must never complete a sale; use the button or F8.
@@ -393,12 +421,12 @@ export function PosScreen({
                     <span className="tabular-nums text-muted-foreground">{t("available")} {formatNumber(line.available, locale)}</span>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
-                    <Input aria-label={t("qty")} value={line.quantity} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { quantity: e.target.value })} />
-                    <Input aria-label={t("price")} value={line.unitPrice} inputMode="decimal" readOnly={!canOverridePrice} className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { unitPrice: e.target.value })} />
-                    <Input aria-label={t("discount")} value={line.discount} inputMode="decimal" readOnly={!canOverridePrice} className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { discount: e.target.value })} />
+                    <div className="space-y-1"><Input data-field={`lines.${index}.quantity`} aria-label={t("qty")} value={line.quantity} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { quantity: e.target.value })} /></div>
+                    <div className="space-y-1"><Input data-field={`lines.${index}.unitPrice`} aria-label={t("price")} value={line.unitPrice} inputMode="decimal" readOnly={!canOverridePrice} className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { unitPrice: e.target.value })} /></div>
+                    <div className="space-y-1"><Input data-field={`lines.${index}.discount`} aria-label={t("discount")} value={line.discount} inputMode="decimal" readOnly={!canOverridePrice} className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { discount: e.target.value })} /></div>
                   </div>
                   {tax ? <LineTax code={tax.taxCode} rate={tax.taxRate} fallback={tax.taxFallback} /> : null}
-                  <Button type="button" variant="outline" className="min-h-11" onClick={() => setLines((current) => current.filter((item) => item.productId !== line.productId))}>{tCommon("remove")}</Button>
+                  <Button type="button" variant="outline" className="min-h-11" onClick={() => { setLines((current) => current.filter((item) => item.productId !== line.productId)); checkoutFields.clear("lines"); }}>{tCommon("remove")}</Button>
                 </li>
               );
             })}
@@ -407,7 +435,7 @@ export function PosScreen({
           {canOverridePrice ? (
             <div className="space-y-1.5">
               <Label htmlFor="pos-cart-discount">{t("cartDiscount")}</Label>
-              <Input id="pos-cart-discount" value={cartDiscount} inputMode="decimal" className="min-h-11 max-w-xs tabular-nums" onChange={(e) => setCartDiscount(e.target.value)} />
+              <Input id="pos-cart-discount" data-field="cartDiscount" value={cartDiscount} inputMode="decimal" className="min-h-11 max-w-xs tabular-nums" onChange={(e) => setCartDiscount(e.target.value)} />
             </div>
           ) : null}
         </fieldset>
@@ -425,44 +453,50 @@ export function PosScreen({
               </>
             ) : null}
           </div>
-          {payments.map((payment, index) => (
+          {payments.map((payment, index) => {
+            // Blank tenders are not sent.
+            // One blank tender stands for the whole bill.
+            const path = payment.amount.trim() || payments.length === 1 ? `payments.${payments.slice(0, index).filter((p) => p.amount.trim()).length}` : null;
+            return (
             <div key={index} className="grid gap-2">
               <NativeSelect aria-label={t("methodLabel")} className="min-h-11" value={payment.method} onChange={(e) => patchPay(setPayments, index, { method: e.target.value as Tender["method"] })}>
                 {POS_PAYMENT_METHODS.map((method) => (
                   <option key={method} value={method}>{t(`method.${method}`)}</option>
                 ))}
               </NativeSelect>
-              <Input aria-label={t("amount")} value={payment.amount} inputMode="decimal" placeholder={t("amount")} className="min-h-11 tabular-nums" onChange={(e) => patchPay(setPayments, index, { amount: e.target.value })} />
+              <Input data-field={path ? `${path}.amount` : undefined} aria-label={t("amount")} value={payment.amount} inputMode="decimal" placeholder={t("amount")} className="min-h-11 tabular-nums" onChange={(e) => patchPay(setPayments, index, { amount: e.target.value })} />
               {payment.method === "cash" ? (
-                <Input aria-label={t("tendered")} value={payment.tendered} inputMode="decimal" placeholder={t("tendered")} className="min-h-11 tabular-nums" onChange={(e) => patchPay(setPayments, index, { tendered: e.target.value })} />
+                <Input data-field={path ? `${path}.tendered` : undefined} aria-label={t("tendered")} value={payment.tendered} inputMode="decimal" placeholder={t("tendered")} className="min-h-11 tabular-nums" onChange={(e) => patchPay(setPayments, index, { tendered: e.target.value })} />
               ) : (
-                <Input aria-label={t("reference")} value={payment.reference} placeholder={t("reference")} className="min-h-11" onChange={(e) => patchPay(setPayments, index, { reference: e.target.value })} />
+                <Input data-field={path ? `${path}.reference` : undefined} aria-label={t("reference")} value={payment.reference} placeholder={t("reference")} className="min-h-11" onChange={(e) => patchPay(setPayments, index, { reference: e.target.value })} />
               )}
               {payments.length > 1 ? (
-                <Button type="button" variant="ghost" className="min-h-11" onClick={() => setPayments((current) => current.filter((_, i) => i !== index))}>{tCommon("remove")}</Button>
+                <Button type="button" variant="ghost" className="min-h-11" onClick={() => { setPayments((current) => current.filter((_, i) => i !== index)); checkoutFields.clear("payments"); }}>{tCommon("remove")}</Button>
               ) : null}
             </div>
-          ))}
+            );
+          })}
+          <FormFieldError form={checkoutFields} name="payments" />
           <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setPayments((current) => [...current, emptyTender("upi")])}>{t("addTender")}</Button>
           <div className="space-y-1.5">
             <Label htmlFor="pos-name">{t("customerName")}</Label>
-            <Input id="pos-name" name="customerName" className="min-h-11" />
+            <Input id="pos-name" data-field="customer.name" name="customerName" className="min-h-11" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="pos-phone">{t("customerPhone")}</Label>
-            <Input id="pos-phone" name="customerPhone" className="min-h-11 tabular-nums" />
+            <Input id="pos-phone" data-field="customer.phone" name="customerPhone" className="min-h-11 tabular-nums" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="pos-email">{t("customerEmail")}</Label>
-            <Input id="pos-email" name="customerEmail" type="email" className="min-h-11" />
+            <Input id="pos-email" data-field="customer.email" name="customerEmail" type="email" className="min-h-11" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="pos-supply">{t("placeOfSupply")}</Label>
-            <Input id="pos-supply" value={placeOfSupply} onChange={(e) => setPlaceOfSupply(e.target.value)} readOnly={!canOverridePrice} className="min-h-11 font-mono uppercase" />
+            <Input id="pos-supply" data-field="placeOfSupply" value={placeOfSupply} onChange={(e) => setPlaceOfSupply(e.target.value)} readOnly={!canOverridePrice} className="min-h-11 font-mono uppercase" />
           </div>
-          <Button id="pos-checkout" type="submit" className="min-h-11 w-full" disabled={!session || lines.length === 0 || stale || scanning > 0 || !preview}>{t("checkout")}</Button>
+          <Button id="pos-checkout" type="submit" className="min-h-11 w-full" disabled={!session || lines.length === 0 || stale || scanning > 0 || (!preview && !refusal)}>{t("checkout")}</Button>
         </fieldset>
-      </form>
+      </ErrorForm>
 
       {receipt ? (
         <section data-testid="pos-receipt" className={`space-y-3 rounded-md border p-4 ${layout === "thermal" ? "max-w-[80mm]" : ""}`}>
@@ -510,25 +544,30 @@ function RegisterForms({
 }) {
   const t = useTranslations("pos");
   const [pending, startTransition] = useTransition();
+  const createFields = useFormErrors({ groupKey: "pos-register-create" });
+  const editFields = useFormErrors({ groupKey: "pos-register-edit" });
   return (
     <div className="grid gap-3 lg:grid-cols-2">
-      <form
+      <ErrorForm form={createFields}
         className="space-y-2 rounded-md border p-3"
         onSubmit={(e) => {
           e.preventDefault();
           const form = e.currentTarget;
           const fd = new FormData(form);
+          const input = {
+            warehouseId: String(fd.get("warehouseId") ?? ""),
+            code: String(fd.get("code") ?? ""),
+            name: String(fd.get("name") ?? ""),
+          };
+          if (!createFields.validate(posRegisterCreateSchema, input)) return;
           startTransition(async () => {
-            const result = await createPosRegisterAction({
-              warehouseId: String(fd.get("warehouseId") ?? ""),
-              code: String(fd.get("code") ?? ""),
-              name: String(fd.get("name") ?? ""),
-            });
+            const result = await createPosRegisterAction(input);
             if (!result.ok) {
-              onError(result);
+              if (createFields.fail(result)) onError(result);
               return;
             }
             form.reset();
+            createFields.saved();
             onDone(t("registerCreated"));
           });
         }}
@@ -544,24 +583,27 @@ function RegisterForms({
           <Input name="name" aria-label={t("registerName")} required className="min-h-11" placeholder={t("registerName")} />
           <Button type="submit" className="min-h-11">{t("createRegister")}</Button>
         </fieldset>
-      </form>
+      </ErrorForm>
       {register ? (
-        <form
+        <ErrorForm form={editFields}
           className="space-y-2 rounded-md border p-3"
           onSubmit={(e) => {
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
+            const input = {
+              registerId: register.id,
+              name: String(fd.get("name") ?? register.name),
+              isActive: fd.get("isActive") === "on",
+              expectedUpdatedAt: register.updatedAt,
+            };
+            if (!editFields.validate(posRegisterUpdateSchema, input)) return;
             startTransition(async () => {
-              const result = await updatePosRegisterAction({
-                registerId: register.id,
-                name: String(fd.get("name") ?? register.name),
-                isActive: fd.get("isActive") === "on",
-                expectedUpdatedAt: register.updatedAt,
-              });
+              const result = await updatePosRegisterAction(input);
               if (!result.ok) {
-                onError(result);
+                if (editFields.fail(result)) onError(result);
                 return;
               }
+              editFields.saved();
               onDone(t("saved"));
             });
           }}
@@ -575,7 +617,7 @@ function RegisterForms({
             </label>
             <Button type="submit" variant="outline" className="min-h-11">{t("saveRegister")}</Button>
           </fieldset>
-        </form>
+        </ErrorForm>
       ) : null}
     </div>
   );

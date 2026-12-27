@@ -3,6 +3,8 @@
 import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors, type FormErrors } from "@/components/forms/use-form-errors";
+import { inviteSchema } from "@/lib/tenant/workspace-schemas";
 import {
   changeMemberRoleAction,
   inviteMemberAction,
@@ -44,12 +46,13 @@ export function TeamManager({
   const tCommon = useTranslations("common");
   const message = useActionMessage();
   const [error, setError] = useState<string | null>(null);
+  const inviteFields = useFormErrors({ groupKey: "team-invite" });
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<MemberView | null>(null);
   const [, startTransition] = useTransition();
 
-  function run(key: string, action: () => Promise<ActionResult>, success?: string) {
+  function run(key: string, action: () => Promise<ActionResult>, success?: string, form?: FormErrors) {
     setBusy(key);
     setError(null);
     setNotice(null);
@@ -57,9 +60,10 @@ export function TeamManager({
       const result = await action();
       setBusy(null);
       if (result.ok) {
+        form?.saved();
         if (success) setNotice(success);
       } else {
-        setError(message(result));
+        setError(form ? form.report(result) : message(result));
       }
     });
   }
@@ -68,15 +72,17 @@ export function TeamManager({
     e.preventDefault();
     const form = e.currentTarget;
     const data = new FormData(form);
-    const role = String(data.get("role") ?? "viewer") as MembershipRole;
+    const input = { email: String(data.get("email") ?? ""), role: String(data.get("role") ?? "viewer") as MembershipRole };
+    if (!inviteFields.validate(inviteSchema, input)) return;
     run(
       "invite",
       async () => {
-        const result = await inviteMemberAction({ email: String(data.get("email") ?? ""), role });
+        const result = await inviteMemberAction(input);
         if (result.ok) form.reset();
         return result;
       },
-      t("invited")
+      t("invited"),
+      inviteFields
     );
   }
 
@@ -88,7 +94,7 @@ export function TeamManager({
       </div>
 
       {canManage ? (
-        <form onSubmit={onInvite} noValidate className="grid gap-3 rounded-md border p-4 sm:grid-cols-[1fr_12rem_auto] sm:items-end">
+        <ErrorForm form={inviteFields} onSubmit={onInvite} noValidate className="grid gap-3 rounded-md border p-4 sm:grid-cols-[1fr_12rem_auto] sm:items-start">
           <div className="space-y-1.5">
             <Label htmlFor="invite-email">{t("email")}</Label>
             <Input id="invite-email" name="email" type="email" inputMode="email" autoComplete="off" required maxLength={254} className="min-h-11" />
@@ -103,10 +109,10 @@ export function TeamManager({
               ))}
             </NativeSelect>
           </div>
-          <Button type="submit" className="min-h-11 cursor-pointer" disabled={busy !== null}>
+          <Button type="submit" className="min-h-11 cursor-pointer sm:mt-5" disabled={busy !== null}>
             {busy === "invite" ? t("inviting") : t("invite")}
           </Button>
-        </form>
+        </ErrorForm>
       ) : (
         <p className="text-sm text-muted-foreground">{t("readOnly")}</p>
       )}

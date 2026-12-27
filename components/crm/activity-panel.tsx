@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
 import { saveActivityAction } from "@/app/(dashboard)/crm/actions";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
@@ -14,7 +15,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import type { ActivityDto } from "@/lib/crm/dto";
-import { ACTIVITY_TYPES } from "@/lib/crm/schemas";
+import { ACTIVITY_TYPES, activitySaveSchema } from "@/lib/crm/schemas";
 import { formatDateTime } from "@/lib/format";
 
 function activityLabel(t: ReturnType<typeof useTranslations<"crm">>, type: string): string {
@@ -67,17 +68,7 @@ export function ActivityPanel({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-
-  function explain(code: string): string {
-    switch (code) {
-      case "required":
-        return t("validationRequired");
-      case "invalid_date":
-        return t("validationDate");
-      default:
-        return code;
-    }
-  }
+  const fields = useFormErrors({ groupKey: "crm-activity" });
 
   return (
     <section className="space-y-3" aria-label={t("activities")}>
@@ -122,7 +113,7 @@ export function ActivityPanel({
                       quotationId: activity.quotationId,
                     });
                     if (!result.ok) {
-                      setError(result.fieldErrors ? Object.values(result.fieldErrors).flat().filter(Boolean).map((code) => explain(String(code))).join(" ") || message(result) : message(result));
+                      setError(message(result));
                       reportError(result);
                       return;
                     }
@@ -138,7 +129,7 @@ export function ActivityPanel({
         ))}
       </ol>
       {canManage ? (
-        <form
+        <ErrorForm form={fields}
           className="space-y-3 rounded-md border p-3"
           onSubmit={(event) => {
             event.preventDefault();
@@ -148,30 +139,27 @@ export function ActivityPanel({
             const subject = String(fd.get("subject") ?? "");
             const notes = String(fd.get("notes") ?? "");
             const dueRaw = String(fd.get("dueAt") ?? "");
+            const input = {
+              activityType: activityType as (typeof ACTIVITY_TYPES)[number],
+              subject,
+              notes,
+              dueAt: toIso(dueRaw),
+              completed: false,
+              leadId,
+              dealId,
+              b2bAccountId,
+              quotationId,
+            };
+            if (!fields.validate(activitySaveSchema, input)) return;
             startTransition(async () => {
-              const result = await saveActivityAction({
-                activityType: activityType as (typeof ACTIVITY_TYPES)[number],
-                subject,
-                notes,
-                dueAt: toIso(dueRaw),
-                completed: false,
-                leadId,
-                dealId,
-                b2bAccountId,
-                quotationId,
-              });
+              const result = await saveActivityAction(input);
               if (!result.ok) {
-                const fieldText = Object.values(result.fieldErrors ?? {})
-                  .flat()
-                  .filter((code): code is string => Boolean(code))
-                  .map(explain)
-                  .join(" ");
-                setError(fieldText || message(result));
-                reportError(result);
+                setError(fields.report(result));
                 return;
               }
               setError(null);
               form.reset();
+              fields.saved();
               router.refresh();
             });
           }}
@@ -205,7 +193,7 @@ export function ActivityPanel({
               {pending ? tCommon("saving") : t("logActivity")}
             </Button>
           </fieldset>
-        </form>
+        </ErrorForm>
       ) : null}
     </section>
   );

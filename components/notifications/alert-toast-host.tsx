@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 
+import { createToastTimer } from "@/lib/forms/toast-queue";
 import { useNow } from "@/components/notifications/use-now";
 import { SeverityBadge, BatchBadge } from "@/components/notifications/notification-badges";
 import { useNotificationStream } from "@/components/notifications/notification-stream-provider";
@@ -21,25 +22,24 @@ export function AlertToastHost({ nowMs: serverNowMs, toastEnabled }: { nowMs: nu
   const locale = useLocale();
   const { onLiveNotification } = useNotificationStream();
   const [toasts, setToasts] = useState<NotificationDTO[]>([]);
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const timers = useRef(new Map<string, ReturnType<typeof createToastTimer>>());
 
   useEffect(() => {
     if (!toastEnabled) return;
     return onLiveNotification((n) => {
       setToasts((list) => [n, ...list.filter((x) => x.id !== n.id)].slice(0, MAX));
-      const existing = timers.current.get(n.id);
-      if (existing) clearTimeout(existing);
-      const timer = setTimeout(() => {
+      timers.current.get(n.id)?.cancel();
+      const timer = createToastTimer(TTL_MS, () => {
         setToasts((list) => list.filter((x) => x.id !== n.id));
         timers.current.delete(n.id);
-      }, TTL_MS);
+      });
       timers.current.set(n.id, timer);
     });
   }, [onLiveNotification, toastEnabled]);
 
   useEffect(
     () => () => {
-      timers.current.forEach(clearTimeout);
+      timers.current.forEach((timer) => timer.cancel());
       timers.current.clear();
     },
     []
@@ -48,7 +48,7 @@ export function AlertToastHost({ nowMs: serverNowMs, toastEnabled }: { nowMs: nu
   if (!toastEnabled || toasts.length === 0) return null;
 
   return (
-    <div data-toast className="pointer-events-none fixed inset-x-3 top-16 z-[55] flex flex-col gap-2 sm:inset-x-auto sm:right-4 sm:top-16 sm:max-w-sm">
+    <div data-toast aria-live="off" className="pointer-events-none fixed inset-x-3 top-16 z-[55] flex flex-col gap-2 sm:inset-x-auto sm:right-4 sm:top-16 sm:max-w-sm">
       {toasts.map((n) => {
         const href = safeNotificationLink(n);
         const meta = payloadSummary(n.payload, locale, nowMs);
@@ -71,6 +71,15 @@ export function AlertToastHost({ nowMs: serverNowMs, toastEnabled }: { nowMs: nu
           <div
             key={n.id}
             role="status"
+            // Being read or operated: the time stops.
+            onMouseEnter={() => timers.current.get(n.id)?.pause()}
+            onMouseLeave={(e) => {
+              if (!e.currentTarget.contains(document.activeElement)) timers.current.get(n.id)?.resume();
+            }}
+            onFocus={() => timers.current.get(n.id)?.pause()}
+            onBlur={(e) => {
+              if (!e.currentTarget.matches(":hover")) timers.current.get(n.id)?.resume();
+            }}
             className="pointer-events-auto rounded-md border bg-background px-3 py-2.5 text-sm shadow-md"
           >
             <div className="flex gap-2">

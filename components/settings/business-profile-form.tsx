@@ -5,9 +5,9 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { businessProfileUpdateSchema } from "@/lib/tenant/business-profile";
 import { updateBusinessProfileAction } from "@/app/(dashboard)/settings/actions";
-import { FieldError } from "@/components/catalog/field-hint";
-import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,7 +29,6 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
   const tErr = useTranslations("settings.businessProfileErrors");
   const tErrors = useTranslations("errors");
   const tCommon = useTranslations("common");
-  const message = useActionMessage();
   const router = useRouter();
   const locale = useLocale();
 
@@ -58,8 +57,11 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
     setExpectedTaxUpdatedAt(taxUpdatedAt);
   }, [initial, expectedUpdatedAt, expectedTaxUpdatedAt]);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const fields = useFormErrors({
+    groupKey: "business-profile",
+    // The registration rules have sentences of their own.
+    sentence: (_, code) => (tErr.has(code as Parameters<typeof tErr>[0]) ? tErr(code as Parameters<typeof tErr>[0]) : null),
+  });
   const [pending, startTransition] = useTransition();
 
   const regionNames = useMemo(() => new Intl.DisplayNames([locale], { type: "region" }), [locale]);
@@ -67,24 +69,6 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
 
   const tax = initial.taxProfile;
   const taxIdKind: TaxIdKind = tax?.taxIdKind ?? "tax_id";
-
-  function mapFieldError(field: string, code: string): string {
-    if (field === "baseCurrency" && code === "base_currency_locked") return tErr("base_currency_locked");
-    if (field === "taxId" || field === "homeRegion" || field === "eori") {
-      const key = code as Parameters<typeof tErr>[0];
-      try {
-        return tErr(key);
-      } catch {
-        return code;
-      }
-    }
-    const addrKey = code as Parameters<typeof tErr>[0];
-    try {
-      return tErr(addrKey);
-    } catch {
-      return code;
-    }
-  }
 
   function taxIdLabel(kind: TaxIdKind): string {
     if (kind === "gstin") return t("taxIdGstin");
@@ -105,8 +89,6 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
     if (!initial.canEdit) return;
     const fd = new FormData(e.currentTarget);
     setError(null);
-    setSuccess(null);
-    setFieldErrors({});
 
     const payload = {
       expectedUpdatedAt,
@@ -138,38 +120,33 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
       },
     };
 
+    if (!fields.validate(businessProfileUpdateSchema, payload)) return;
     startTransition(async () => {
       const res = await updateBusinessProfileAction(payload);
       if (!res.ok) {
         if (res.error === "stale") {
-          setError(tErrors("stale"));
+          setError(fields.say(tErrors("stale")));
           router.refresh();
           return;
         }
-        if (res.fieldErrors) {
-          const next: Record<string, string[]> = {};
-          for (const [key, val] of Object.entries(res.fieldErrors)) {
-            if (val?.length) next[key] = val.map((code) => mapFieldError(key, code));
-          }
-          setFieldErrors(next);
-        }
-        setError(message(res));
+        // The database checks name the field without its group.
+        const paths: Record<string, string> = { taxId: "tax.taxId", homeRegion: "tax.homeRegion", eori: "tax.eori", postalCode: "address.postalCode" };
+        setError(fields.report({ ...res, fieldErrors: res.fieldErrors && Object.fromEntries(Object.entries(res.fieldErrors).map(([key, codes]) => [paths[key] ?? key, codes])) }));
         return;
       }
       editedRef.current = false;
       setExpectedUpdatedAt(res.data.updatedAt);
       setExpectedTaxUpdatedAt(res.data.taxProfileUpdatedAt);
-      setSuccess(tCommon("saved"));
+      fields.saved();
     });
   }
 
   const readOnly = !initial.canEdit;
 
   return (
-    <form key={formKey} onSubmit={onSubmit} onInput={() => void (editedRef.current = true)} className="space-y-4" noValidate>
+    <ErrorForm form={fields} key={formKey} onSubmit={onSubmit} onInput={() => void (editedRef.current = true)} className="space-y-4" noValidate>
       {changedElsewhere ? <Alert>{tCommon("changedElsewhere")}</Alert> : null}
       {error ? <Alert variant="destructive">{error}</Alert> : null}
-      {success ? <Alert variant="success">{success}</Alert> : null}
       {!initial.canEdit ? <p className="text-sm text-muted-foreground">{t("readOnlyHint")}</p> : null}
       {initial.baseCurrencyLocked ? (
         <Alert>
@@ -193,7 +170,6 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
           <div className="space-y-1.5">
             <Label htmlFor="bp-name">{tOnb("businessName")}</Label>
             <Input id="bp-name" name="name" defaultValue={initial.name} required minLength={2} className="min-h-11" />
-            <FieldError id="bp-name-error" messages={fieldErrors.name} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="bp-legal">{tOnb("legalName")}</Label>
@@ -211,37 +187,34 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
               defaultValue={initial.supportEmail ?? ""}
               className="min-h-11"
             />
-            <FieldError id="bp-support-email-error" messages={fieldErrors.supportEmail} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="bp-support-phone">{t("supportPhone")}</Label>
             <Input id="bp-support-phone" name="supportPhone" defaultValue={initial.supportPhone ?? ""} className="min-h-11" />
-            <FieldError id="bp-support-phone-error" messages={fieldErrors.supportPhone} />
           </div>
         </div>
 
         <h3 className="border-t pt-3 text-sm font-medium">{t("addressTitle")}</h3>
         <div className="space-y-1.5">
           <Label htmlFor="bp-line1">{t("addressLine1")}</Label>
-          <Input id="bp-line1" name="line1" defaultValue={initial.address.line1 ?? ""} className="min-h-11" />
+          <Input id="bp-line1" name="line1" data-field="address.line1" defaultValue={initial.address.line1 ?? ""} className="min-h-11" />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="bp-line2">{t("addressLine2")}</Label>
-          <Input id="bp-line2" name="line2" defaultValue={initial.address.line2 ?? ""} className="min-h-11" />
+          <Input id="bp-line2" name="line2" data-field="address.line2" defaultValue={initial.address.line2 ?? ""} className="min-h-11" />
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="space-y-1.5">
             <Label htmlFor="bp-city">{tOnb("city")}</Label>
-            <Input id="bp-city" name="city" defaultValue={initial.address.city ?? ""} className="min-h-11" />
+            <Input id="bp-city" name="city" data-field="address.city" defaultValue={initial.address.city ?? ""} className="min-h-11" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="bp-region">{t("region")}</Label>
-            <Input id="bp-region" name="region" defaultValue={initial.address.region ?? ""} className="min-h-11" />
+            <Input id="bp-region" name="region" data-field="address.region" defaultValue={initial.address.region ?? ""} className="min-h-11" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="bp-postal">{tOnb("postalCode")}</Label>
-            <Input id="bp-postal" name="postalCode" defaultValue={initial.address.postalCode ?? ""} className="min-h-11" />
-            <FieldError id="bp-postal-error" messages={fieldErrors.postalCode} />
+            <Input id="bp-postal" name="postalCode" data-field="address.postalCode" defaultValue={initial.address.postalCode ?? ""} className="min-h-11" />
           </div>
         </div>
 
@@ -262,7 +235,6 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
                 </option>
               ))}
             </NativeSelect>
-            <FieldError id="bp-currency-error" messages={fieldErrors.baseCurrency} />
           </div>
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="bp-tz">{tOnb("timezone")}</Label>
@@ -298,30 +270,27 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
                 <Label htmlFor="bp-tax-id">{taxIdLabel(taxIdKind)}</Label>
                 <Input
                   id="bp-tax-id"
-                  name="taxId"
+                  name="taxId" data-field="tax.taxId"
                   defaultValue={tax.taxId ?? ""}
                   className="min-h-11 font-mono tabular-nums"
                   autoComplete="off"
                 />
-                <FieldError id="bp-tax-id-error" messages={fieldErrors.taxId} />
               </div>
               {tax.usesHomeRegion ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="bp-home-region">{homeRegionLabel(tax.regime)}</Label>
                   <Input
                     id="bp-home-region"
-                    name="homeRegion"
+                    name="homeRegion" data-field="tax.homeRegion"
                     defaultValue={tax.homeRegion ?? ""}
                     className="min-h-11 font-mono tabular-nums"
                   />
-                  <FieldError id="bp-home-region-error" messages={fieldErrors.homeRegion} />
                 </div>
               ) : null}
               {tax.usesEori ? (
                 <div className="space-y-1.5 sm:col-span-2">
                   <Label htmlFor="bp-eori">{t("eori")}</Label>
-                  <Input id="bp-eori" name="eori" defaultValue={tax.eori ?? ""} className="min-h-11 font-mono tabular-nums" />
-                  <FieldError id="bp-eori-error" messages={fieldErrors.eori} />
+                  <Input id="bp-eori" name="eori" data-field="tax.eori" defaultValue={tax.eori ?? ""} className="min-h-11 font-mono tabular-nums" />
                 </div>
               ) : null}
             </div>
@@ -336,13 +305,11 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="bp-upi-id">{t("upiId")}</Label>
-              <Input id="bp-upi-id" name="upiId" defaultValue={initial.upiId ?? ""} maxLength={321} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-invalid={Boolean(fieldErrors.upiId)} aria-describedby="bp-upi-hint bp-upi-id-error" className="min-h-11 font-mono" />
-              <FieldError id="bp-upi-id-error" messages={fieldErrors.upiId} />
+              <Input id="bp-upi-id" name="upiId" defaultValue={initial.upiId ?? ""} maxLength={321} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-describedby="bp-upi-hint" className="min-h-11 font-mono" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="bp-upi-name">{t("upiPayeeName")}</Label>
-              <Input id="bp-upi-name" name="upiPayeeName" defaultValue={initial.upiPayeeName ?? ""} maxLength={99} autoComplete="off" aria-invalid={Boolean(fieldErrors.upiPayeeName)} aria-describedby="bp-upi-name-error" className="min-h-11" />
-              <FieldError id="bp-upi-name-error" messages={fieldErrors.upiPayeeName} />
+              <Input id="bp-upi-name" name="upiPayeeName" defaultValue={initial.upiPayeeName ?? ""} maxLength={99} autoComplete="off" className="min-h-11" />
             </div>
           </div>
           </>
@@ -360,7 +327,7 @@ export function BusinessProfileForm({ initial }: { initial: BusinessProfileDTO }
           </Button>
         ) : null}
       </fieldset>
-    </form>
+    </ErrorForm>
   );
 }
 

@@ -4,20 +4,19 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { useTranslations } from "next-intl";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { stockReturnSchema } from "@/lib/catalog/schemas";
 import { recordReturnAction } from "@/app/(dashboard)/inventory/actions";
-import { FieldError } from "@/components/catalog/field-hint";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { ProductBatchFields } from "@/components/inventory/batch-fields";
 import { useActionCall } from "@/components/settings/use-action-call";
-import { useActionMessage } from "@/components/settings/use-action-message";
-import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { toastError, useActionErrorToast } from "@/components/ui/toaster";
+import { toastError } from "@/components/ui/toaster";
 import type { StockLevelDTO } from "@/lib/catalog/dto";
 import { channelKey } from "@/lib/i18n-keys";
 import { batchRowsPayload, newBatchRow } from "@/lib/inventory/batch-rows";
@@ -26,16 +25,13 @@ import { ORDER_CHANNELS } from "@/lib/orders/schemas";
 export function ReturnSheet({ target, onClose }: { target: StockLevelDTO; onClose: () => void }) {
   const t = useTranslations("catalog");
   const channels = useTranslations("channels");
-  const message = useActionMessage();
-  const reportError = useActionErrorToast();
+  const tBatches = useTranslations("batches");
   const router = useRouter();
   const key = useRef(newIdempotencyKey());
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "stock-return", labels: { batches: tBatches("fieldsTitle") } });
   const call = useActionCall((lost) => { setError(lost); toastError(lost); });
-  const tBatches = useTranslations("batches");
-  const fieldMessages = useFieldMessages();
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string[] | undefined>>({});
   const [quantity, setQuantity] = useState("");
   const [condition, setCondition] = useState<"resellable" | "damaged">("resellable");
   const [referenceType, setReferenceType] = useState("");
@@ -53,35 +49,35 @@ export function ReturnSheet({ target, onClose }: { target: StockLevelDTO; onClos
         </SheetHeader>
         {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
         <p className="mt-3 text-xs text-muted-foreground">{t("returnBundleManualHint")}</p>
-        <form
+        <ErrorForm form={fields}
           className="mt-4 space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
             const fd = new FormData(event.currentTarget);
             setError(null);
-            setFieldErrors({});
+            const input = {
+              warehouseId: target.warehouseId,
+              productId: target.productId,
+              quantity,
+              condition,
+              referenceType: (referenceType || null) as "order" | "rma" | "manual" | null,
+              referenceId: String(fd.get("referenceId") ?? "") || null,
+              channel: String(fd.get("channel") ?? "") || null,
+              reason: String(fd.get("reason") ?? "") || null,
+              notes: String(fd.get("notes") ?? "") || null,
+              batches: target.trackExpiry && !(optionalBatches && blank) ? batchRowsPayload(rows, quantity) : [],
+              idempotencyKey: key.current,
+            };
+            if (!fields.validate(stockReturnSchema, input)) return;
             startTransition(async () => {
-              const result = await call(() => recordReturnAction({
-                warehouseId: target.warehouseId,
-                productId: target.productId,
-                quantity,
-                condition,
-                referenceType: (referenceType || null) as "order" | "rma" | "manual" | null,
-                referenceId: String(fd.get("referenceId") ?? "") || null,
-                channel: String(fd.get("channel") ?? "") || null,
-                reason: String(fd.get("reason") ?? "") || null,
-                notes: String(fd.get("notes") ?? "") || null,
-                batches: target.trackExpiry && !(optionalBatches && blank) ? batchRowsPayload(rows, quantity) : [],
-                idempotencyKey: key.current,
-              }));
+              const result = await call(() => recordReturnAction(input));
               if (!result) return;
               if (!result.ok) {
-                setError(message(result));
-                setFieldErrors(result.fieldErrors ?? {});
-                reportError(result);
+                setError(fields.report(result));
                 return;
               }
               key.current = newIdempotencyKey();
+              fields.saved();
               router.refresh();
               onClose();
             });
@@ -90,8 +86,7 @@ export function ReturnSheet({ target, onClose }: { target: StockLevelDTO; onClos
           <fieldset disabled={pending} className="min-w-0 space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="ret-qty">{t("returnQty")}</Label>
-              <Input id="ret-qty" name="quantity" required value={quantity} onChange={(e) => setQuantity(e.target.value)} inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" aria-describedby={fieldErrors.quantity ? "ret-qty-error" : undefined} />
-              <FieldError id="ret-qty-error" messages={fieldMessages(fieldErrors.quantity)} />
+              <Input id="ret-qty" name="quantity" required value={quantity} onChange={(e) => setQuantity(e.target.value)} inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="ret-cond">{t("returnCondition")}</Label>
@@ -111,8 +106,7 @@ export function ReturnSheet({ target, onClose }: { target: StockLevelDTO; onClos
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="ret-ref-id">{t("returnReferenceId")}</Label>
-              <Input id="ret-ref-id" name="referenceId" className="min-h-11 font-mono" aria-describedby={fieldErrors.referenceId ? "ret-ref-error" : undefined} />
-              <FieldError id="ret-ref-error" messages={fieldMessages(fieldErrors.referenceId)} />
+              <Input id="ret-ref-id" name="referenceId" className="min-h-11 font-mono" />
             </div>
             <div className="space-y-1.5">
             <Label htmlFor="ret-channel">{t("returnChannel")}</Label>
@@ -134,13 +128,12 @@ export function ReturnSheet({ target, onClose }: { target: StockLevelDTO; onClos
                 allowNew
                 warnExpired
                 hint={referenceType === "order" ? tBatches(optionalBatches ? "returnOrderOptionalHint" : "returnOrderHint") : undefined}
-                errors={fieldErrors.batches}
+                errors={fields.errors.batches}
               />
             ) : null}
             <div className="space-y-1.5">
               <Label htmlFor="ret-reason">{t("returnReason")}</Label>
-              <Input id="ret-reason" name="reason" className="min-h-11" aria-describedby={fieldErrors.reason ? "ret-reason-error" : undefined} />
-              <FieldError id="ret-reason-error" messages={fieldMessages(fieldErrors.reason)} />
+              <Input id="ret-reason" name="reason" className="min-h-11" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="ret-notes">{t("notes")}</Label>
@@ -148,7 +141,7 @@ export function ReturnSheet({ target, onClose }: { target: StockLevelDTO; onClos
             </div>
             <Button type="submit" className="min-h-11 w-full">{t("recordReturn")}</Button>
           </fieldset>
-        </form>
+        </ErrorForm>
       </SheetContent>
     </Sheet>
   );

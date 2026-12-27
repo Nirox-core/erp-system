@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
 import {
   cancelShipmentAction,
   recordShipmentEventAction,
@@ -24,7 +25,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import type { ShipmentDetail } from "@/lib/logistics/dto";
-import { MANAGER_ONLY_STATUSES, SIMULATOR_STATUSES } from "@/lib/logistics/schemas";
+import { MANAGER_ONLY_STATUSES, shipmentCancelSchema, shipmentEventSchema, SIMULATOR_STATUSES } from "@/lib/logistics/schemas";
 
 export function ShipmentDetailDrawer({
   shipment,
@@ -53,6 +54,8 @@ export function ShipmentDetailDrawer({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const eventFields = useFormErrors({ groupKey: "shipment-event" });
+  const cancelFields = useFormErrors({ groupKey: "shipment-cancel" });
   const [notice, setNotice] = useState<string | null>(null);
   const [cancelStep, setCancelStep] = useState(false);
   const [revokeStep, setRevokeStep] = useState(false);
@@ -237,7 +240,7 @@ export function ShipmentDetailDrawer({
         ) : null}
 
         {canDispatch && (shipment.sandbox || shipment.route === "manual") ? (
-          <form
+          <ErrorForm form={eventFields}
             className="mt-4 space-y-2 rounded-md border p-3"
             onSubmit={(e) => {
               e.preventDefault();
@@ -245,17 +248,20 @@ export function ShipmentDetailDrawer({
               const status = String(fd.get("simStatus") ?? "");
               if (!SIMULATOR_STATUSES.includes(status as (typeof SIMULATOR_STATUSES)[number])) return;
               setError(null);
+              const input = {
+                shipmentId: shipment.id,
+                status: status as (typeof SIMULATOR_STATUSES)[number],
+                location: String(fd.get("location") ?? "") || null,
+                reasonCode: String(fd.get("reasonCode") ?? "") || null,
+                idempotencyKey: eventKey.current,
+              };
+              if (!eventFields.validate(shipmentEventSchema, input)) return;
               startTransition(async () => {
-                const res = await recordShipmentEventAction({
-                  shipmentId: shipment.id,
-                  status: status as (typeof SIMULATOR_STATUSES)[number],
-                  location: String(fd.get("location") ?? "") || null,
-                  reasonCode: String(fd.get("reasonCode") ?? "") || null,
-                  idempotencyKey: eventKey.current,
-                });
-                if (!res.ok) setError(message(res));
+                const res = await recordShipmentEventAction(input);
+                if (!res.ok) setError(eventFields.report(res));
                 else {
                   eventKey.current = newIdempotencyKey();
+                  eventFields.saved();
                   router.refresh();
                 }
               });
@@ -263,7 +269,7 @@ export function ShipmentDetailDrawer({
           >
             <p className="text-sm font-medium">{shipment.sandbox ? t("sandboxSimulator") : t("updateStatus")}</p>
             <fieldset disabled={pending} className="space-y-2">
-              <NativeSelect aria-label={t("filterStatus")} name="simStatus" className="min-h-11" defaultValue="picked_up">
+              <NativeSelect aria-label={t("filterStatus")} name="simStatus" data-field="status" className="min-h-11" defaultValue="picked_up">
                 {SIMULATOR_STATUSES.filter((s) => canCancel || !MANAGER_ONLY_STATUSES.has(s)).map((s) => (
                   <option key={s} value={s}>{t(`status.${s}`)}</option>
                 ))}
@@ -273,30 +279,33 @@ export function ShipmentDetailDrawer({
                 {t("updateStatus")}
               </Button>
             </fieldset>
-          </form>
+          </ErrorForm>
         ) : null}
 
         {canCancel && !shipment.cancelPending && ["pending", "created", "pickup_scheduled"].includes(shipment.status) ? (
-          <form
+          <ErrorForm form={cancelFields}
             className="mt-4 space-y-2"
             onSubmit={(e) => {
               e.preventDefault();
+              const fd = new FormData(e.currentTarget);
+              setError(null);
+              const input = {
+                shipmentId: shipment.id,
+                expectedUpdatedAt: shipment.updatedAt,
+                reason: String(fd.get("reason") ?? ""),
+                idempotencyKey: cancelKey.current,
+              };
+              if (!cancelFields.validate(shipmentCancelSchema, input)) return;
               if (!cancelStep) {
                 setCancelStep(true);
                 return;
               }
-              const fd = new FormData(e.currentTarget);
-              setError(null);
               startTransition(async () => {
-                const res = await cancelShipmentAction({
-                  shipmentId: shipment.id,
-                  expectedUpdatedAt: shipment.updatedAt,
-                  reason: String(fd.get("reason") ?? ""),
-                  idempotencyKey: cancelKey.current,
-                });
-                if (!res.ok) setError(message(res));
+                const res = await cancelShipmentAction(input);
+                if (!res.ok) setError(cancelFields.report(res));
                 else {
                   cancelKey.current = newIdempotencyKey();
+                  cancelFields.saved();
                   setCancelStep(false);
                   router.refresh();
                 }
@@ -311,7 +320,7 @@ export function ShipmentDetailDrawer({
                 {cancelStep ? t("confirmCancel") : t("cancelShipment")}
               </Button>
             </fieldset>
-          </form>
+          </ErrorForm>
         ) : null}
 
         <div className="mt-6">{historySlot}</div>

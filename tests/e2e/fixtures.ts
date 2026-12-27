@@ -103,6 +103,14 @@ export async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   expect(scrollWidth, `page is ${scrollWidth}px wide at a ${width}px viewport`).toBeLessThanOrEqual(width);
 }
 
+/** The "Saved" pop-up of the form just saved. Closed afterwards, so the next save shows its own. */
+export async function expectSaved(page: Page): Promise<void> {
+  const saved = page.locator("[data-toast-item='success']").filter({ hasText: /^Saved$/ });
+  await expect(saved).toBeVisible({ timeout: 30_000 });
+  await saved.getByRole("button", { name: "Close" }).click();
+  await expect(saved).toHaveCount(0);
+}
+
 let shot = 0;
 
 export async function screenCheck(page: Page): Promise<void> {

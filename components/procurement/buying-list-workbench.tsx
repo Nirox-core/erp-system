@@ -5,14 +5,14 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 
+import { ErrorForm, FormFieldError, useFormErrors } from "@/components/forms/use-form-errors";
+import { buyingListDraftSchema } from "@/lib/inventory/schemas";
 import { createDraftPoFromBuyingListAction } from "@/app/(dashboard)/procurement/actions";
-import { FieldError } from "@/components/catalog/field-hint";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
-import { useActionMessage } from "@/components/settings/use-action-message";
-import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useClearOnRowChange } from "@/components/ui/field-slot";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -177,39 +177,38 @@ function DraftForm({
   const tErrors = useTranslations("errors");
   const locale = useLocale();
   const router = useRouter();
-  const message = useActionMessage();
-  const fieldMessages = useFieldMessages();
   const id = useId();
   const key = useRef(newIdempotencyKey());
   const [pending, startTransition] = useTransition();
   const [qty, setQty] = useState<Record<string, string>>({});
   const [supplierId, setSupplierId] = useState(group.supplierId ?? "");
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: `buying-list-${id}`, labels: { lines: t("linesLabel") } });
   const [changed, setChanged] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string[] | undefined>>({});
   const quantityOf = (line: BuyingListLine) => qty[line.productId] ?? plainQuantity(line.suggestedQty);
+  /** An empty or zero quantity leaves the line on the list for later. */
+  const isWanted = (line: BuyingListLine) => quantityOf(line).trim() !== "" && unitsOrNull(quantityOf(line)) !== BigInt(0);
+  useClearOnRowChange(fields.clear, "lines", lines.filter(isWanted).map((l) => l.productId).join(" "));
   const code = lines[0]!.warehouseCode;
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    // An empty or zero quantity leaves the line on the list for later.
-    const wanted = lines.map((l) => ({ productId: l.productId, quantity: quantityOf(l).trim(), suggestedQty: plainQuantity(l.suggestedQty) })).filter((l) => l.quantity !== "" && unitsOrNull(l.quantity) !== BigInt(0));
-    setFieldErrors({});
+    const wanted = lines.filter(isWanted).map((l) => ({ productId: l.productId, quantity: quantityOf(l).trim(), suggestedQty: plainQuantity(l.suggestedQty) }));
     setChanged(false);
-    if (!supplierId) return setError(t("needSupplier"));
-    if (wanted.length === 0) return setError(t("needQuantity"));
-    if (wanted.length > MAX_LINES) return setError(t("tooMany", { max: MAX_LINES }));
+    if (wanted.length === 0) return setError(fields.say(t("needQuantity")));
+    if (wanted.length > MAX_LINES) return setError(fields.say(t("tooMany", { max: MAX_LINES })));
     setError(null);
+    const input = { supplierId, warehouseId, notes: null, lines: wanted, idempotencyKey: key.current };
+    if (!fields.validate(buyingListDraftSchema, input)) return;
     startTransition(async () => {
-      const result = await createDraftPoFromBuyingListAction({ supplierId, warehouseId, notes: null, lines: wanted, idempotencyKey: key.current }).catch((err: unknown) => {
+      const result = await createDraftPoFromBuyingListAction(input).catch((err: unknown) => {
         console.error("[buying-list] draft failed", err);
         return null; // The draft may exist: the same key makes trying again safe.
       });
       if (!result) return setError(tErrors("noReply"));
       if (!result.ok) {
-        setError(message(result));
+        setError(fields.report(result));
         setChanged(result.error === "stale");
-        setFieldErrors(result.fieldErrors ?? {});
         return;
       }
       key.current = newIdempotencyKey();
@@ -219,11 +218,11 @@ function DraftForm({
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label={t("formLabel", { warehouse: code })} noValidate>
+    <ErrorForm form={fields} onSubmit={onSubmit} aria-label={t("formLabel", { warehouse: code })} noValidate>
       <fieldset disabled={pending} className="min-w-0">
         <p className="px-4 pt-3 text-xs text-muted-foreground">{t("deliverTo")} <span className="font-mono tabular-nums text-foreground">{code}</span></p>
         <ul className="divide-y">
-          {lines.map((line) => (
+          {lines.map((line, index) => (
             <li key={line.productId} className="grid gap-3 px-4 py-3 text-sm lg:grid-cols-[minmax(0,1.3fr)_minmax(0,2fr)_10rem] lg:items-center">
               <div className="min-w-0 space-y-1">
                 <p className="font-mono tabular-nums">{line.sku}</p>
@@ -239,6 +238,7 @@ function DraftForm({
                   <Label htmlFor={`${id}-${line.productId}`} className="text-xs">{t("orderQty", { uom: line.uom })}</Label>
                   <Input
                     id={`${id}-${line.productId}`}
+                    data-field={isWanted(line) ? `lines.${lines.slice(0, index).filter(isWanted).length}.quantity` : undefined}
                     aria-label={t("orderQtyFor", { sku: line.sku })}
                     inputMode="decimal"
                     autoComplete="off"
@@ -273,12 +273,12 @@ function DraftForm({
                 ) : null}
               </Alert>
             ) : null}
-            <FieldError id={`${id}-error`} messages={fieldMessages(fieldErrors.lines ?? fieldErrors.supplierId)} />
+            <FormFieldError form={fields} name="lines" />
             <div className="flex flex-wrap items-end justify-end gap-3">
               {group.supplierId === null ? (
                 <div className="w-full space-y-1.5 sm:w-64">
                   <Label htmlFor={`${id}-supplier`}>{t("pickSupplier")}</Label>
-                  <NativeSelect id={`${id}-supplier`} className="min-h-11" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+                  <NativeSelect id={`${id}-supplier`} data-field="supplierId" className="min-h-11" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
                     <option value="">{t("pickSupplierPlaceholder")}</option>
                     {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </NativeSelect>
@@ -290,7 +290,7 @@ function DraftForm({
           </div>
         ) : null}
       </fieldset>
-    </form>
+    </ErrorForm>
   );
 }
 

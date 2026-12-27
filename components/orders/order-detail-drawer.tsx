@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
 import { issueInvoiceAction } from "@/app/(dashboard)/invoices/actions";
 import { setOrderShippingModeAction } from "@/app/(dashboard)/logistics/actions";
 import { markOrderTaxCheckedAction, overrideOrderLineTaxAction, transitionOrderAction } from "@/app/(dashboard)/orders/actions";
@@ -31,7 +32,7 @@ import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
 import type { OrderBatchAllocationDTO } from "@/lib/inventory/dto";
 import type { CashRefundRegisterDto, OrderDetail, OrderEwayBillDto } from "@/lib/orders/dto";
 import type { RefundDto } from "@/lib/returns/dto";
-import { DOCUMENT_TYPES, ORDER_TRANSITIONS, type OrderStatus } from "@/lib/orders/schemas";
+import { DOCUMENT_TYPES, ORDER_TRANSITIONS, type OrderStatus, invoiceIssueSchema, orderTransitionSchema } from "@/lib/orders/schemas";
 import type { TaxCodeTable } from "@/lib/tax/rates";
 
 import { orderTags } from "./urgency";
@@ -112,6 +113,8 @@ export function OrderDetailDrawer({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "order-status" });
+  const documentFields = useFormErrors({ groupKey: "order-document" });
   const [scanFirst, setScanFirst] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const idempotencyKey = useRef(newIdempotencyKey());
@@ -144,24 +147,26 @@ export function OrderDetailDrawer({
     setError(null);
     setScanFirst(false);
     setNotice(null);
+    const input = {
+      orderId: order.id,
+      toStatus: String(fd.get("toStatus") ?? "") as "confirmed" | "packed" | "shipped" | "delivered" | "cancelled" | "return_rto",
+      expectedUpdatedAt: order.updatedAt,
+      reason: String(fd.get("reason") ?? "") || null,
+      returnCondition: (String(fd.get("returnCondition") ?? "") || null) as "resellable" | "damaged" | null,
+      carrier: String(fd.get("carrier") ?? "") || null,
+      trackingNumber: String(fd.get("trackingNumber") ?? "") || null,
+      idempotencyKey: idempotencyKey.current,
+    };
+    if (!fields.validate(orderTransitionSchema, input)) return;
     startTransition(async () => {
-      const result = await transitionOrderAction({
-        orderId: order.id,
-        toStatus: String(fd.get("toStatus") ?? "") as "confirmed" | "packed" | "shipped" | "delivered" | "cancelled" | "return_rto",
-        expectedUpdatedAt: order.updatedAt,
-        reason: String(fd.get("reason") ?? "") || null,
-        returnCondition: (String(fd.get("returnCondition") ?? "") || null) as "resellable" | "damaged" | null,
-        carrier: String(fd.get("carrier") ?? "") || null,
-        trackingNumber: String(fd.get("trackingNumber") ?? "") || null,
-        idempotencyKey: idempotencyKey.current,
-      });
+      const result = await transitionOrderAction(input);
       if (!result.ok) {
-        setError(message(result));
+        setError(fields.report(result));
         setScanFirst(solvedByPackScan(result));
-        reportError(result);
         return;
       }
       idempotencyKey.current = newIdempotencyKey();
+      fields.saved();
       setNotice(result.data.replayed ? t("replayed") : t("statusSaved"));
       router.refresh();
     });
@@ -214,21 +219,23 @@ export function OrderDetailDrawer({
     invoiceKeys.current.set(documentType, key);
     setError(null);
     setNotice(null);
+    const input = {
+      orderId: order.id,
+      documentType,
+      dueDate: String(fd.get("dueDate") ?? "") || null,
+      overrideCredit: fd.get("overrideCredit") === "on",
+      notes: null,
+      idempotencyKey: key,
+    };
+    if (!documentFields.validate(invoiceIssueSchema, input)) return;
     startTransition(async () => {
-      const result = await issueInvoiceAction({
-        orderId: order.id,
-        documentType,
-        dueDate: String(fd.get("dueDate") ?? "") || null,
-        overrideCredit: fd.get("overrideCredit") === "on",
-        notes: null,
-        idempotencyKey: key,
-      });
+      const result = await issueInvoiceAction(input);
       if (!result.ok) {
-        setError(message(result));
-        reportError(result);
+        setError(documentFields.report(result));
         return;
       }
       invoiceKeys.current.delete(documentType);
+      documentFields.saved();
       setNotice(result.data.replayed ? t("replayed") : t("documentIssued", { number: result.data.invoiceNumber }));
       router.refresh();
     });
@@ -499,7 +506,7 @@ export function OrderDetailDrawer({
             </ul>
           )}
           {canIssue ? (
-            <form onSubmit={onIssue} className="space-y-2 rounded-md border p-3">
+            <ErrorForm form={documentFields} onSubmit={onIssue} className="space-y-2 rounded-md border p-3">
               <fieldset disabled={pending} className="space-y-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="order-doc-type">{t("documentType")}</Label>
@@ -517,7 +524,7 @@ export function OrderDetailDrawer({
                 </label>
                 <Button type="submit" variant="outline" className="min-h-11 w-full">{t("issueDocument")}</Button>
               </fieldset>
-            </form>
+            </ErrorForm>
           ) : null}
           {canDocuments ? (
             <div className="flex flex-wrap gap-2">
@@ -564,7 +571,7 @@ export function OrderDetailDrawer({
           </Alert>
         ) : null}
         {allowed.length > 0 ? (
-          <form onSubmit={onTransition} className="mt-4 space-y-3">
+          <ErrorForm form={fields} onSubmit={onTransition} className="mt-4 space-y-3">
             <fieldset disabled={pending} className="space-y-3">
               <div className="space-y-1.5">
                 <Label htmlFor="order-next">{t("moveTo")}</Label>
@@ -598,7 +605,7 @@ export function OrderDetailDrawer({
               </div>
               <Button type="submit" className="min-h-11 w-full">{pending ? tCommon("saving") : t("applyStatus")}</Button>
             </fieldset>
-          </form>
+          </ErrorForm>
         ) : null}
 
         <div className="mt-6">{historySlot}</div>

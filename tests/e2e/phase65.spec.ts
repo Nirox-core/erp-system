@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 
-import { expect as baseExpect, expectNoHorizontalOverflow, screenCheck, setUpTwoStep, signIn, test, waitForNetworkQuiet } from "./fixtures";
+import { expect as baseExpect, expectSaved, expectNoHorizontalOverflow, screenCheck, setUpTwoStep, signIn, test, waitForNetworkQuiet } from "./fixtures";
 
 /**
  * Phase 6.5: multi-image product create + category normalisation, sample CSV + bulk import,
@@ -145,7 +145,7 @@ test.describe("settings: business profile, my profile, role gating", () => {
     for (const phone of [`+91 22 5550 ${String(Date.now()).slice(-4)}`, "+91 22 5550 9999"]) {
       await form.locator("#bp-support-phone").fill(phone);
       await form.getByRole("button", { name: "Save changes" }).click();
-      await expect(form.getByText("Changes saved.")).toBeVisible({ timeout: 60_000 });
+      await expectSaved(page);
       await expect(form.getByText(/changed in another|stale|reload/i)).toHaveCount(0);
       await waitForNetworkQuiet(page);
     }
@@ -165,7 +165,7 @@ test.describe("settings: business profile, my profile, role gating", () => {
     const name = `Sales Rep ${RUN}`;
     await page.getByLabel("Display name").fill(name);
     await page.getByRole("button", { name: "Save changes" }).click();
-    await expect(page.getByText("Changes saved.")).toBeVisible();
+    await expectSaved(page);
     await db(async (sql) => {
       await sql`update public.users set full_name = 'Sales Rep' where email = 'sales@founder.test'`;
     });

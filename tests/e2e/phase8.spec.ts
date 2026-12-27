@@ -177,7 +177,7 @@ test("manager sees stock and average cost, records and voids a payment", async (
   await expect(drawer.getByText("Completed")).toBeVisible();
   await drawer.getByLabel("Amount (USD)").fill("100");
   await drawer.getByRole("button", { name: "Record payment" }).click();
-  await expect(drawer.getByText("Payment recorded.")).toBeVisible();
+  await expect(page.locator("[data-toast-item='success']").filter({ hasText: "Payment recorded." })).toBeVisible();
   page.once("dialog", (d) => void d.accept("paid from the wrong bank"));
   await drawer.getByRole("button", { name: "Void" }).click();
   await expect(drawer.getByText("(voided)")).toBeVisible();

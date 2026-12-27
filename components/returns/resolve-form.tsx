@@ -5,12 +5,11 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { ErrorForm, FormFieldError, useFormErrors } from "@/components/forms/use-form-errors";
 import { resolveReturnRequestAction } from "@/app/(dashboard)/returns/actions";
-import { FieldError } from "@/components/catalog/field-hint";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
 import { useActionCall } from "@/components/settings/use-action-call";
-import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,15 +17,14 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { formatMoney, formatNumber } from "@/lib/format";
-import { unitsOrNull } from "@/lib/inventory/batch-rows";
 import { formatUnits, parseUnits } from "@/lib/money/decimal";
 import type { CashRefundRegisterDto } from "@/lib/orders/dto";
 import type { ReturnDetail, ReturnMoney, ReturnResolveResult } from "@/lib/returns/dto";
-import type { ReturnResolution, ReturnResolveInput } from "@/lib/returns/schemas";
+import { returnResolveSchema, type ReturnResolution, type ReturnResolveInput } from "@/lib/returns/schemas";
 import { cn } from "@/lib/utils";
 
 import { EMPTY_REFUND, RefundFields, refundGaps, refundPayload } from "./refund-form";
-import { useMoneyFieldMessages, useReturnsMessage } from "./use-returns-message";
+import { useReturnsMessage, useReturnsSentence } from "./use-returns-message";
 
 export type ResolveOptions = {
   registers: CashRefundRegisterDto[];
@@ -45,11 +43,10 @@ export function ResolveForm({ detail, money, options, onSaved }: { detail: Retur
   const locale = useLocale();
   const router = useRouter();
   const message = useReturnsMessage();
-  const fieldMessages = useFieldMessages();
-  const moneyMessages = useMoneyFieldMessages();
   const [pending, startTransition] = useTransition();
+  const sentence = useReturnsSentence();
   const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string[] | undefined>>({});
+  const fields = useFormErrors({ groupKey: "return-resolve", labels: { lines: t("addProduct") }, sentence });
   const call = useActionCall(setError);
   const key = useRef(newIdempotencyKey());
 
@@ -74,7 +71,7 @@ export function ResolveForm({ detail, money, options, onSaved }: { detail: Retur
   function switchTo(next: ReturnResolution) {
     setKind(next);
     setError(null);
-    setFieldErrors({});
+    fields.clear();
   }
 
   function buildInput(fd: FormData): ReturnResolveInput | null {
@@ -86,22 +83,16 @@ export function ResolveForm({ detail, money, options, onSaved }: { detail: Retur
       // With a chosen credit note the amount due is only known on the server, so the method is not forced here.
       const gaps = isPositive(quote.refundDue) || payment.method ? refundGaps(refund) : {};
       if (showPayment && creditNoteId === "" && Object.keys(gaps).length > 0) {
-        setFieldErrors(gaps);
+        fields.show(gaps);
         return null;
       }
       return { ...base, resolution: "refund", creditNoteId: creditNoteId || null, ...(showPayment && payment.method ? payment : {}) };
     }
     if (kind === "exchange") {
       if (!other) return { ...base, resolution: "exchange", warehouseId };
-      // Said out loud: a line left out would close the return with the wrong goods.
-      const empty = lines.find((l) => (unitsOrNull(l.quantity) ?? BigInt(0)) <= BigInt(0));
-      if (empty) {
-        setError(t("lineQuantity", { sku: empty.sku }));
-        return null;
-      }
       const picked = lines.map((l) => ({ productId: l.productId, quantity: l.quantity.trim() }));
       if (picked.length === 0) {
-        setError(t("needProduct"));
+        setError(fields.say(t("needProduct")));
         return null;
       }
       return { ...base, resolution: "exchange", warehouseId, lines: picked };
@@ -119,19 +110,18 @@ export function ResolveForm({ detail, money, options, onSaved }: { detail: Retur
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
-    setFieldErrors({});
     const input = buildInput(new FormData(e.currentTarget));
-    if (!input) return;
+    if (!input || !fields.validate(returnResolveSchema, input)) return;
     startTransition(async () => {
       const res = await call(() => resolveReturnRequestAction(input));
       if (!res) return;
       if (!res.ok) {
-        setError(message(res));
-        setFieldErrors(res.fieldErrors ?? {});
+        setError(fields.report(res, message));
         if (res.error === "stale") router.refresh();
         return;
       }
       key.current = newIdempotencyKey();
+      fields.saved();
       onSaved(noticeFor(res.data));
       router.refresh();
     });
@@ -142,7 +132,7 @@ export function ResolveForm({ detail, money, options, onSaved }: { detail: Retur
     .filter((i) => isPositive(i.back));
 
   return (
-    <form onSubmit={submit} noValidate aria-label={t("title")} className="space-y-3 rounded-md border p-3">
+    <ErrorForm form={fields} onSubmit={submit} noValidate aria-label={t("title")} className="space-y-3 rounded-md border p-3">
       <h3 className="text-sm font-medium">{t("title")}</h3>
       <fieldset disabled={pending} className="min-w-0 space-y-3">
         <div role="group" aria-label={t("how")} className="flex flex-wrap gap-2">
@@ -167,13 +157,13 @@ export function ResolveForm({ detail, money, options, onSaved }: { detail: Retur
               {options.creditNotes.length > 0 ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="resolve-credit-note">{t("useCreditNote")}</Label>
-                  <NativeSelect id="resolve-credit-note" className="min-h-11 tabular-nums" value={creditNoteId} onChange={(e) => setCreditNoteId(e.target.value)}>
+                  <NativeSelect id="resolve-credit-note" data-field="creditNoteId" className="min-h-11 tabular-nums" value={creditNoteId} onChange={(e) => setCreditNoteId(e.target.value)}>
                     <option value="">{t("newCreditNote")}</option>
                     {options.creditNotes.map((n) => <option key={n.id} value={n.id}>{n.creditNumber}</option>)}
                   </NativeSelect>
                 </div>
               ) : null}
-              {showPayment ? <RefundFields id="resolve-refund" draft={refund} onChange={setRefund} currency={quote.currency} registers={options.registers} errors={fieldErrors} /> : <Alert>{t("nothingDue")}</Alert>}
+              {showPayment ? <RefundFields id="resolve-refund" draft={refund} onChange={setRefund} currency={quote.currency} registers={options.registers} /> : <Alert>{t("nothingDue")}</Alert>}
             </div>
           ) : <Alert>{t("marketplacePays")}</Alert>
         ) : null}
@@ -194,18 +184,18 @@ export function ResolveForm({ detail, money, options, onSaved }: { detail: Retur
                 <SkuCombobox label={t("addProduct")} warehouseId={warehouseId} excludeProductIds={lines.map((l) => l.productId)} onPick={(hit) => setLines((prev) => [...prev, { productId: hit.id, sku: hit.sku, name: hit.name, quantity: "1" }])} />
                 {lines.length > 0 ? (
                   <ul className="divide-y rounded-md border text-sm">
-                    {lines.map((l) => (
+                    {lines.map((l, index) => (
                       <li key={l.productId} className="grid grid-cols-[minmax(0,1fr)_5.5rem_2.75rem] items-center gap-2 px-3 py-2">
                         <span className="min-w-0"><span className="break-all font-mono tabular-nums">{l.sku}</span> <span className="text-xs text-muted-foreground">{l.name}</span></span>
-                        <Input aria-label={t("quantity", { sku: l.sku })} inputMode="decimal" className="min-h-11 text-right tabular-nums" value={l.quantity} onChange={(e) => setLines((prev) => prev.map((x) => (x.productId === l.productId ? { ...x, quantity: e.target.value } : x)))} />
-                        <Button type="button" variant="ghost" size="icon" className="size-11 cursor-pointer" aria-label={t("removeProduct", { sku: l.sku })} onClick={() => setLines((prev) => prev.filter((x) => x.productId !== l.productId))}>
+                        <div className="space-y-1"><Input data-field={`lines.${index}.quantity`} aria-label={t("quantity", { sku: l.sku })} inputMode="decimal" className="min-h-11 text-right tabular-nums" value={l.quantity} onChange={(e) => setLines((prev) => prev.map((x) => (x.productId === l.productId ? { ...x, quantity: e.target.value } : x)))} /></div>
+                        <Button type="button" variant="ghost" size="icon" className="size-11 cursor-pointer" aria-label={t("removeProduct", { sku: l.sku })} onClick={() => { setLines((prev) => prev.filter((x) => x.productId !== l.productId)); fields.clear("lines"); }}>
                           <X className="size-4" aria-hidden="true" />
                         </Button>
                       </li>
                     ))}
                   </ul>
                 ) : null}
-                <FieldError id="resolve-lines-error" messages={fieldMessages(fieldErrors.lines)} />
+                <FormFieldError form={fields} name="lines" />
               </div>
             ) : (
               <ul className="divide-y rounded-md border text-sm">
@@ -219,7 +209,7 @@ export function ResolveForm({ detail, money, options, onSaved }: { detail: Retur
             )}
             <div className="space-y-1.5">
               <Label htmlFor="resolve-warehouse">{t("shipFrom")}</Label>
-              <NativeSelect id="resolve-warehouse" className="min-h-11" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+              <NativeSelect id="resolve-warehouse" data-field="warehouseId" className="min-h-11" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
                 {options.warehouses.map((w) => <option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}
               </NativeSelect>
             </div>
@@ -232,20 +222,17 @@ export function ResolveForm({ detail, money, options, onSaved }: { detail: Retur
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="resolve-claimed">{t("claimedAmount", { currency })}</Label>
-                <Input id="resolve-claimed" name="claimedAmount" inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" aria-invalid={Boolean(fieldErrors.claimedAmount)} aria-describedby="resolve-claimed-error" />
-                <FieldError id="resolve-claimed-error" messages={fieldErrors.claimedAmount?.includes("invalid") ? [tReturns("claimRange")] : moneyMessages(fieldErrors.claimedAmount)} />
+                <Input id="resolve-claimed" name="claimedAmount" inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="resolve-claim-ref">{t("claimReference")}</Label>
-                <Input id="resolve-claim-ref" name="claimReference" autoComplete="off" maxLength={80} className="min-h-11 font-mono tabular-nums" aria-invalid={Boolean(fieldErrors.claimReference)} aria-describedby="resolve-claim-ref-hint resolve-claim-ref-error" />
+                <Input id="resolve-claim-ref" name="claimReference" autoComplete="off" maxLength={80} className="min-h-11 font-mono tabular-nums" aria-describedby="resolve-claim-ref-hint" />
                 <p id="resolve-claim-ref-hint" className="text-xs text-muted-foreground">{t("claimReferenceHint")}</p>
-                <FieldError id="resolve-claim-ref-error" messages={fieldMessages(fieldErrors.claimReference)} />
               </div>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="resolve-evidence">{t("evidence")}</Label>
-              <Textarea id="resolve-evidence" name="evidenceNotes" aria-invalid={Boolean(fieldErrors.evidenceNotes)} aria-describedby="resolve-evidence-error" rows={3} maxLength={2000} />
-              <FieldError id="resolve-evidence-error" messages={fieldMessages(fieldErrors.evidenceNotes)} />
+              <Textarea id="resolve-evidence" name="evidenceNotes" rows={3} maxLength={2000} />
             </div>
           </div>
         ) : null}
@@ -254,6 +241,6 @@ export function ResolveForm({ detail, money, options, onSaved }: { detail: Retur
           {pending ? tCommon("saving") : t(kind === "refund" ? "submitRefund" : kind === "exchange" ? "submitExchange" : "submitClaim")}
         </Button>
       </fieldset>
-    </form>
+    </ErrorForm>
   );
 }

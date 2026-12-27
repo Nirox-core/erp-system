@@ -11,6 +11,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useMemo, useRef, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
 import {
   bulkDispatchAction,
   createManifestAction,
@@ -29,7 +30,7 @@ import { useActionErrorToast } from "@/components/ui/toaster";
 import { channelKey } from "@/lib/i18n-keys";
 import { formatDateTime } from "@/lib/format";
 import type { DispatchQueueItem, ShipmentListItem } from "@/lib/logistics/dto";
-import { SHIPMENT_STATUSES } from "@/lib/logistics/schemas";
+import { bulkDispatchSchema, SHIPMENT_STATUSES } from "@/lib/logistics/schemas";
 import type { OrderDetail } from "@/lib/orders/dto";
 
 import { DispatchDrawer } from "./dispatch-drawer";
@@ -95,6 +96,7 @@ export function ShipmentsWorkbench({
   const reportError = useActionErrorToast();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const bulkFields = useFormErrors({ groupKey: "bulk-dispatch" });
   const [notice, setNotice] = useState<string | null>(null);
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
@@ -415,16 +417,16 @@ export function ShipmentsWorkbench({
       ) : null}
 
       {canDispatch && filters.view === "dispatch" && selectedOrderIds.length > 0 ? (
-        <div className="flex flex-wrap items-end gap-2">
-          <fieldset className="flex flex-wrap items-end gap-2">
+        <ErrorForm form={bulkFields} className="flex flex-wrap items-end gap-2" onSubmit={(e) => e.preventDefault()}>
+          <fieldset className="flex flex-wrap items-start gap-2">
             <legend className="text-sm font-medium">{t("cartonDims")}</legend>
             {(["length", "width", "height"] as const).map((side) => (
-              <div key={side} className="space-y-1">
+              <div key={side} className="w-24 space-y-1">
                 <Label htmlFor={`bulk-${side}`}>{t(`dim_${side}`)}</Label>
                 <Input
-                  id={`bulk-${side}`}
+                  id={`bulk-${side}`} data-field={`carton.${side}`}
                   inputMode="decimal"
-                  className="min-h-11 w-20 tabular-nums"
+                  className="min-h-11 tabular-nums"
                   value={carton[side]}
                   onChange={(e) => setCarton((c) => ({ ...c, [side]: e.target.value }))}
                 />
@@ -433,22 +435,24 @@ export function ShipmentsWorkbench({
           </fieldset>
           <Button
             type="button"
+            data-form-actions
             className="min-h-11"
             disabled={pending}
             onClick={() => {
               setError(null);
               setNotice(null);
               setFailures([]);
+              const input = {
+                orderIds: selectedOrderIds,
+                carton: { ...carton, dimensionUnit: "cm" as const },
+                labelFormat: "thermal_4x6" as const,
+                idempotencyKey: bulkKey.current.slice(0, 64),
+              };
+              if (!bulkFields.validate(bulkDispatchSchema, input)) return;
               startTransition(async () => {
-                const res = await bulkDispatchAction({
-                  orderIds: selectedOrderIds,
-                  carton: { ...carton, dimensionUnit: "cm" },
-                  labelFormat: "thermal_4x6",
-                  idempotencyKey: bulkKey.current.slice(0, 64),
-                });
+                const res = await bulkDispatchAction(input);
                 if (!res.ok) {
-                  setError(message(res));
-                  reportError(res);
+                  setError(bulkFields.report(res));
                   return;
                 }
                 bulkKey.current = newIdempotencyKey();
@@ -468,7 +472,7 @@ export function ShipmentsWorkbench({
           >
             {t("bulkDispatch")}
           </Button>
-        </div>
+        </ErrorForm>
       ) : null}
 
       <p className="text-sm text-muted-foreground tabular-nums">

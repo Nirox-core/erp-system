@@ -1,10 +1,16 @@
+"use client";
+
 import * as React from "react";
 
+import { useFieldSlot } from "@/components/ui/field-slot";
 import { cn } from "@/lib/utils";
 
 /** Native <select>: best keyboard/mobile ergonomics for short option lists in forms. */
 const NativeSelect = React.forwardRef<HTMLSelectElement, React.ComponentProps<"select">>(
-  ({ className, children, ...props }, ref) => (
+  ({ className, children, ...props }, ref) => {
+    const { aria, error } = useFieldSlot(props);
+    return (
+      <>
     <select
       ref={ref}
       className={cn(
@@ -12,10 +18,14 @@ const NativeSelect = React.forwardRef<HTMLSelectElement, React.ComponentProps<"s
         className
       )}
       {...props}
+      {...aria}
     >
       {children}
     </select>
-  )
+      {error}
+      </>
+    );
+  }
 );
 NativeSelect.displayName = "NativeSelect";
 

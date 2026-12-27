@@ -11,12 +11,13 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { priceListSaveSchema } from "@/lib/crm/schemas";
 import type { ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
 import { assignB2bAccountAction } from "@/app/(dashboard)/crm/actions";
 import { savePriceListAction } from "@/app/(dashboard)/price-lists/actions";
 import { useQueryPatch } from "@/components/crm/use-query-patch";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
-import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -27,7 +28,6 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { useActionErrorToast } from "@/components/ui/toaster";
 import type { PriceListDetail, PriceListDto } from "@/lib/crm/dto";
 import type { ActionFailure } from "@/lib/db/errors";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
@@ -226,24 +226,15 @@ function PriceListDrawer({
   const tCommon = useTranslations("common");
   const locale = useLocale();
   const router = useRouter();
-  const message = useActionMessage();
-  const reportError = useActionErrorToast();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "price-list" });
   const [tiers, setTiers] = useState<Tier[]>(() => tiersFrom(detail));
   const [active, setActive] = useState(detail?.isActive ?? true);
   const [accountId, setAccountId] = useState("");
   const assigned = detail ? accounts.filter((account) => account.priceListId === detail.id) : [];
 
-  function fail(result: ActionFailure) {
-    const extra = Object.values(result.fieldErrors ?? {})
-      .flat()
-      .filter((code): code is string => Boolean(code))
-      .map((code) => (code === "duplicate_tier" ? t("validationDuplicate") : code === "required" ? t("validationRequired") : code))
-      .join(" ");
-    setError(extra || message(result));
-    reportError(result);
-  }
+  const fail = (result: ActionFailure) => setError(fields.report(result));
 
   function addTier(hit: ProductSearchHit) {
     setTiers((current) => [
@@ -260,27 +251,30 @@ function PriceListDrawer({
           <SheetDescription>{detail ? t("currencyLocked") : t("priceSubtitle")}</SheetDescription>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto">
-        <form
+        <ErrorForm form={fields}
           className="space-y-4 px-6 py-4"
           onSubmit={(event) => {
             event.preventDefault();
             const fd = new FormData(event.currentTarget);
+            const input = {
+              id: detail?.id,
+              expectedUpdatedAt: detail?.updatedAt,
+              name: String(fd.get("name") ?? ""),
+              description: String(fd.get("description") ?? ""),
+              currency: String(fd.get("currency") ?? baseCurrency ?? ""),
+              isDefault: fd.get("isDefault") === "on",
+              isActive: active,
+              items: tiers.map((tier) => ({ productId: tier.productId, minQty: tier.minQty, unitPrice: tier.unitPrice })),
+            };
+            if (!fields.validate(priceListSaveSchema, input)) return;
             startTransition(async () => {
-              const result = await savePriceListAction({
-                id: detail?.id,
-                expectedUpdatedAt: detail?.updatedAt,
-                name: String(fd.get("name") ?? ""),
-                description: String(fd.get("description") ?? ""),
-                currency: String(fd.get("currency") ?? baseCurrency ?? ""),
-                isDefault: fd.get("isDefault") === "on",
-                isActive: active,
-                items: tiers.map((tier) => ({ productId: tier.productId, minQty: tier.minQty || "1", unitPrice: tier.unitPrice })),
-              });
+              const result = await savePriceListAction(input);
               if (!result.ok) {
                 fail(result);
                 return;
               }
               setError(null);
+              fields.saved();
               router.push(`/crm/price-lists?list=${result.data.id}`, { scroll: false });
               router.refresh();
             });
@@ -318,16 +312,16 @@ function PriceListDrawer({
             </label>
             {!readOnly ? <SkuCombobox label={t("addTier")} stockLabel={stockLabel} onPick={addTier} /> : null}
             <ul className="space-y-2">
-              {tiers.map((tier) => (
-                <li key={tier.key} className="grid gap-2 rounded-md border p-3 sm:grid-cols-[1fr_8rem_8rem_auto] sm:items-end">
-                  <p className="text-sm">
+              {tiers.map((tier, index) => (
+                <li key={tier.key} className="grid gap-2 rounded-md border p-3 sm:grid-cols-[1fr_8rem_8rem_auto] sm:items-start">
+                  <p className="text-sm sm:mt-8">
                     <span className="font-mono tabular-nums">{tier.sku}</span>
                     <span className="text-muted-foreground"> · {tier.name}</span>
                   </p>
                   <div className="space-y-1.5">
                     <Label htmlFor={`qty-${tier.key}`}>{t("minQty")}</Label>
                     <Input
-                      id={`qty-${tier.key}`}
+                      id={`qty-${tier.key}`} data-field={`items.${index}.minQty`}
                       inputMode="decimal"
                       value={tier.minQty}
                       className="min-h-11 tabular-nums"
@@ -337,7 +331,7 @@ function PriceListDrawer({
                   <div className="space-y-1.5">
                     <Label htmlFor={`price-${tier.key}`}>{t("unitPrice")}</Label>
                     <Input
-                      id={`price-${tier.key}`}
+                      id={`price-${tier.key}`} data-field={`items.${index}.unitPrice`}
                       inputMode="decimal"
                       value={tier.unitPrice}
                       className="min-h-11 tabular-nums"
@@ -345,11 +339,11 @@ function PriceListDrawer({
                     />
                   </div>
                   {!readOnly ? (
-                    <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={() => setTiers((current) => current.filter((item) => item.key !== tier.key))}>
+                    <Button type="button" variant="outline" className="min-h-11 cursor-pointer sm:mt-5" onClick={() => { setTiers((current) => current.filter((item) => item.key !== tier.key)); fields.clear("items"); }}>
                       {tCommon("remove")}
                     </Button>
                   ) : (
-                    <span className="tabular-nums">{formatMoney(tier.unitPrice, detail?.currency, locale)}</span>
+                    <span className="tabular-nums sm:mt-8">{formatMoney(tier.unitPrice, detail?.currency, locale)}</span>
                   )}
                 </li>
               ))}
@@ -360,7 +354,7 @@ function PriceListDrawer({
               </Button>
             ) : null}
           </fieldset>
-        </form>
+        </ErrorForm>
         {detail ? (
           <section className="space-y-3 border-t px-6 py-4" aria-label={t("assignedAccounts")}>
             <h3 className="text-sm font-medium">{t("assignedAccounts")}</h3>

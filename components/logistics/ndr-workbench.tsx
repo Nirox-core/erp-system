@@ -4,9 +4,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { ndrActionSchema } from "@/lib/logistics/schemas";
 import { submitNdrAction } from "@/app/(dashboard)/logistics/actions";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
-import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -107,10 +108,10 @@ function NdrActionDrawer({
   onClose: () => void;
 }) {
   const t = useTranslations("logistics");
-  const message = useActionMessage();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "ndr-action" });
   const idem = useRef(newIdempotencyKey());
 
   return (
@@ -122,7 +123,7 @@ function NdrActionDrawer({
         </SheetHeader>
         {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
         {canMutate && ndrCase.status === "open" ? (
-          <form
+          <ErrorForm form={fields}
             className="mt-4 space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
@@ -130,19 +131,22 @@ function NdrActionDrawer({
               const action = String(fd.get("action") ?? "");
               if (!NDR_ACTIONS.includes(action as (typeof NDR_ACTIONS)[number])) return;
               setError(null);
+              const input = {
+                caseId: ndrCase.id,
+                expectedUpdatedAt: ndrCase.updatedAt,
+                action: action as (typeof NDR_ACTIONS)[number],
+                phone: String(fd.get("phone") ?? "") || null,
+                addressLine: String(fd.get("addressLine") ?? "") || null,
+                note: String(fd.get("note") ?? "") || null,
+                idempotencyKey: idem.current,
+              };
+              if (!fields.validate(ndrActionSchema, input)) return;
               startTransition(async () => {
-                const res = await submitNdrAction({
-                  caseId: ndrCase.id,
-                  expectedUpdatedAt: ndrCase.updatedAt,
-                  action: action as (typeof NDR_ACTIONS)[number],
-                  phone: String(fd.get("phone") ?? "") || null,
-                  addressLine: String(fd.get("addressLine") ?? "") || null,
-                  note: String(fd.get("note") ?? "") || null,
-                  idempotencyKey: idem.current,
-                });
-                if (!res.ok) setError(message(res));
+                const res = await submitNdrAction(input);
+                if (!res.ok) setError(fields.report(res));
                 else {
                   idem.current = newIdempotencyKey();
+                  fields.saved();
                   router.refresh();
                   onClose();
                 }
@@ -165,7 +169,7 @@ function NdrActionDrawer({
               </div>
               <Button type="submit" className="min-h-11 w-full">{t("ndrAction")}</Button>
             </fieldset>
-          </form>
+          </ErrorForm>
         ) : (
           <p className="mt-4 text-sm text-muted-foreground">{t(`ndrStatus.${ndrCase.status}`)}</p>
         )}

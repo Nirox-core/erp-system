@@ -1,6 +1,6 @@
 import postgres from "postgres";
 
-import { expect, screenCheck, signIn, test } from "./fixtures";
+import { expect, expectSaved, screenCheck, signIn, test } from "./fixtures";
 
 const TENANT_ONE = "b0000000-0000-4000-8000-000000000001";
 const RUN = Date.now().toString(36).toUpperCase();
@@ -87,7 +87,7 @@ test.describe("tax codes on products", () => {
       await drawer.getByLabel("Product name").fill(name);
       await drawer.getByRole("button", { name: "Save changes" }).click();
       await expect(drawer.getByRole("paragraph").filter({ hasText: name }).first()).toBeVisible({ timeout: 30_000 });
-      await expect(drawer.getByText("Changes saved.")).toBeVisible();
+      await expectSaved(page);
     }
   });
 
@@ -149,7 +149,7 @@ test.describe("tax codes on products", () => {
     await page.screenshot({ path: test.info().outputPath("unknown-drawer.png") });
     await drawer.getByLabel("Brand").fill("Acme");
     await drawer.getByRole("button", { name: "Save changes" }).click();
-    await expect(drawer.getByText("Changes saved.")).toBeVisible({ timeout: 30_000 });
+    await expectSaved(page);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
 

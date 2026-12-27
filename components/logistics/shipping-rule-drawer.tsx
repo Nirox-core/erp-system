@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
+import { shippingRuleSaveSchema } from "@/lib/logistics/schemas";
 import { deleteShippingRuleAction, saveShippingRuleAction } from "@/app/(dashboard)/logistics/actions";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
@@ -35,6 +37,7 @@ export function ShippingRuleDrawer({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "shipping-rule" });
   const sheetKey = rule?.id ?? (open ? "new" : "closed");
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -60,21 +63,24 @@ export function ShippingRuleDrawer({
     if (maxV) conditions.maxOrderValue = maxV;
     const country = String(fd.get("country") ?? "").trim().toUpperCase();
     if (country) conditions.countries = [country];
+    const input = {
+      ruleId: rule?.id ?? null,
+      expectedUpdatedAt: rule?.updatedAt,
+      name: String(fd.get("name") ?? ""),
+      priority: String(fd.get("priority") ?? ""),
+      isActive: fd.get("isActive") === "on",
+      courierConnectionId: String(fd.get("courierConnectionId") ?? ""),
+      serviceCode: String(fd.get("serviceCode") ?? "").trim() || null,
+      conditions,
+    };
+    if (!fields.validate(shippingRuleSaveSchema, input)) return;
     startTransition(async () => {
-      const res = await saveShippingRuleAction({
-        ruleId: rule?.id ?? null,
-        expectedUpdatedAt: rule?.updatedAt,
-        name: String(fd.get("name") ?? ""),
-        priority: Number(fd.get("priority") ?? 100),
-        isActive: fd.get("isActive") === "on",
-        courierConnectionId: String(fd.get("courierConnectionId") ?? ""),
-        serviceCode: String(fd.get("serviceCode") ?? "").trim() || null,
-        conditions,
-      });
+      const res = await saveShippingRuleAction(input);
       if (!res.ok) {
-        setError(message(res));
+        setError(fields.report(res));
         return;
       }
+      fields.saved();
       router.refresh();
       onClose();
     });
@@ -103,7 +109,7 @@ export function ShippingRuleDrawer({
           <SheetDescription>{t("rulesSubtitle")}</SheetDescription>
         </SheetHeader>
         {error ? <Alert variant="destructive" className="mt-3">{error}</Alert> : null}
-        <form onSubmit={onSubmit} className="mt-4 space-y-3">
+        <ErrorForm form={fields} onSubmit={onSubmit} className="mt-4 space-y-3">
           <fieldset disabled={pending || !canMutate} className="space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="rule-name">{t("ruleName")}</Label>
@@ -162,7 +168,7 @@ export function ShippingRuleDrawer({
               <RuleFieldPair a={{ id: "rule-minv", name: "minOrderValue", label: t("ruleMinValue"), defaultValue: defaults.minOrderValue }} b={{ id: "rule-maxv", name: "maxOrderValue", label: t("ruleMaxValue"), defaultValue: defaults.maxOrderValue }} />
               <div className="space-y-1.5">
                 <Label htmlFor="rule-country">{t("ruleCountry")}</Label>
-                <Input id="rule-country" name="country" className="min-h-11 uppercase" defaultValue={defaults.countries?.[0] ?? ""} maxLength={2} />
+                <Input id="rule-country" data-field="conditions.countries.0" name="country" className="min-h-11 uppercase" defaultValue={defaults.countries?.[0] ?? ""} maxLength={2} />
               </div>
             </div>
             {canMutate ? (
@@ -176,7 +182,7 @@ export function ShippingRuleDrawer({
               </>
             ) : null}
           </fieldset>
-        </form>
+        </ErrorForm>
       </SheetContent>
     </Sheet>
   );
@@ -224,7 +230,7 @@ function RuleFieldInput({ id, name, label, defaultValue }: { id: string; name: s
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <Input id={id} name={name} className="min-h-11 tabular-nums" defaultValue={defaultValue ?? ""} />
+      <Input id={id} name={name} data-field={`conditions.${name}`} className="min-h-11 tabular-nums" defaultValue={defaultValue ?? ""} />
     </div>
   );
 }

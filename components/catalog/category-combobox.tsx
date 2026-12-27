@@ -21,6 +21,7 @@ export function CategoryCombobox({
   disabled,
   fieldErrors,
   onCreated,
+  onValueChange,
 }: {
   id?: string;
   label: string;
@@ -31,6 +32,7 @@ export function CategoryCombobox({
   fieldErrors?: string[];
   /** Called when the user saves a newly typed category (refresh facets on the server). */
   onCreated?: (normalized: string) => void;
+  onValueChange?: () => void;
 }) {
   const t = useTranslations("catalog");
   const reactId = useId();
@@ -72,6 +74,7 @@ export function CategoryCombobox({
     setValue(stored);
     setQuery(stored);
     setOpen(false);
+    onValueChange?.();
     if (normalized && !localOptions.some((c) => c.toLowerCase() === normalized.toLowerCase())) {
       setLocalOptions((prev) => [...prev, normalized].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "accent" })));
       onCreated?.(normalized);
@@ -95,7 +98,7 @@ export function CategoryCombobox({
             aria-haspopup="listbox"
             aria-controls={`${inputId}-list`}
             disabled={disabled}
-            className={cn("min-h-11 w-full justify-between font-normal", !value && "text-muted-foreground")}
+            className={cn("min-h-11 w-full justify-between font-normal aria-[invalid=true]:border-destructive", !value && "text-muted-foreground")}
           >
             <span className="truncate">{value || t("categoryPlaceholder")}</span>
             <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" aria-hidden="true" />
@@ -167,7 +170,7 @@ export function CategoryCombobox({
           {tooLong ? <p className="border-t px-3 py-2 text-xs text-destructive">{t("categoryTooLong", { max: CATEGORY_MAX_LENGTH })}</p> : null}
         </PopoverContent>
       </Popover>
-      <FieldError id={`${inputId}-error`} messages={fieldErrors} />
+      <FieldError id={`${inputId}-error`} messages={fieldErrors} field={name} />
     </div>
   );
 }

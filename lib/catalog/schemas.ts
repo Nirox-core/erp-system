@@ -81,7 +81,7 @@ const productFields = {
   category: optionalText(CATEGORY_MAX_LENGTH).transform(normalizeCategory),
   barcode: emptyToNull(z.string().trim().regex(/^[\x20-\x7E]{1,128}$/, "invalid_barcode")),
   barcodeType: emptyToNull(z.enum(BARCODE_TYPES)),
-  uom: z.string().trim().toLowerCase().regex(/^[a-z]{1,10}$/).default("ea"),
+  uom: z.string().trim().toLowerCase().regex(/^[a-z]{1,10}$/, "invalid_uom").default("ea"),
   costPrice: emptyToNull(moneySchema),
   mrp: emptyToNull(moneySchema),
   sellingPrice: emptyToNull(moneySchema),

@@ -25,6 +25,8 @@
     --card-foreground: 240 10% 3.9%;
     --sidebar: 240 4.8% 97.5%;
     --radius: 0.375rem;
+    /* Bottom edge of the pop-up messages. Raise it to stack something (a Help button) below them. */
+    --toast-offset: calc(1rem + env(safe-area-inset-bottom, 0px));
     --tenant-accent: 222 47% 11%;
     /* Series colors in fixed order (checked for color-vision separation in both modes). Never cycle them. */
     --chart-1: 211.8 75.1% 51.2%;

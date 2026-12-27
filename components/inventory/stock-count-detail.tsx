@@ -5,15 +5,15 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 
+import { ErrorForm, FormFieldError, useFormErrors } from "@/components/forms/use-form-errors";
+import { stockCountSaveSchema } from "@/lib/inventory/schemas";
 import type { ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
 import { approveStockCountAction, cancelStockCountAction, saveStockCountLinesAction, submitStockCountAction } from "@/app/(dashboard)/inventory/counts/actions";
-import { FieldError } from "@/components/catalog/field-hint";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
 import { ProductBatchFields } from "@/components/inventory/batch-fields";
 import { CountStatusBadge } from "@/components/inventory/count-status-badge";
 import { useActionMessage } from "@/components/settings/use-action-message";
-import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -337,10 +337,10 @@ export function StockCountDetail({ count, canApprove, timeZone }: { count: Stock
         </Button>
       ) : null}
 
-      {open ? <FoundItem isCounted={(hit, batch) => count.lines.some((l) => l.productId === hit.id && (l.batch === null || l.batch.id === batch?.batchId || (l.batch.batchNumber.toLowerCase() === batch?.batchNumber?.toLowerCase() && l.batch.expiryDate === batch.expiryDate)) && (l.countedQty !== null || edits[l.id] !== undefined))} onListed={(sku) => { setShow("all"); setFind(sku); router.refresh(); }} sessionId={count.id} warehouseId={count.warehouseId} disabled={pending} onSaved={(sku) => { clearMessages(); toastSuccess(t("foundSaved", { sku })); router.refresh(); }} /> : null}
+      {open ? <FoundItem isCounted={(hit, batch) => count.lines.some((l) => l.productId === hit.id && (l.batch === null || l.batch.id === batch?.batchId || (l.batch.batchNumber.toLowerCase() === batch?.batchNumber?.toLowerCase() && l.batch.expiryDate === batch.expiryDate)) && (l.countedQty !== null || edits[l.id] !== undefined))} onListed={(sku) => { setShow("all"); setFind(sku); router.refresh(); }} sessionId={count.id} warehouseId={count.warehouseId} disabled={pending} onSaved={() => { clearMessages(); router.refresh(); }} /> : null}
 
       {open ? (
-        <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 border-t bg-background px-1 py-3">
+        <div data-form-actions className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 border-t bg-background px-1 py-3">
           {dirty > 0 ? <p role="status" className="mr-auto text-xs tabular-nums text-muted-foreground">{t("unsaved", { count: dirty })}</p> : null}
           <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={pending} onClick={() => setDialog("cancel")}>{t("cancelCount")}</Button>
           <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={pending || dirty === 0} onClick={save}>{pending ? tCommon("saving") : t("save")}</Button>
@@ -464,31 +464,28 @@ function CountLine({ line, edit, edited, open, recountNeeded, onChange, onUndo }
 /** Something on the shelf that the list does not have, or a batch nobody booked in. */
 type FoundBatch = { batchId?: string | null; batchNumber?: string | null; expiryDate?: string | null };
 
-function FoundItem({ isCounted, onListed, sessionId, warehouseId, disabled, onSaved }: { isCounted: (hit: ProductSearchHit, batch?: FoundBatch) => boolean; onListed: (sku: string) => void; sessionId: string; warehouseId: string; disabled: boolean; onSaved: (sku: string) => void }) {
+function FoundItem({ isCounted, onListed, sessionId, warehouseId, disabled, onSaved }: { isCounted: (hit: ProductSearchHit, batch?: FoundBatch) => boolean; onListed: (sku: string) => void; sessionId: string; warehouseId: string; disabled: boolean; onSaved: () => void }) {
   const t = useTranslations("stockCounts");
   const tErrors = useTranslations("errors");
-  const message = useActionMessage();
-  const fieldMessages = useFieldMessages();
   const id = useId();
   const [pending, startTransition] = useTransition();
   const [hit, setHit] = useState<ProductSearchHit | null>(null);
   const [quantity, setQuantity] = useState("");
   const [rows, setRows] = useState(() => [newBatchRow()]);
   const [error, setError] = useState<string | null>(null);
-  const [errors, setErrors] = useState<string[] | undefined>(undefined);
+  const fields = useFormErrors({ groupKey: "stock-count-found", labels: { lines: t("foundTitle") } });
 
   function pick(next: ProductSearchHit | null) {
     setHit(next);
     setQuantity("");
     setRows([newBatchRow()]);
     setError(null);
-    setErrors(undefined);
+    fields.clear();
   }
 
   function add() {
     if (!hit) return;
     setError(null);
-    setErrors(undefined);
     const lines = hit.trackExpiry
       ? batchRowsPayload(rows, "").map(({ quantity: countedQty, ...batch }) => ({ productId: hit.id, ...batch, countedQty }))
       : [{ productId: hit.id, countedQty: quantity.trim() }];
@@ -498,16 +495,18 @@ function FoundItem({ isCounted, onListed, sessionId, warehouseId, disabled, onSa
       onListed(hit.sku);
       return;
     }
+    const input = { sessionId, lines };
+    if (!fields.validate(stockCountSaveSchema, input)) return;
     startTransition(async () => {
       try {
-        const result = await saveStockCountLinesAction({ sessionId, lines });
+        const result = await saveStockCountLinesAction(input);
         if (!result.ok) {
-          setError(message(result));
-          setErrors(result.fieldErrors?.lines);
+          setError(fields.report(result));
           if (result.detail === "already_counted") onListed(hit.sku);
           return;
         }
-        onSaved(hit.sku);
+        fields.saved(t("foundSaved", { sku: hit.sku }));
+        onSaved();
         pick(null);
       } catch (err) {
         console.error("[stock-count] found item failed", err);
@@ -519,28 +518,30 @@ function FoundItem({ isCounted, onListed, sessionId, warehouseId, disabled, onSa
   return (
     <section aria-labelledby={`${id}-title`} className="space-y-3 rounded-md border p-3">
       <h2 id={`${id}-title`} className="text-sm font-medium">{t("foundTitle")}</h2>
+      <ErrorForm form={fields} onSubmit={(e) => e.preventDefault()}>
       <fieldset disabled={pending || disabled} className="min-w-0 space-y-3">
         <SkuCombobox label={t("foundSearch")} warehouseId={warehouseId} excludeBundles onPick={pick} />
         {hit ? (
           <>
             <p className="text-sm"><span className="font-mono tabular-nums">{hit.sku}</span> · {hit.name}</p>
             {hit.trackExpiry ? (
-              <ProductBatchFields id={`${id}-batch`} productId={hit.id} warehouseId={warehouseId} rows={rows} onChange={setRows} allowNew warnExpired hint={t("foundBatchHint")} />
+              <ProductBatchFields id={`${id}-batch`} productId={hit.id} warehouseId={warehouseId} rows={rows} field="lines" quantityField="countedQty" onChange={setRows} allowNew warnExpired hint={t("foundBatchHint")} />
             ) : (
               <div className="space-y-1.5 sm:max-w-48">
                 <Label htmlFor={`${id}-qty`}>{t("countedQty")}</Label>
-                <Input id={`${id}-qty`} inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
+                <Input id={`${id}-qty`} data-field="lines.0.countedQty" inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
               </div>
             )}
             {error ? <Alert variant="destructive">{error}</Alert> : null}
-            <FieldError id={`${id}-error`} messages={fieldMessages(errors)} />
-            <div className="flex flex-wrap gap-2">
+            <FormFieldError form={fields} name="lines" />
+            <div data-form-actions className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={() => pick(null)}>{t("foundDiscard")}</Button>
               <Button type="button" className="min-h-11 cursor-pointer" onClick={add}>{t("foundAdd")}</Button>
             </div>
           </>
         ) : null}
       </fieldset>
+      </ErrorForm>
     </section>
   );
 }

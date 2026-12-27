@@ -225,7 +225,7 @@ test.describe("phase 7 alerts", () => {
     });
     expect(stored).toBe(0);
     // Dismissing a toast must not close the drawer or lose what was typed.
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent("oms:toast", { detail: "probe" })));
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("oms:toast", { detail: { messages: ["probe"], tone: "success" } })));
     await page.locator("[data-toast] button").last().click(); // aria-hidden under the modal drawer
     await expect(drawer).toBeVisible();
     await expect(drawer.getByLabel("Display name")).toHaveValue("SSRF probe");

@@ -63,11 +63,12 @@ export function batchRowsPayload(rows: readonly BatchRow[], target: string): Bat
   }));
 }
 
+/** The rows of a mixed parcel that are sent, in order: a form finds the position of a wrong row in here. */
+export const bucketRowsSent = (rows: readonly BatchRow[]): BatchRow[] => rows.filter((row) => row.quantity.trim() !== "" && unitsOrNull(row.quantity) !== BigInt(0));
+
 /** Same, with the good / damaged part of a mixed parcel (bucketBatchesSchema). Blank rows are left out. */
 export function bucketRowsPayload(rows: readonly BatchRow[]): (BatchPayload & { bucket: BatchBucket })[] {
-  return rows
-    .filter((row) => row.quantity.trim() !== "" && unitsOrNull(row.quantity) !== BigInt(0))
-    .map((row) => ({ ...batchRowsPayload([row], "")[0]!, bucket: row.bucket }));
+  return bucketRowsSent(rows).map((row) => ({ ...batchRowsPayload([row], "")[0]!, bucket: row.bucket }));
 }
 
 /** Units of one product coming back from an order, by the condition they were graded. */
@@ -85,7 +86,9 @@ export function arrivalRows(productId: string, named: BatchRow[] | undefined, sh
 }
 
 /** Damaged units may go without a batch when the order knows what it shipped: the server then uses those batches. */
-export function arrivalPayload(rows: readonly BatchRow[], orderKnowsBatches: boolean) {
+export function arrivalRowsSent(rows: readonly BatchRow[], orderKnowsBatches: boolean): BatchRow[] {
   const named = rows.some((r) => r.bucket === "damaged" && (r.batchId || r.batchNumber.trim() || r.expiryDate));
-  return bucketRowsPayload(rows.filter((r) => named || !orderKnowsBatches || r.bucket !== "damaged"));
+  return bucketRowsSent(rows.filter((r) => named || !orderKnowsBatches || r.bucket !== "damaged"));
 }
+
+export const arrivalPayload = (rows: readonly BatchRow[], orderKnowsBatches: boolean) => bucketRowsPayload(arrivalRowsSent(rows, orderKnowsBatches));

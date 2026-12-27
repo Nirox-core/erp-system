@@ -5,9 +5,9 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
 import { deleteDealAction, saveDealAction } from "@/app/(dashboard)/crm/actions";
 import { ActivityPanel } from "@/components/crm/activity-panel";
-import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,9 +15,8 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { useActionErrorToast } from "@/components/ui/toaster";
 import type { ActivityDto, DealDto, QuoteListItem } from "@/lib/crm/dto";
-import { DEAL_STAGES } from "@/lib/crm/schemas";
+import { DEAL_STAGES, dealSaveSchema } from "@/lib/crm/schemas";
 import type { ActionFailure } from "@/lib/db/errors";
 import { formatMoney } from "@/lib/format";
 
@@ -71,22 +70,13 @@ export function DealDrawer({
   const tCommon = useTranslations("common");
   const locale = useLocale();
   const router = useRouter();
-  const message = useActionMessage();
-  const reportError = useActionErrorToast();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "crm-deal" });
   const [stage, setStage] = useState(presetStage ?? deal?.stage ?? "qualification");
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  function fail(result: ActionFailure) {
-    const extra = Object.values(result.fieldErrors ?? {})
-      .flat()
-      .filter((code): code is string => Boolean(code))
-      .map((code) => (code === "required" ? t("validationRequired") : code))
-      .join(" ");
-    setError(extra || message(result));
-    reportError(result);
-  }
+  const fail = (result: ActionFailure) => setError(fields.report(result));
 
   return (
     <Sheet open onOpenChange={(next) => { if (!next && !pending) onClose(); }}>
@@ -97,31 +87,34 @@ export function DealDrawer({
         </SheetHeader>
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-4">
           {error ? <Alert variant="destructive">{error}</Alert> : null}
-          <form
+          <ErrorForm form={fields}
             className="space-y-3"
             onSubmit={(event) => {
               event.preventDefault();
               const fd = new FormData(event.currentTarget);
+              const input = {
+                id: deal?.id,
+                expectedUpdatedAt: deal?.updatedAt,
+                name: String(fd.get("name") ?? ""),
+                stage: stage as (typeof DEAL_STAGES)[number],
+                amount: String(fd.get("amount") ?? ""),
+                currency: String(fd.get("currency") ?? "") || undefined,
+                expectedCloseDate: String(fd.get("expectedCloseDate") ?? "") || null,
+                notes: String(fd.get("notes") ?? ""),
+                lostReason: String(fd.get("lostReason") ?? ""),
+                leadId: String(fd.get("leadId") ?? "") || null,
+                b2bAccountId: String(fd.get("b2bAccountId") ?? "") || null,
+                assignedUserId: canAssign ? String(fd.get("assignedUserId") ?? "") || null : null,
+              };
+              if (!fields.validate(dealSaveSchema, input)) return;
               startTransition(async () => {
-                const result = await saveDealAction({
-                  id: deal?.id,
-                  expectedUpdatedAt: deal?.updatedAt,
-                  name: String(fd.get("name") ?? ""),
-                  stage: stage as (typeof DEAL_STAGES)[number],
-                  amount: String(fd.get("amount") ?? ""),
-                  currency: String(fd.get("currency") ?? "") || undefined,
-                  expectedCloseDate: String(fd.get("expectedCloseDate") ?? "") || null,
-                  notes: String(fd.get("notes") ?? ""),
-                  lostReason: String(fd.get("lostReason") ?? ""),
-                  leadId: String(fd.get("leadId") ?? "") || null,
-                  b2bAccountId: String(fd.get("b2bAccountId") ?? "") || null,
-                  assignedUserId: canAssign ? String(fd.get("assignedUserId") ?? "") || null : null,
-                });
+                const result = await saveDealAction(input);
                 if (!result.ok) {
                   fail(result);
                   return;
                 }
                 setError(null);
+                fields.saved();
                 if (mode === "create") router.push(`/crm/deals?deal=${result.data.id}`, { scroll: false });
                 router.refresh();
               });
@@ -135,7 +128,7 @@ export function DealDrawer({
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="deal-stage">{t("stage")}</Label>
-                  <NativeSelect id="deal-stage" className="min-h-11" value={stage} onChange={(event) => setStage(event.target.value)}>
+                  <NativeSelect id="deal-stage" data-field="stage" className="min-h-11" value={stage} onChange={(event) => setStage(event.target.value)}>
                     {DEAL_STAGES.map((item) => (
                       <option key={item} value={item}>
                         {stageLabel(t, item)}
@@ -209,7 +202,7 @@ export function DealDrawer({
                 </Button>
               ) : null}
             </fieldset>
-          </form>
+          </ErrorForm>
           {deal && canManage ? (
             <Button
               type="button"

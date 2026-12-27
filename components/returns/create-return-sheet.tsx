@@ -4,20 +4,20 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { ErrorForm, FormFieldError, useFormErrors } from "@/components/forms/use-form-errors";
+import { returnCreateSchema } from "@/lib/returns/schemas";
 import { createReturnRequestAction } from "@/app/(dashboard)/returns/actions";
-import { FieldError } from "@/components/catalog/field-hint";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { useQueryPatch } from "@/components/crm/use-query-patch";
 import { useActionCall } from "@/components/settings/use-action-call";
-import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { orderStatusTone, StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useClearOnRowChange } from "@/components/ui/field-slot";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { toastSuccess } from "@/components/ui/toaster";
 import { formatDate, formatNumber } from "@/lib/format";
 import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
 import type { ReturnableLine } from "@/lib/returns/dto";
@@ -106,37 +106,39 @@ function ReturnForm({ order }: { order: NonNullable<CreateReturnData["order"]> }
   const router = useRouter();
   const patch = useQueryPatch("/returns");
   const message = useReturnsMessage();
-  const fieldMessages = useFieldMessages();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string[] | undefined>>({});
+  const fields = useFormErrors({ groupKey: "return-create", labels: { items: t("items") } });
   const [qty, setQty] = useState<Record<string, string>>({});
   const call = useActionCall(setError);
   const key = useRef(newIdempotencyKey());
+
+  const isSent = (l: ReturnableLine) => !isZero((qty[lineKey(l)] ?? "").trim());
+  useClearOnRowChange(fields.clear, "items", order.lines.filter(isSent).map(lineKey).join(" "));
 
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     const items = order.lines
-      .map((l) => ({ orderItemId: l.orderItemId, componentProductId: l.componentProductId, quantity: (qty[lineKey(l)] ?? "").trim() }))
-      .filter((l) => !isZero(l.quantity));
+      .filter(isSent)
+      .map((l) => ({ orderItemId: l.orderItemId, componentProductId: l.componentProductId, quantity: (qty[lineKey(l)] ?? "").trim() }));
     setError(null);
-    setFieldErrors({});
-    if (items.length === 0) return setError(t("needQuantity"));
+    if (items.length === 0) return setError(fields.say(t("needQuantity")));
+    const input = {
+      orderId: order.id, reason: String(fd.get("reason") ?? ""), notes: String(fd.get("notes") ?? "") || null, items, idempotencyKey: key.current,
+    };
+    if (!fields.validate(returnCreateSchema, input)) return;
     startTransition(async () => {
-      const res = await call(() => createReturnRequestAction({
-        orderId: order.id, reason: String(fd.get("reason") ?? ""), notes: String(fd.get("notes") ?? "") || null, items, idempotencyKey: key.current,
-      }));
+      const res = await call(() => createReturnRequestAction(input));
       if (!res) return;
       if (!res.ok) {
-        setError(message(res));
-        setFieldErrors(res.fieldErrors ?? {});
+        setError(fields.report(res, message));
         // Another desk may have taken some of these units: show what is left now.
         if (res.error === "return_exceeds") router.refresh();
         return;
       }
       key.current = newIdempotencyKey();
-      toastSuccess(t("created", { number: res.data.returnNumber }));
+      fields.saved(t("created", { number: res.data.returnNumber }));
       patch({ new: undefined, orderId: undefined, orderQ: undefined, tab: undefined, returnId: res.data.returnRequestId });
     });
   }
@@ -154,38 +156,36 @@ function ReturnForm({ order }: { order: NonNullable<CreateReturnData["order"]> }
       </div>
       {error ? <Alert variant="destructive">{error}</Alert> : null}
       {!order.shipped ? <Alert>{t("notShipped")}</Alert> : order.lines.length === 0 ? <Alert>{t("nothing")}</Alert> : (
-        <form onSubmit={submit} noValidate>
+        <ErrorForm form={fields} onSubmit={submit} noValidate>
           <fieldset disabled={pending} className="min-w-0 space-y-4">
             <section className="space-y-2">
               <h3 className="text-sm font-medium">{t("items")}</h3>
               <ul className="divide-y rounded-md border text-sm">
-                {order.lines.map((l) => (
+                {order.lines.map((l, index) => (
                   <li key={lineKey(l)} className="grid grid-cols-[minmax(0,1fr)_7rem] items-center gap-3 px-3 py-2">
                     <span className="min-w-0">
                       <span className="break-all font-mono tabular-nums">{l.sku ?? "—"}</span> · {l.name}
                       {l.comboName ? <span className="block text-xs text-muted-foreground">{t("partOf", { combo: l.comboName })}</span> : null}
                       <span className="block text-xs tabular-nums text-muted-foreground">{t("returnable", { quantity: formatNumber(l.returnableQty, locale) })}</span>
                     </span>
-                    <Input aria-label={t("quantity", { sku: l.sku ?? l.name })} inputMode="decimal" autoComplete="off" placeholder="0" className="min-h-11 text-right tabular-nums" value={qty[lineKey(l)] ?? ""} onChange={(e) => setQty((prev) => ({ ...prev, [lineKey(l)]: e.target.value }))} />
+                    <div className="space-y-1"><Input data-field={isSent(l) ? `items.${order.lines.slice(0, index).filter(isSent).length}.quantity` : undefined} aria-label={t("quantity", { sku: l.sku ?? l.name })} inputMode="decimal" autoComplete="off" placeholder="0" className="min-h-11 text-right tabular-nums" value={qty[lineKey(l)] ?? ""} onChange={(e) => setQty((prev) => ({ ...prev, [lineKey(l)]: e.target.value }))} /></div>
                   </li>
                 ))}
               </ul>
-              <FieldError id="ret-items-error" messages={fieldMessages(fieldErrors.items)} />
+              <FormFieldError form={fields} name="items" />
             </section>
             <div className="space-y-1.5">
               <Label htmlFor="ret-reason">{tReturns("reason")}</Label>
-              <Input id="ret-reason" name="reason" maxLength={300} autoComplete="off" className="min-h-11" aria-invalid={Boolean(fieldErrors.reason)} aria-describedby="ret-reason-hint ret-reason-error" />
+              <Input id="ret-reason" name="reason" maxLength={300} autoComplete="off" className="min-h-11" aria-describedby="ret-reason-hint" />
               <p id="ret-reason-hint" className="text-xs text-muted-foreground">{t("reasonHint")}</p>
-              <FieldError id="ret-reason-error" messages={fieldMessages(fieldErrors.reason)} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="ret-notes">{tReturns("notes")}</Label>
-              <Textarea id="ret-notes" name="notes" aria-invalid={Boolean(fieldErrors.notes)} aria-describedby="ret-notes-error" rows={2} maxLength={1000} />
-              <FieldError id="ret-notes-error" messages={fieldMessages(fieldErrors.notes)} />
+              <Textarea id="ret-notes" name="notes" rows={2} maxLength={1000} />
             </div>
             <Button type="submit" className="min-h-11 w-full cursor-pointer">{pending ? tCommon("saving") : t("submit")}</Button>
           </fieldset>
-        </form>
+        </ErrorForm>
       )}
     </div>
   );

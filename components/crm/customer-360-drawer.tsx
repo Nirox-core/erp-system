@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
 import { assignB2bAccountAction, deleteLeadAction, saveContactAction, saveLeadAction } from "@/app/(dashboard)/crm/actions";
 import { ActivityPanel } from "@/components/crm/activity-panel";
 import type { PartySnapshot } from "@/components/crm/directory-model";
@@ -21,7 +22,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import type { Customer360, PriceListDto } from "@/lib/crm/dto";
 import { isExpiring } from "@/components/quotations/quote-status";
-import { LEAD_STATUSES } from "@/lib/crm/schemas";
+import { contactSaveSchema, LEAD_STATUSES, leadSaveSchema } from "@/lib/crm/schemas";
 import type { ActionFailure } from "@/lib/db/errors";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { orderStatusTone } from "@/components/status-badge";
@@ -128,32 +129,18 @@ export function Customer360Drawer({
   const reportError = useActionErrorToast();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "crm-lead" });
+  const contactFields = useFormErrors({ groupKey: "crm-contact" });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const lead = profile?.lead ?? null;
   const account = profile?.account ?? null;
   const title = mode === "create" ? t("createLead") : mode === "party" ? (party?.name ?? t("drawerParty")) : (account?.name ?? lead?.title ?? t("drawerCustomer"));
   const quoteHref = `/quotations?new=1${lead ? `&leadId=${lead.id}` : ""}${account ? `&accountId=${account.id}` : ""}`;
 
-  function fail(result: ActionFailure) {
-    const fieldText = Object.values(result.fieldErrors ?? {})
-      .flat()
-      .filter((code): code is string => Boolean(code))
-      .map((code) => {
-        switch (code) {
-          case "required":
-            return t("validationRequired");
-          case "invalid_phone":
-            return t("validationPhone");
-          case "link_required":
-            return t("validationLink");
-          default:
-            return code;
-        }
-      })
-      .join(" ");
-    setError(fieldText || message(result));
+  const fail = (result: ActionFailure) => {
+    setError(message(result));
     reportError(result);
-  }
+  };
 
   return (
     <Sheet open onOpenChange={(next) => { if (!next && !pending) onClose(); }}>
@@ -211,29 +198,32 @@ export function Customer360Drawer({
           ) : null}
 
           {mode !== "party" ? (
-            <form
+            <ErrorForm form={fields}
               className="space-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
                 const fd = new FormData(event.currentTarget);
+                const input = {
+                  id: lead?.id,
+                  expectedUpdatedAt: lead?.updatedAt,
+                  title: String(fd.get("title") ?? ""),
+                  companyName: String(fd.get("companyName") ?? ""),
+                  status: String(fd.get("status") ?? "new") as (typeof LEAD_STATUSES)[number],
+                  source: String(fd.get("source") ?? ""),
+                  notes: String(fd.get("notes") ?? ""),
+                  b2bAccountId: account?.id ?? lead?.b2bAccountId ?? null,
+                  priceListId: String(fd.get("priceListId") ?? "") || null,
+                  assignedUserId: canAssign ? String(fd.get("assignedUserId") ?? "") || null : lead?.assignedUserId ?? null,
+                };
+                if (!fields.validate(leadSaveSchema, input)) return;
                 startTransition(async () => {
-                  const result = await saveLeadAction({
-                    id: lead?.id,
-                    expectedUpdatedAt: lead?.updatedAt,
-                    title: String(fd.get("title") ?? ""),
-                    companyName: String(fd.get("companyName") ?? ""),
-                    status: String(fd.get("status") ?? "new") as (typeof LEAD_STATUSES)[number],
-                    source: String(fd.get("source") ?? ""),
-                    notes: String(fd.get("notes") ?? ""),
-                    b2bAccountId: account?.id ?? lead?.b2bAccountId ?? null,
-                    priceListId: String(fd.get("priceListId") ?? "") || null,
-                    assignedUserId: canAssign ? String(fd.get("assignedUserId") ?? "") || null : lead?.assignedUserId ?? null,
-                  });
+                  const result = await saveLeadAction(input);
                   if (!result.ok) {
-                    fail(result);
+                    setError(fields.report(result));
                     return;
                   }
                   setError(null);
+                  fields.saved();
                   if (!lead) router.push(`/crm?lead=${result.data.id}`, { scroll: false });
                   router.refresh();
                 });
@@ -309,7 +299,7 @@ export function Customer360Drawer({
                   </Button>
                 ) : null}
               </fieldset>
-            </form>
+            </ErrorForm>
           ) : null}
 
           {account && canAssign ? (
@@ -456,28 +446,31 @@ export function Customer360Drawer({
                 })}
               </ul>
               {canManage && (lead || account) ? (
-                <form
+                <ErrorForm form={contactFields}
                   className="space-y-3 rounded-md border p-3"
                   onSubmit={(event) => {
                     event.preventDefault();
                     const form = event.currentTarget;
                     const fd = new FormData(event.currentTarget);
+                    const input = {
+                      leadId: lead?.id ?? null,
+                      b2bAccountId: account?.id ?? null,
+                      fullName: String(fd.get("fullName") ?? ""),
+                      email: String(fd.get("email") ?? "") || null,
+                      phone: String(fd.get("phone") ?? "") || null,
+                      jobTitle: String(fd.get("jobTitle") ?? ""),
+                      isPrimary: fd.get("isPrimary") === "on",
+                    };
+                    if (!contactFields.validate(contactSaveSchema, input)) return;
                     startTransition(async () => {
-                      const result = await saveContactAction({
-                        leadId: lead?.id ?? null,
-                        b2bAccountId: account?.id ?? null,
-                        fullName: String(fd.get("fullName") ?? ""),
-                        email: String(fd.get("email") ?? "") || null,
-                        phone: String(fd.get("phone") ?? "") || null,
-                        jobTitle: String(fd.get("jobTitle") ?? ""),
-                        isPrimary: fd.get("isPrimary") === "on",
-                      });
+                      const result = await saveContactAction(input);
                       if (!result.ok) {
-                        fail(result);
+                        setError(contactFields.report(result));
                         return;
                       }
                       setError(null);
                       form.reset();
+                      contactFields.saved();
                       router.refresh();
                     });
                   }}
@@ -507,7 +500,7 @@ export function Customer360Drawer({
                       {t("addContact")}
                     </Button>
                   </fieldset>
-                </form>
+                </ErrorForm>
               ) : null}
             </section>
           ) : null}

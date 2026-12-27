@@ -9,14 +9,7 @@ import { logAction } from "@/lib/audit/log-action";
 import { guardTenantAction, toActionFailure } from "@/lib/auth/guards";
 import { withTenant } from "@/lib/db";
 import type { ActionResult } from "@/lib/db/errors";
-import { TENANT_ROLES } from "@/types";
-
-const roleSchema = z.enum(TENANT_ROLES);
-
-const inviteSchema = z.object({
-  email: z.string().trim().toLowerCase().email().max(254),
-  role: roleSchema,
-});
+import { inviteSchema, tenantRoleSchema } from "@/lib/tenant/workspace-schemas";
 
 /** Admin check happens three times: here (RBAC), in the RPC (app.current_role()), and in RLS. */
 export async function inviteMemberAction(input: z.input<typeof inviteSchema>): Promise<ActionResult> {
@@ -75,7 +68,7 @@ export async function revokeInvitationAction(input: { id: string }): Promise<Act
   return { ok: true };
 }
 
-const roleChangeSchema = z.object({ membershipId: z.guid(), role: roleSchema });
+const roleChangeSchema = z.object({ membershipId: z.guid(), role: tenantRoleSchema });
 
 export async function changeMemberRoleAction(input: z.input<typeof roleChangeSchema>): Promise<ActionResult> {
   const guard = await guardTenantAction("members.manage", "team.change_role");

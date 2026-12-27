@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState, useTransition } from "react";
 
+import { ErrorForm, FormFieldError, useFormErrors, type FormErrors } from "@/components/forms/use-form-errors";
+import { purchaseOrderSaveSchema, supplierPaymentSchema } from "@/lib/procurement/schemas";
 import type { ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
 import {
   recordSupplierPaymentAction,
@@ -20,6 +22,7 @@ import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useClearOnRowChange } from "@/components/ui/field-slot";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -92,6 +95,8 @@ export function PoDrawer({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "purchase-order", labels: { lines: t("lines") } });
+  const payFields = useFormErrors({ groupKey: "supplier-payment" });
   const [notice, setNotice] = useState<string | null>(null);
   const [lines, setLines] = useState<LineDraft[]>(() => linesFrom(po));
   const [showReceive, setShowReceive] = useState(false);
@@ -106,6 +111,7 @@ export function PoDrawer({
   const payKey = useRef(newIdempotencyKey());
   const lineSeq = useRef(1);
 
+  useClearOnRowChange(fields.clear, "lines", lines.filter((l) => l.productId).map((l) => l.key).join(" "));
   const open = mode === "create" || Boolean(po);
   const isDraft = !po || po.status === "draft";
   useEffect(() => {
@@ -134,9 +140,9 @@ export function PoDrawer({
   };
 
   /** The key was already used with other values: an earlier try went through although its reply was lost. */
-  function failKeyed(result: ActionFailure, text: string) {
-    if (result.error === "idempotency_conflict") setError(text);
-    else fail(result);
+  function failKeyed(result: ActionFailure, text: string, form: FormErrors) {
+    if (result.error === "idempotency_conflict") setError(form.say(text));
+    else setError(form.report(result));
   }
 
   /** Fills the unsaved form from a scanned bill; the buyer still reviews and saves it. */
@@ -181,31 +187,33 @@ export function PoDrawer({
         supplierSku: l.supplierSku,
       }));
     if (parsedLines.length === 0) {
-      setError(t("poNeedLines"));
+      setError(fields.say(t("poNeedLines")));
       return;
     }
     setError(null);
     setNotice(null);
+    const input = {
+      purchaseOrderId: po?.id,
+      expectedUpdatedAt: po?.updatedAt,
+      idempotencyKey: po ? undefined : saveKey.current,
+      supplierId,
+      warehouseId: String(fd.get("warehouseId") ?? ""),
+      currency: currency.toUpperCase(),
+      exchangeRate: foreign && rate.trim() ? rate.trim() : undefined,
+      shippingTotal: String(fd.get("shippingTotal") ?? "0") || "0",
+      expectedAt: String(fd.get("expectedAt") ?? "") || null,
+      notes: notes || null,
+      lines: parsedLines,
+    };
+    if (!fields.validate(purchaseOrderSaveSchema, input)) return;
     startTransition(async () => {
-      const result = await savePurchaseOrderAction({
-        purchaseOrderId: po?.id,
-        expectedUpdatedAt: po?.updatedAt,
-        idempotencyKey: po ? undefined : saveKey.current,
-        supplierId,
-        warehouseId: String(fd.get("warehouseId") ?? ""),
-        currency: currency.toUpperCase(),
-        exchangeRate: foreign && rate.trim() ? rate.trim() : undefined,
-        shippingTotal: String(fd.get("shippingTotal") ?? "0") || "0",
-        expectedAt: String(fd.get("expectedAt") ?? "") || null,
-        notes: notes || null,
-        lines: parsedLines,
-      }).catch(lost(po ? t("editLost") : t("saveLost"), !po));
+      const result = await savePurchaseOrderAction(input).catch(lost(po ? t("editLost") : t("saveLost"), !po));
       if (!result) return;
       if (!result.ok) {
-        failKeyed(result, t("saveConflict"));
+        failKeyed(result, t("saveConflict"), fields);
         return;
       }
-      setNotice(tCommon("saved"));
+      fields.saved();
       router.refresh();
       if (mode === "create") {
         router.push(`/procurement?poId=${result.data.purchaseOrderId}`, { scroll: false });
@@ -247,24 +255,26 @@ export function PoDrawer({
     const fd = new FormData(form);
     setError(null);
     setNotice(null);
+    const input = {
+      purchaseOrderId: po.id,
+      amount: String(fd.get("amount") ?? ""),
+      method: String(fd.get("method") ?? "bank_transfer") as (typeof PAYMENT_METHODS)[number],
+      reference: String(fd.get("reference") ?? "") || null,
+      notes: String(fd.get("notes") ?? "") || null,
+      paidAt: String(fd.get("paidAt") ?? ""),
+      idempotencyKey: payKey.current,
+    };
+    if (!payFields.validate(supplierPaymentSchema, input)) return;
     startTransition(async () => {
-      const result = await recordSupplierPaymentAction({
-        purchaseOrderId: po.id,
-        amount: String(fd.get("amount") ?? ""),
-        method: String(fd.get("method") ?? "bank_transfer") as (typeof PAYMENT_METHODS)[number],
-        reference: String(fd.get("reference") ?? "") || null,
-        notes: String(fd.get("notes") ?? "") || null,
-        paidAt: String(fd.get("paidAt") ?? ""),
-        idempotencyKey: payKey.current,
-      }).catch(lost(t("paymentLost")));
+      const result = await recordSupplierPaymentAction(input).catch(lost(t("paymentLost")));
       if (!result) return;
       if (!result.ok) {
-        failKeyed(result, t("paymentConflict"));
+        failKeyed(result, t("paymentConflict"), payFields);
         return;
       }
       payKey.current = newIdempotencyKey();
       form.reset();
-      setNotice(t("paymentRecorded"));
+      payFields.saved(t("paymentRecorded"));
       router.refresh();
     });
   }
@@ -304,7 +314,7 @@ export function PoDrawer({
               </div>
             ) : null}
             {mode === "create" && !po && canManage ? <BillScanPanel cost={billScanCost} supplierId={supplierId} request={billScan} onApply={applyBill} /> : null}
-            <form className="space-y-4" onSubmit={onSave}>
+            <ErrorForm form={fields} className="space-y-4" onSubmit={onSave}>
               <div className="space-y-1">
                 <Label htmlFor="po-supplier">{t("supplier")}</Label>
                 <NativeSelect id="po-supplier" name="supplierId" required className="min-h-11" value={supplierId} onChange={(e) => {
@@ -346,7 +356,7 @@ export function PoDrawer({
               {foreign && canManage && isDraft ? (
                 <div className="space-y-1">
                   <Label htmlFor="po-rate">{t("exchangeRate", { from: currency.toUpperCase(), to: baseCurrency ?? "" })}</Label>
-                  <Input id="po-rate" inputMode="decimal" className="min-h-11 tabular-nums" value={rate} onChange={(e) => setRate(e.target.value)} aria-describedby="po-rate-hint" />
+                  <Input id="po-rate" data-field="exchangeRate" inputMode="decimal" className="min-h-11 tabular-nums" value={rate} onChange={(e) => setRate(e.target.value)} aria-describedby="po-rate-hint" />
                   <p id="po-rate-hint" className="text-xs text-muted-foreground">{t("exchangeRateHint")}</p>
                 </div>
               ) : null}
@@ -363,7 +373,10 @@ export function PoDrawer({
               {isDraft && canManage ? (
                 <div className="space-y-3">
                   <h3 className="text-sm font-medium">{t("lines")}</h3>
-                  {lines.map((line) => (
+                  {lines.map((line, index) => {
+                    // Rows without a product are not sent.
+                    const path = line.productId ? `lines.${lines.slice(0, index).filter((l) => l.productId).length}` : null;
+                    return (
                     <div key={line.key} className="space-y-2 rounded-md border p-3">
                       <SkuCombobox label={t("pickProduct")} onPick={(hit) => pickProduct(line.key, hit)} excludeBundles />
                       {line.sku ? (
@@ -372,26 +385,28 @@ export function PoDrawer({
                         </p>
                       ) : null}
                       <div className="grid grid-cols-3 gap-2">
-                        <label className="space-y-1 text-xs text-muted-foreground">
-                          {t("quantity")}
-                          <Input inputMode="decimal" value={line.quantity} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, quantity: e.target.value } : l)))} className="min-h-11 tabular-nums text-foreground" disabled={!canManage} />
-                        </label>
-                        <label className="space-y-1 text-xs text-muted-foreground">
-                          {t("unitPrice")}
-                          <Input inputMode="decimal" value={line.unitPrice} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, unitPrice: e.target.value } : l)))} className="min-h-11 tabular-nums text-foreground" disabled={!canManage} />
-                        </label>
-                        <label className="space-y-1 text-xs text-muted-foreground">
-                          {t("taxRate")}
-                          <Input inputMode="decimal" value={line.taxRate} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, taxRate: e.target.value } : l)))} className="min-h-11 tabular-nums text-foreground" disabled={!canManage} />
-                        </label>
+                        <div className="space-y-1">
+                          <Label htmlFor={`po-${line.key}-quantity`} className="text-xs text-muted-foreground">{t("quantity")}</Label>
+                          <Input id={`po-${line.key}-quantity`} data-field={path ? `${path}.quantity` : undefined} inputMode="decimal" value={line.quantity} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, quantity: e.target.value } : l)))} className="min-h-11 tabular-nums text-foreground" disabled={!canManage} />
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor={`po-${line.key}-unitPrice`} className="text-xs text-muted-foreground">{t("unitPrice")}</Label>
+                          <Input id={`po-${line.key}-unitPrice`} data-field={path ? `${path}.unitPrice` : undefined} inputMode="decimal" value={line.unitPrice} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, unitPrice: e.target.value } : l)))} className="min-h-11 tabular-nums text-foreground" disabled={!canManage} />
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor={`po-${line.key}-taxRate`} className="text-xs text-muted-foreground">{t("taxRate")}</Label>
+                          <Input id={`po-${line.key}-taxRate`} data-field={path ? `${path}.taxRate` : undefined} inputMode="decimal" value={line.taxRate} onChange={(e) => setLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, taxRate: e.target.value } : l)))} className="min-h-11 tabular-nums text-foreground" disabled={!canManage} />
+                        </div>
                       </div>
                       {lines.length > 1 ? (
-                        <Button type="button" variant="ghost" size="sm" onClick={() => setLines((ls) => ls.filter((l) => l.key !== line.key))}>
+                        <Button type="button" variant="ghost" size="sm" onClick={() => { setLines((ls) => ls.filter((l) => l.key !== line.key)); fields.clear("lines"); }}>
                           {tCommon("remove")}
                         </Button>
                       ) : null}
                     </div>
-                  ))}
+                    );
+                  })}
+                  <FormFieldError form={fields} name="lines" />
                   <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => {
                     lineSeq.current += 1;
                     const key = `new-${lineSeq.current}`;
@@ -421,7 +436,7 @@ export function PoDrawer({
                   {pending ? tCommon("saving") : tCommon("save")}
                 </Button>
               ) : null}
-            </form>
+            </ErrorForm>
             {canManage && po?.status === "draft" ? (
               <Button type="button" className="min-h-11 w-full" disabled={pending} onClick={() => onTransition("send")}>
                 {t("sendPo")}
@@ -448,17 +463,17 @@ export function PoDrawer({
               </Button>
             ) : null}
             {canPay && po && Number(po.balanceDue) > 0 && po.status !== "draft" ? (
-              <form className="space-y-3 border-t pt-4" onSubmit={onPay}>
+              <ErrorForm form={payFields} className="space-y-3 border-t pt-4" onSubmit={onPay}>
                 <h3 className="text-sm font-medium">{t("recordPayment")}</h3>
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="space-y-1 text-sm">
-                    {t("amount")} ({po.currency})
-                    <Input name="amount" inputMode="decimal" className="min-h-11 tabular-nums" required />
-                  </label>
-                  <label className="space-y-1 text-sm">
-                    {t("paidOn")}
-                    <Input name="paidAt" type="date" className="min-h-11 tabular-nums" defaultValue={localToday()} max={localToday()} required />
-                  </label>
+                  <div className="space-y-1">
+                    <Label htmlFor="po-pay-amount" className="text-sm font-normal">{t("amount")} ({po.currency})</Label>
+                    <Input id="po-pay-amount" name="amount" inputMode="decimal" className="min-h-11 tabular-nums" required />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="po-pay-paidAt" className="text-sm font-normal">{t("paidOn")}</Label>
+                    <Input id="po-pay-paidAt" name="paidAt" type="date" className="min-h-11 tabular-nums" defaultValue={localToday()} max={localToday()} required />
+                  </div>
                 </div>
                 <NativeSelect name="method" aria-label={t("method")} className="min-h-11" defaultValue="bank_transfer">
                   {PAYMENT_METHODS.map((m) => (
@@ -472,7 +487,7 @@ export function PoDrawer({
                 <Button type="submit" className="min-h-11 w-full" disabled={pending}>
                   {t("recordPayment")}
                 </Button>
-              </form>
+              </ErrorForm>
             ) : null}
             {po?.payments.length ? (
               <ul className="space-y-2 text-sm">

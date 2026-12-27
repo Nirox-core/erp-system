@@ -2,20 +2,21 @@
 
 import { Plus, X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 
 import { loadProductBatchesAction } from "@/app/(dashboard)/inventory/read-actions";
 import { FieldError } from "@/components/catalog/field-hint";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { Alert } from "@/components/ui/alert";
+import { ClearErrorsContext, useClearOnRowChange } from "@/components/ui/field-slot";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import type { ActionResultWith } from "@/lib/db/errors";
 import { formatDate, formatNumber } from "@/lib/format";
-import { batchTotal, newBatchRow, type BatchBucket, type BatchRow } from "@/lib/inventory/batch-rows";
+import { batchTotal, bucketRowsSent, newBatchRow, type BatchBucket, type BatchRow } from "@/lib/inventory/batch-rows";
 import type { ProductBatchesResult } from "@/lib/inventory/dto";
 
 /** `quantity` = units the user can take from this batch, shown in the picker. */
@@ -32,8 +33,12 @@ export function BatchFields({
   warnExpired = false,
   target,
   buckets = false,
+  sentRows = buckets ? bucketRowsSent(rows) : rows,
   hint,
   errors,
+  field = "batches",
+  offset = 0,
+  quantityField = "quantity",
 }: {
   id: string;
   rows: BatchRow[];
@@ -49,12 +54,20 @@ export function BatchFields({
   target?: string;
   /** Each row says whether its units are good or damaged. */
   buckets?: boolean;
+  /** The rows the form sends, in order; the others carry no errors. */
+  sentRows?: readonly BatchRow[];
   hint?: string;
   errors?: string[];
+  /** Path of the rows in the validated form. */
+  field?: string;
+  /** Rows of other products sent before these in the same list. */
+  offset?: number;
+  quantityField?: string;
 }) {
   const t = useTranslations("batches");
   const locale = useLocale();
   const fieldMessages = useFieldMessages();
+  useClearOnRowChange(useContext(ClearErrorsContext), field, [offset, ...sentRows.map((row) => row.key)].join(" "));
   const day = (value: string) => formatDate(value, locale, "UTC");
   const set = (key: string, patch: Partial<BatchRow>) => onChange(rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
   const total = target === undefined ? null : batchTotal(rows, target);
@@ -69,13 +82,15 @@ export function BatchFields({
       {rows.map((row, index) => {
         const p = `${id}-${index}`;
         const n = index + 1;
+        const position = sentRows.findIndex((sent) => sent.key === row.key);
+        const pathOf = (name: string) => (position < 0 ? undefined : `${field}.${offset + position}.${name}`);
         return (
           <div key={row.key} role="group" aria-label={t("rowLabel", { n })} className="space-y-2 border-t pt-3 first-of-type:border-t-0 first-of-type:pt-0">
             <div className="grid gap-2 sm:grid-cols-2">
               {options.length > 0 || !allowNew ? (
                 <div className="space-y-1.5 sm:col-span-2">
                   <Label htmlFor={`${p}-batch`}>{t("batch")}</Label>
-                  <NativeSelect id={`${p}-batch`} value={row.batchId} onChange={(e) => set(row.key, { batchId: e.target.value })} className="min-h-11 tabular-nums">
+                  <NativeSelect id={`${p}-batch`} data-field={pathOf(allowNew ? "batchId" : "batchNumber")} value={row.batchId} onChange={(e) => set(row.key, { batchId: e.target.value })} className="min-h-11 tabular-nums">
                     <option value="">{allowNew ? t("newBatch") : t("pickBatch")}</option>
                     {options.map((o) => (
                       <option key={o.id} value={o.id}>
@@ -90,22 +105,22 @@ export function BatchFields({
                 <>
                   <div className="space-y-1.5 sm:col-span-2">
                     <Label htmlFor={`${p}-number`}>{t("batchNumber")}</Label>
-                    <Input id={`${p}-number`} value={row.batchNumber} maxLength={60} autoComplete="off" className="min-h-11 font-mono tabular-nums" onChange={(e) => set(row.key, { batchNumber: e.target.value })} />
+                    <Input id={`${p}-number`} data-field={pathOf("batchNumber")} value={row.batchNumber} maxLength={60} autoComplete="off" className="min-h-11 font-mono tabular-nums" onChange={(e) => set(row.key, { batchNumber: e.target.value })} />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor={`${p}-expiry`}>{t("expiryDate")}</Label>
-                    <Input id={`${p}-expiry`} type="date" value={row.expiryDate} min="2000-01-01" max="2100-12-31" className="min-h-11 tabular-nums" onChange={(e) => set(row.key, { expiryDate: e.target.value })} />
+                    <Input id={`${p}-expiry`} data-field={pathOf("expiryDate")} type="date" value={row.expiryDate} min="2000-01-01" max="2100-12-31" className="min-h-11 tabular-nums" onChange={(e) => set(row.key, { expiryDate: e.target.value })} />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor={`${p}-mfg`}>{t("mfgDateOptional")}</Label>
-                    <Input id={`${p}-mfg`} type="date" value={row.mfgDate} max={row.expiryDate || "2100-12-31"} className="min-h-11 tabular-nums" onChange={(e) => set(row.key, { mfgDate: e.target.value })} />
+                    <Input id={`${p}-mfg`} data-field={pathOf("mfgDate")} type="date" value={row.mfgDate} max={row.expiryDate || "2100-12-31"} className="min-h-11 tabular-nums" onChange={(e) => set(row.key, { mfgDate: e.target.value })} />
                   </div>
                 </>
               ) : null}
               <div className="space-y-1.5">
                 <Label htmlFor={`${p}-qty`}>{t("batchQuantity")}</Label>
                 <Input
-                  id={`${p}-qty`}
+                  id={`${p}-qty`} data-field={pathOf(quantityField)}
                   value={row.quantity}
                   inputMode="decimal"
                   autoComplete="off"
@@ -147,7 +162,7 @@ export function BatchFields({
           </p>
         ) : null}
       </div>
-      <FieldError id={`${id}-error`} messages={fieldMessages(errors)} />
+      <FieldError id={`${id}-error`} messages={fieldMessages(errors)} field={field} />
     </fieldset>
   );
 }

@@ -6,11 +6,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, useTransition } from "react";
 
+import { ErrorForm, FormFieldError, useFormErrors } from "@/components/forms/use-form-errors";
+import { stockCountCreateSchema } from "@/lib/inventory/schemas";
 import { createStockCountSessionAction } from "@/app/(dashboard)/inventory/counts/actions";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { CountStatusBadge } from "@/components/inventory/count-status-badge";
-import { useActionMessage } from "@/components/settings/use-action-message";
 import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -145,11 +146,11 @@ function NewCountSheet({ warehouses, onClose }: { warehouses: Warehouse[]; onClo
   const tCommon = useTranslations("common");
   const tErrors = useTranslations("errors");
   const router = useRouter();
-  const message = useActionMessage();
   const fieldMessages = useFieldMessages();
   const key = useRef(newIdempotencyKey());
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "stock-count-new", labels: { productIds: t("onlyProducts") } });
   const [warehouseId, setWarehouseId] = useState(warehouses[0]?.id ?? "");
   const [products, setProducts] = useState<{ id: string; sku: string; name: string }[]>([]);
   const bins = warehouses.find((w) => w.id === warehouseId)?.bins ?? [];
@@ -158,21 +159,24 @@ function NewCountSheet({ warehouses, onClose }: { warehouses: Warehouse[]; onClo
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     setError(null);
+    const input = {
+      warehouseId,
+      binId: String(fd.get("binId") ?? "") || null,
+      productIds: products.map((p) => p.id),
+      notes: String(fd.get("notes") ?? "") || null,
+      idempotencyKey: key.current,
+    };
+    if (!fields.validate(stockCountCreateSchema, input)) return;
     startTransition(async () => {
-      const result = await createStockCountSessionAction({
-        warehouseId,
-        binId: String(fd.get("binId") ?? "") || null,
-        productIds: products.map((p) => p.id),
-        notes: String(fd.get("notes") ?? "") || null,
-        idempotencyKey: key.current,
-      }).catch((err: unknown) => {
+      const result = await createStockCountSessionAction(input).catch((err: unknown) => {
         console.error("[stock-counts] create failed", err);
         return null; // The count may exist: the same key makes trying again safe.
       });
       if (!result) return setError(tErrors("noReply"));
       if (!result.ok) {
         // `nothing_to_count` and `too_many_lines` arrive as the name of the field error.
-        return setError((fieldMessages(Object.keys(result.fieldErrors ?? {}).filter((k) => k === "nothing_to_count" || k === "too_many_lines")) ?? [message(result)]).join(" "));
+        const whole = fieldMessages(Object.keys(result.fieldErrors ?? {}).filter((k) => k === "nothing_to_count" || k === "too_many_lines"));
+        return setError(whole ? fields.say(whole.join(" ")) : fields.report(result));
       }
       router.push(`/inventory/counts/${result.data.sessionId}`);
     });
@@ -186,11 +190,11 @@ function NewCountSheet({ warehouses, onClose }: { warehouses: Warehouse[]; onClo
           <SheetDescription>{t("newHint")} {t("whatToCount")}</SheetDescription>
         </SheetHeader>
         {error ? <Alert variant="destructive" className="mt-4">{error}</Alert> : null}
-        <form onSubmit={onSubmit} className="mt-4" noValidate>
+        <ErrorForm form={fields} onSubmit={onSubmit} className="mt-4" noValidate>
           <fieldset disabled={pending} className="min-w-0 space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="cnt-new-wh">{t("warehouse")}</Label>
-              <NativeSelect id="cnt-new-wh" className="min-h-11" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+              <NativeSelect id="cnt-new-wh" data-field="warehouseId" className="min-h-11" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
                 {warehouses.map((w) => <option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}
               </NativeSelect>
             </div>
@@ -217,13 +221,14 @@ function NewCountSheet({ warehouses, onClose }: { warehouses: Warehouse[]; onClo
                 </ul>
               ) : null}
             </div>
+            <FormFieldError form={fields} name="productIds" />
             <div className="space-y-1.5">
               <Label htmlFor="cnt-new-notes">{t("notes")}</Label>
               <Textarea id="cnt-new-notes" name="notes" rows={2} maxLength={1000} />
             </div>
             <Button type="submit" className="min-h-11 w-full cursor-pointer">{pending ? tCommon("saving") : t("start")}</Button>
           </fieldset>
-        </form>
+        </ErrorForm>
       </SheetContent>
     </Sheet>
   );

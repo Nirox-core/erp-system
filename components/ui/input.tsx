@@ -1,10 +1,15 @@
+"use client"
+
 import * as React from "react"
 
+import { useFieldSlot } from "@/components/ui/field-slot"
 import { cn } from "@/lib/utils"
 
 const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
   ({ className, type, ...props }, ref) => {
+    const { aria, error } = useFieldSlot(props)
     return (
+      <>
       <input
         type={type}
         className={cn(
@@ -13,7 +18,10 @@ const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
         )}
         ref={ref}
         {...props}
+        {...aria}
       />
+      {error}
+      </>
     )
   }
 )

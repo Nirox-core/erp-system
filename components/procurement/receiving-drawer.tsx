@@ -4,24 +4,23 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo, useRef, useState, useTransition } from "react";
 
+import { ErrorForm, FormFieldError, useFormErrors } from "@/components/forms/use-form-errors";
+import { goodsReceiptSchema } from "@/lib/procurement/schemas";
 import { receivePurchaseOrderAction } from "@/app/(dashboard)/procurement/actions";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { ProductBatchFields } from "@/components/inventory/batch-fields";
-import { FieldError } from "@/components/catalog/field-hint";
 import { useActionCall } from "@/components/settings/use-action-call";
-import { useActionMessage } from "@/components/settings/use-action-message";
-import { useFieldMessages } from "@/components/settings/use-field-messages";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useClearOnRowChange } from "@/components/ui/field-slot";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { toastError, useActionErrorToast } from "@/components/ui/toaster";
+import { toastError } from "@/components/ui/toaster";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
-import type { ActionFailure } from "@/lib/db/errors";
 import { formatDate, formatNumber } from "@/lib/format";
 import { batchRowsPayload, newBatchRow, unitsOrNull, type BatchRow } from "@/lib/inventory/batch-rows";
 import type { ReceivingDetail } from "@/lib/procurement/dto";
@@ -40,17 +39,15 @@ export function ReceivingDrawer({
   const t = useTranslations("procurement");
   const locale = useLocale();
   const tCommon = useTranslations("common");
-  const message = useActionMessage();
-  const fieldMessages = useFieldMessages();
-  const reportError = useActionErrorToast();
+  const tBatches = useTranslations("batches");
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "goods-receipt", labels: { lines: t("lines"), "lines.*.batches": tBatches("fieldsTitle") } });
   const [notice, setNotice] = useState<string | null>(null);
   const receiptKey = useRef(newIdempotencyKey());
   const [qty, setQty] = useState<Record<string, string>>({});
   const [batchRows, setBatchRows] = useState<Record<string, BatchRow[]>>({});
-  const [lineErrors, setLineErrors] = useState<string[] | undefined>(undefined);
   const [warehouseId, setWarehouseId] = useState(detail?.warehouseId ?? warehouses[0]?.id ?? "");
   const hasQuantity = (itemId: string) => {
     const typed = (qty[itemId] ?? "").trim();
@@ -61,10 +58,7 @@ export function ReceivingDrawer({
   const lines = useMemo(() => detail?.lines ?? [], [detail]);
 
   const call = useActionCall((lost) => { setError(lost); toastError(lost); });
-  function fail(result: ActionFailure) {
-    setError(message(result));
-    reportError(result);
-  }
+  useClearOnRowChange(fields.clear, "lines", lines.filter((line) => hasQuantity(line.itemId)).map((line) => line.itemId).join(" "));
 
   function onReceive(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -77,26 +71,27 @@ export function ReceivingDrawer({
         return { itemId: line.itemId, quantity, batches: line.trackExpiry ? batchRowsPayload(batchRows[line.itemId] ?? [], quantity) : [] };
       });
     if (receiveLines.length === 0) {
-      setError(t("receiveNoQty"));
+      setError(fields.say(t("receiveNoQty")));
       return;
     }
     setError(null);
-    setLineErrors(undefined);
+    const input = {
+      purchaseOrderId: detail.id,
+      warehouseId: warehouseId || undefined,
+      reference: String(fd.get("reference") ?? "") || null,
+      notes: String(fd.get("notes") ?? "") || null,
+      idempotencyKey: receiptKey.current,
+      lines: receiveLines,
+    };
+    if (!fields.validate(goodsReceiptSchema, input)) return;
     startTransition(async () => {
-      const result = await call(() => receivePurchaseOrderAction({
-        purchaseOrderId: detail.id,
-        warehouseId: warehouseId || undefined,
-        reference: String(fd.get("reference") ?? "") || null,
-        notes: String(fd.get("notes") ?? "") || null,
-        idempotencyKey: receiptKey.current,
-        lines: receiveLines,
-      }));
+      const result = await call(() => receivePurchaseOrderAction(input));
       if (!result) return;
       if (!result.ok) {
-        fail(result);
-        setLineErrors(result.fieldErrors?.lines ?? result.fieldErrors?.batches);
+        setError(fields.report(result));
         return;
       }
+      fields.saved();
       setNotice(t("receivedSuccess", { receipt: result.data.receiptNumber }));
       receiptKey.current = newIdempotencyKey();
       setQty({});
@@ -142,14 +137,14 @@ export function ReceivingDrawer({
             </section>
           ) : null}
           {canReceive && detail.status !== "cancelled" && detail.status !== "completed" ? (
-            <form className="border-t pt-4" onSubmit={onReceive} noValidate>
+            <ErrorForm form={fields} className="border-t pt-4" onSubmit={onReceive} noValidate>
               <fieldset disabled={pending} className="min-w-0 space-y-4">
               <h3 className="text-sm font-medium">{t("receiveGoods")}</h3>
               {warehouses.length > 1 ? (
                 <div className="space-y-1">
                   <Label htmlFor="rcv-wh">{t("warehouse")}</Label>
                   <NativeSelect
-                    id="rcv-wh"
+                    id="rcv-wh" data-field="warehouseId"
                     className="min-h-11"
                     value={warehouseId}
                     onChange={(e) => {
@@ -167,7 +162,10 @@ export function ReceivingDrawer({
                 </div>
               ) : null}
               <div className="space-y-3">
-                {lines.map((line) => (
+                {lines.map((line, index) => {
+                  // Only lines with a quantity are sent.
+                  const path = hasQuantity(line.itemId) ? `lines.${lines.slice(0, index).filter((l) => hasQuantity(l.itemId)).length}` : null;
+                  return (
                   <div key={line.itemId} className="rounded-md border p-3">
                     <p className="font-mono text-sm tabular-nums">{line.sku}</p>
                     <p className="text-sm text-muted-foreground">{line.name}</p>
@@ -178,7 +176,7 @@ export function ReceivingDrawer({
                       <Label htmlFor={`qty-${line.itemId}`}>{t("qtyToReceive")}</Label>
                       <Input
                         id={`qty-${line.itemId}`}
-                        name={`qty-${line.itemId}`}
+                        data-field={path ? `${path}.quantity` : undefined}
                         inputMode="decimal"
                         className="min-h-11 tabular-nums"
                         value={qty[line.itemId] ?? ""}
@@ -198,13 +196,16 @@ export function ReceivingDrawer({
                           rows={batchRows[line.itemId]!}
                           onChange={(rows) => setBatchRows((prev) => ({ ...prev, [line.itemId]: rows }))}
                           target={qty[line.itemId]}
+                          field={`${path}.batches`}
+                          errors={fields.errors[`${path}.batches`]}
                           allowNew
                           warnExpired
                         />
                       </div>
                     ) : null}
                   </div>
-                ))}
+                  );
+                })}
               </div>
               <div className="space-y-1">
                 <Label htmlFor="rcv-ref">{t("reference")}</Label>
@@ -214,12 +215,12 @@ export function ReceivingDrawer({
                 <Label htmlFor="rcv-notes">{t("notes")}</Label>
                 <Textarea id="rcv-notes" name="notes" rows={2} />
               </div>
-              <FieldError id="rcv-lines-error" messages={fieldMessages(lineErrors)} />
+              <FormFieldError form={fields} name="lines" />
               <Button type="submit" className="min-h-11 w-full" disabled={pending}>
                 {pending ? t("receiving") : t("confirmReceive")}
               </Button>
               </fieldset>
-            </form>
+            </ErrorForm>
           ) : (
             <Alert>{canReceive ? t("poNotReceivable") : t("readOnlyReceiving")}</Alert>
           )}

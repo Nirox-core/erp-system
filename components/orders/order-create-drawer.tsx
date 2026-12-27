@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
 import type { ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
 import { createOrderAction, previewDocumentAction, type PreviewDocumentResult } from "@/app/(dashboard)/orders/actions";
 import { AddressFields, readAddress } from "@/components/commerce/address-fields";
@@ -26,12 +27,11 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { useActionErrorToast } from "@/components/ui/toaster";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import { formatMoney, formatNumber } from "@/lib/format";
 import { formatUnits, isPlainDecimal, parseUnits } from "@/lib/money/decimal";
 import type { B2bAccountDto } from "@/lib/orders/dto";
-import { MANUAL_ORDER_CHANNELS, PAYMENT_TYPES } from "@/lib/orders/schemas";
+import { MANUAL_ORDER_CHANNELS, orderCreateSchema, PAYMENT_TYPES } from "@/lib/orders/schemas";
 import type { TaxCodeTable } from "@/lib/tax/rates";
 
 type DraftLine = {
@@ -72,7 +72,6 @@ export function OrderCreateDrawer({
   const tTax = useTranslations("lineTax");
   const tCommon = useTranslations("common");
   const message = useActionMessage();
-  const reportError = useActionErrorToast();
   const locale = useLocale();
   const router = useRouter();
   const idempotencyKey = useRef(newIdempotencyKey());
@@ -85,6 +84,12 @@ export function OrderCreateDrawer({
   const [error, setError] = useState<string | null>(null);
   // Create is at the end of a long form and the message at its start, so bring the message into view.
   // Only for Create: the live preview also sets errors, and must never move the form while someone types.
+  const fields = useFormErrors({
+    groupKey: "order-create",
+    labels: { lines: t("linesLabel"), slaDueAt: t("slaDue") },
+    sentence: (field, code) =>
+      field !== "storeOrderRef" ? null : t(code === "required" ? "storeRefRequired" : code === "duplicate" ? "storeRefTakenNow" : "storeRefInvalid"),
+  });
   const errorRef = useRef<HTMLDivElement>(null);
   const [failedSubmits, setFailedSubmits] = useState(0);
   useEffect(() => {
@@ -195,48 +200,45 @@ export function OrderCreateDrawer({
       return;
     }
     setExisting(null);
-    if (storeId && !storeRef.trim()) {
-      setError(t("storeRefRequired"));
-      setNeedsTaxRate(false);
-      document.getElementById("ord-store-ref")?.focus();
-      return;
-    }
+    setNeedsTaxRate(false);
     setError(null);
     setNotice(null);
+    const input = {
+      channel,
+      manualStoreId: storeId || null,
+      storeOrderRef: storeId ? storeRef : null,
+      warehouseId,
+      b2bAccountId: accountId || null,
+      paymentType,
+      currency: currency || undefined,
+      taxProfileId: taxProfileId || null,
+      placeOfSupply: placeOfSupply || null,
+      customer: {
+        name: String(fd.get("customerName") ?? "") || null,
+        phone: String(fd.get("customerPhone") ?? "") || null,
+        email: String(fd.get("customerEmail") ?? "") || null,
+        taxId: String(fd.get("customerTaxId") ?? "") || null,
+      },
+      billingAddress: readAddress(fd, "billingAddress"),
+      shippingAddress: readAddress(fd, "shippingAddress"),
+      slaDueAt: toOffset(String(fd.get("slaDueAt") ?? "")),
+      reverseCharge,
+      notes: String(fd.get("notes") ?? "") || null,
+      confirm: fd.get("confirm") === "on",
+      lines: lines.map((line) => ({
+        productId: line.productId,
+        quantity: line.quantity,
+        unitPrice: line.unitPrice || undefined,
+        discount: line.discount || undefined,
+        description: null,
+        hsnSac: null,
+        ...taxChoicePayload(line),
+      })),
+      idempotencyKey: idempotencyKey.current,
+    };
+    if (!fields.validate(orderCreateSchema, input)) return;
     startTransition(async () => {
-      const result = await createOrderAction({
-        channel,
-        manualStoreId: storeId || null,
-        storeOrderRef: storeId ? storeRef : null,
-        warehouseId,
-        b2bAccountId: accountId || null,
-        paymentType,
-        currency: currency || undefined,
-        taxProfileId: taxProfileId || null,
-        placeOfSupply: placeOfSupply || null,
-        customer: {
-          name: String(fd.get("customerName") ?? "") || null,
-          phone: String(fd.get("customerPhone") ?? "") || null,
-          email: String(fd.get("customerEmail") ?? "") || null,
-          taxId: String(fd.get("customerTaxId") ?? "") || null,
-        },
-        billingAddress: readAddress(fd, "billing"),
-        shippingAddress: readAddress(fd, "shipping"),
-        slaDueAt: toOffset(String(fd.get("slaDueAt") ?? "")),
-        reverseCharge,
-        notes: String(fd.get("notes") ?? "") || null,
-        confirm: fd.get("confirm") === "on",
-        lines: lines.map((line) => ({
-          productId: line.productId,
-          quantity: line.quantity,
-          unitPrice: line.unitPrice || undefined,
-          discount: line.discount || undefined,
-          description: null,
-          hsnSac: null,
-          ...taxChoicePayload(line),
-        })),
-        idempotencyKey: idempotencyKey.current,
-      });
+      const result = await createOrderAction(input);
       if (!result.ok) {
         setFailedSubmits((n) => n + 1);
         setNeedsTaxRate(result.error === "tax_config");
@@ -245,12 +247,11 @@ export function OrderCreateDrawer({
           setError(t("storeRefTaken", { number: result.existingOrder.number }));
           return;
         }
-        // No link: the other order was cancelled or removed between the save and the lookup.
-        const refError = result.fieldErrors?.storeOrderRef;
-        setError(refError ? t(result.error === "duplicate" ? "storeRefTakenNow" : "storeRefInvalid") : message(result));
-        reportError(result);
+        // Without a link (the other order was cancelled or removed meanwhile) the number field says it.
+        setError(fields.report(result));
         return;
       }
+      fields.saved();
       setNotice(result.data.replayed ? t("replayed") : result.data.stockShort ? t("createdShort") : t("created"));
       idempotencyKey.current = newIdempotencyKey();
       router.push(`/orders?orderId=${result.data.orderId}`);
@@ -265,7 +266,7 @@ export function OrderCreateDrawer({
           <SheetTitle>{t("createTitle")}</SheetTitle>
           <SheetDescription>{t("createHint")}</SheetDescription>
         </SheetHeader>
-        <form onSubmit={onSubmit} className="mt-4 space-y-4" noValidate>
+        <ErrorForm form={fields} onSubmit={onSubmit} className="mt-4 space-y-4" noValidate>
           <fieldset disabled={pending} className="space-y-4">
             {error ? (
               <div ref={errorRef}>
@@ -289,7 +290,7 @@ export function OrderCreateDrawer({
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="ord-channel">{t("channel")}</Label>
-                <NativeSelect id="ord-channel" className="min-h-11" value={channel} onChange={(e) => setChannel(e.target.value as typeof channel)}>
+                <NativeSelect id="ord-channel" data-field="channel" className="min-h-11" value={channel} onChange={(e) => setChannel(e.target.value as typeof channel)}>
                   {MANUAL_ORDER_CHANNELS.map((item) => (
                     <option key={item} value={item}>{t(`channelOption.${item}`)}</option>
                   ))}
@@ -297,7 +298,7 @@ export function OrderCreateDrawer({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ord-wh">{t("warehouse")}</Label>
-                <NativeSelect id="ord-wh" className="min-h-11" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} required>
+                <NativeSelect id="ord-wh" data-field="warehouseId" className="min-h-11" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} required>
                   {warehouses.map((warehouse) => (
                     <option key={warehouse.id} value={warehouse.id}>{warehouse.code} — {warehouse.name}</option>
                   ))}
@@ -305,7 +306,7 @@ export function OrderCreateDrawer({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ord-pay">{t("paymentType")}</Label>
-                <NativeSelect id="ord-pay" className="min-h-11" value={paymentType} onChange={(e) => setPaymentChoice(e.target.value as typeof paymentType)}>
+                <NativeSelect id="ord-pay" data-field="paymentType" className="min-h-11" value={paymentType} onChange={(e) => setPaymentChoice(e.target.value as typeof paymentType)}>
                   {PAYMENT_TYPES.map((item) => (
                     <option key={item} value={item}>{t(`pay.${item}`)}</option>
                   ))}
@@ -313,7 +314,7 @@ export function OrderCreateDrawer({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ord-account">{t("account")}</Label>
-                <NativeSelect id="ord-account" className="min-h-11" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                <NativeSelect id="ord-account" data-field="b2bAccountId" className="min-h-11" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
                   <option value="">{t("noAccount")}</option>
                   {accounts.map((account) => (
                     <option key={account.id} value={account.id}>{account.name}</option>
@@ -324,7 +325,7 @@ export function OrderCreateDrawer({
                 <>
                   <div className="space-y-1.5">
                     <Label htmlFor="ord-store">{t("soldOn")}</Label>
-                    <NativeSelect id="ord-store" className="min-h-11" value={storeId} onChange={(e) => { setStoreId(e.target.value); setExisting(null); }}>
+                    <NativeSelect id="ord-store" data-field="manualStoreId" className="min-h-11" value={storeId} onChange={(e) => { setStoreId(e.target.value); setExisting(null); }}>
                       <option value="">{t("noStore")}</option>
                       {stores.map((store) => (
                         <option key={store.id} value={store.id}>{store.name}</option>
@@ -334,7 +335,7 @@ export function OrderCreateDrawer({
                   {storeId ? (
                     <div className="space-y-1.5">
                       <Label htmlFor="ord-store-ref">{t("storeRef")}</Label>
-                      <Input id="ord-store-ref" value={storeRef} onChange={(e) => setStoreRef(e.target.value)} required maxLength={120} className="min-h-11 font-mono tabular-nums" autoComplete="off" />
+                      <Input id="ord-store-ref" data-field="storeOrderRef" value={storeRef} onChange={(e) => setStoreRef(e.target.value)} required maxLength={120} className="min-h-11 font-mono tabular-nums" autoComplete="off" />
                     </div>
                   ) : null}
                 </>
@@ -351,21 +352,22 @@ export function OrderCreateDrawer({
                       <span className="tabular-nums text-muted-foreground">{t("available")} {formatNumber(line.available, locale)}</span>
                     </div>
                     <div className="grid grid-cols-3 gap-2">
-                      <Input aria-label={t("qty")} value={line.quantity} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { quantity: e.target.value })} />
-                      <Input aria-label={t("unitPrice")} value={line.unitPrice} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { unitPrice: e.target.value })} />
-                      <Input aria-label={t("discount")} value={line.discount} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { discount: e.target.value })} />
+                      <div className="space-y-1"><Input data-field={`lines.${index}.quantity`} aria-label={t("qty")} value={line.quantity} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { quantity: e.target.value })} /></div>
+                      <div className="space-y-1"><Input data-field={`lines.${index}.unitPrice`} aria-label={t("unitPrice")} value={line.unitPrice} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { unitPrice: e.target.value })} /></div>
+                      <div className="space-y-1"><Input data-field={`lines.${index}.discount`} aria-label={t("discount")} value={line.discount} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { discount: e.target.value })} /></div>
                     </div>
                     {tax ? <LineTax code={tax.taxCode} rate={tax.taxRate} fallback={tax.taxFallback} /> : null}
                     {taxCodes?.usesCodes && taxCodes.codes.length > 0 ? (
                       <LineTaxOverride
                         id={`ord-tax-${line.key}`}
+                        field={`lines.${index}`}
                         table={taxCodes}
                         value={line}
                         ownLabel={tTax("ownProduct")}
                         onChange={(next) => update(setLines, line.key, { taxCode: next.taxCode, taxReason: next.taxReason })}
                       />
                     ) : null}
-                    <Button type="button" variant="outline" className="min-h-11" onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}>
+                    <Button type="button" variant="outline" className="min-h-11" onClick={() => { setLines((current) => current.filter((item) => item.key !== line.key)); fields.clear("lines"); }}>
                       {tCommon("remove")}
                     </Button>
                   </li>
@@ -384,31 +386,31 @@ export function OrderCreateDrawer({
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="cust-name">{t("customerName")}</Label>
-                <Input id="cust-name" name="customerName" className="min-h-11" />
+                <Input id="cust-name" data-field="customer.name" name="customerName" className="min-h-11" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="cust-phone">{t("customerPhone")}</Label>
-                <Input id="cust-phone" name="customerPhone" className="min-h-11 tabular-nums" />
+                <Input id="cust-phone" data-field="customer.phone" name="customerPhone" className="min-h-11 tabular-nums" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="cust-email">{t("customerEmail")}</Label>
-                <Input id="cust-email" name="customerEmail" type="email" className="min-h-11" />
+                <Input id="cust-email" data-field="customer.email" name="customerEmail" type="email" className="min-h-11" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="cust-tax">{t("customerTaxId")}</Label>
-                <Input id="cust-tax" name="customerTaxId" className="min-h-11 font-mono" />
+                <Input id="cust-tax" data-field="customer.taxId" name="customerTaxId" className="min-h-11 font-mono" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ord-currency">{t("currency")}</Label>
-                <Input id="ord-currency" value={currency} onChange={(e) => setCurrency(e.target.value)} maxLength={3} className="min-h-11 font-mono uppercase" placeholder={t("currencyHint")} />
+                <Input id="ord-currency" data-field="currency" value={currency} onChange={(e) => setCurrency(e.target.value)} maxLength={3} className="min-h-11 font-mono uppercase" placeholder={t("currencyHint")} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ord-pos">{t("placeOfSupply")}</Label>
-                <Input id="ord-pos" value={placeOfSupply} onChange={(e) => setPlaceOfSupply(e.target.value)} className="min-h-11 font-mono uppercase" />
+                <Input id="ord-pos" data-field="placeOfSupply" value={placeOfSupply} onChange={(e) => setPlaceOfSupply(e.target.value)} className="min-h-11 font-mono uppercase" />
               </div>
               <div className="space-y-1.5 sm:col-span-2">
                 <Label htmlFor="ord-tax">{t("taxProfile")}</Label>
-                <NativeSelect id="ord-tax" className="min-h-11" value={taxProfileId} onChange={(e) => {
+                <NativeSelect id="ord-tax" data-field="taxProfileId" className="min-h-11" value={taxProfileId} onChange={(e) => {
                   setTaxProfileId(e.target.value);
                   // Codes belong to one tax profile.
                   setLines((current) => current.map((line) => ({ ...line, ...NO_TAX_CHOICE })));
@@ -428,8 +430,8 @@ export function OrderCreateDrawer({
               <input type="checkbox" checked={reverseCharge} onChange={(e) => setReverseCharge(e.target.checked)} className="size-4" />
               {t("reverseCharge")}
             </label>
-            <AddressFields prefix="billing" legend={t("billingAddress")} />
-            <AddressFields prefix="shipping" legend={t("shippingAddress")} />
+            <AddressFields prefix="billingAddress" legend={t("billingAddress")} />
+            <AddressFields prefix="shippingAddress" legend={t("shippingAddress")} />
             <div className="space-y-1.5">
               <Label htmlFor="ord-notes">{t("notes")}</Label>
               <Textarea id="ord-notes" name="notes" />
@@ -442,7 +444,7 @@ export function OrderCreateDrawer({
               {pending ? tCommon("saving") : t("submitOrder")}
             </Button>
           </fieldset>
-        </form>
+        </ErrorForm>
       </SheetContent>
     </Sheet>
   );

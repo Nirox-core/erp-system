@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 
 import { sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
 
 import { createWarehouseAction } from "@/app/(dashboard)/catalog/actions";
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
@@ -23,16 +22,11 @@ import { lockTaxCodes } from "@/lib/tax/codes";
 import { normalizeTaxCode, regimeUsesTaxCodes } from "@/lib/tax/engine";
 import { mergeRateCategories, readTaxRates, removedTaxCodes, taxRateFieldErrors, taxRatesUpdateSchema, type TaxRatesUpdateInput } from "@/lib/tax/rates";
 import { validateTaxRegistration } from "@/lib/tenant/tax-registration";
+import { brandingSchema } from "@/lib/tenant/workspace-schemas";
 import { sniffImage } from "@/lib/storage/image-sniff";
 import { removeBrandingObject, uploadBrandingObject } from "@/lib/supabase/storage";
 
 const MAX_LOGO_BYTES = 512 * 1024;
-
-const brandingSchema = z.object({
-  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
-  quoteFooter: z.string().trim().max(1000),
-  removeLogo: z.boolean(),
-});
 
 // Name and invoice footer are owned by the Business Profile form (single writer per field).
 type BrandingRow = {

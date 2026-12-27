@@ -4,8 +4,9 @@ import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 
+import { ErrorForm, useFormErrors, type FormErrors } from "@/components/forms/use-form-errors";
+import { binCreateSchema, binUpdateSchema, warehouseCreateSchema, warehouseUpdateSchema } from "@/lib/catalog/schemas";
 import { createBinAction, createWarehouseAction, updateBinAction, updateWarehouseAction } from "@/app/(dashboard)/catalog/actions";
-import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -30,12 +31,12 @@ export function LocationsPanel({
   const t = useTranslations("catalog");
   const tSettings = useTranslations("settings");
   const tOnb = useTranslations("onboarding");
-  const message = useActionMessage();
   const router = useRouter();
   const [openWarehouse, setOpenWarehouse] = useState(false);
   const [editWarehouse, setEditWarehouse] = useState<WarehouseDTO | null>(null);
   const [openBins, setOpenBins] = useState<WarehouseDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const fields = useFormErrors({ groupKey: "location-create" });
   const [pending, startTransition] = useTransition();
 
   function onAddWarehouse(e: React.FormEvent<HTMLFormElement>) {
@@ -44,24 +45,27 @@ export function LocationsPanel({
     const form = e.currentTarget;
     const fd = new FormData(form);
     setError(null);
+    const input = {
+      code: String(fd.get("code") ?? ""),
+      name: String(fd.get("name") ?? ""),
+      isRetailStore: fd.get("isRetailStore") === "on",
+      address: {
+        city: String(fd.get("city") ?? "") || null,
+        line1: null,
+        region: null,
+        postalCode: null,
+        countryCode: null,
+      },
+    };
+    if (!fields.validate(warehouseCreateSchema, input)) return;
     startTransition(async () => {
-      const res = await createWarehouseAction({
-        code: String(fd.get("code") ?? ""),
-        name: String(fd.get("name") ?? ""),
-        isRetailStore: fd.get("isRetailStore") === "on",
-        address: {
-          city: String(fd.get("city") ?? "") || null,
-          line1: null,
-          region: null,
-          postalCode: null,
-          countryCode: null,
-        },
-      });
+      const res = await createWarehouseAction(input);
       if (!res.ok) {
-        setError(message(res));
+        setError(fields.fail(res));
         return;
       }
       form.reset();
+      fields.saved();
       setOpenWarehouse(false);
       router.refresh();
     });
@@ -118,14 +122,16 @@ export function LocationsPanel({
           pending={pending}
           error={error}
           onClose={() => setEditWarehouse(null)}
-          onSubmit={(body) => {
+          onSubmit={(body, form) => {
             setError(null);
+            if (!form.validate(warehouseUpdateSchema, body)) return;
             startTransition(async () => {
               const result = await updateWarehouseAction(body);
               if (!result.ok) {
-                setError(message(result));
+                setError(form.fail(result));
                 return;
               }
+              form.saved();
               setEditWarehouse(null);
               router.refresh();
             });
@@ -133,14 +139,17 @@ export function LocationsPanel({
         />
       ) : null}
 
-      <Sheet open={openWarehouse} onOpenChange={setOpenWarehouse}>
+      <Sheet open={openWarehouse} onOpenChange={(next) => {
+        fields.clear();
+        setOpenWarehouse(next);
+      }}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-md">
           <SheetHeader>
             <SheetTitle>{tSettings("addLocation")}</SheetTitle>
             <SheetDescription>{t("addWarehouseHint")}</SheetDescription>
           </SheetHeader>
           {error ? <Alert variant="destructive" className="mt-4">{error}</Alert> : null}
-          <form onSubmit={onAddWarehouse} className="mt-4 space-y-3" noValidate>
+          <ErrorForm form={fields} onSubmit={onAddWarehouse} className="mt-4 space-y-3" noValidate>
             <fieldset disabled={pending} className="space-y-3">
               <div className="space-y-1.5">
                 <Label htmlFor="wh-code">{tSettings("code")}</Label>
@@ -152,7 +161,7 @@ export function LocationsPanel({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="wh-city">{tOnb("city")}</Label>
-                <Input id="wh-city" name="city" className="min-h-11" />
+                <Input id="wh-city" data-field="address.city" name="city" className="min-h-11" />
               </div>
               <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
                 <input name="isRetailStore" type="checkbox" className="size-4" />
@@ -162,7 +171,7 @@ export function LocationsPanel({
             <Button type="submit" className="min-h-11 w-full cursor-pointer" disabled={pending}>
               {pending ? tSettings("adding") : tSettings("addLocation")}
             </Button>
-          </form>
+          </ErrorForm>
         </SheetContent>
       </Sheet>
 
@@ -178,6 +187,50 @@ export function LocationsPanel({
   );
 }
 
+function BinEditForm({ bin, onError }: { bin: BinDTO; onError: (message: string | null) => void }) {
+  const t = useTranslations("catalog");
+  const router = useRouter();
+  const fields = useFormErrors({ groupKey: `bin-${bin.id}` });
+  const [pending, startTransition] = useTransition();
+  return (
+    <ErrorForm form={fields}
+      className="grid gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const fd = new FormData(event.currentTarget);
+        onError(null);
+        const input = {
+          binId: bin.id,
+          name: String(fd.get("name") ?? "") || null,
+          isActive: fd.get("isActive") === "on",
+        };
+        if (!fields.validate(binUpdateSchema, input)) return;
+        startTransition(async () => {
+          const result = await updateBinAction(input);
+          if (!result.ok) {
+            onError(fields.fail(result));
+            return;
+          }
+          fields.saved();
+          router.refresh();
+        });
+      }}
+    >
+      <fieldset disabled={pending} className="grid gap-2">
+        <div className="space-y-1.5">
+          <Label htmlFor={`bin-name-${bin.id}`}>{t("renameBin")}</Label>
+          <Input id={`bin-name-${bin.id}`} name="name" defaultValue={bin.name ?? ""} className="min-h-11" />
+        </div>
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input type="checkbox" name="isActive" defaultChecked={bin.isActive} className="size-4" />
+          {t("binActive")}
+        </label>
+        <Button type="submit" variant="outline" className="min-h-11">{t("saveBin")}</Button>
+      </fieldset>
+    </ErrorForm>
+  );
+}
+
 function BinsSheet({
   warehouse,
   bins,
@@ -190,7 +243,7 @@ function BinsSheet({
   canManage: boolean;
 }) {
   const t = useTranslations("catalog");
-  const message = useActionMessage();
+  const fields = useFormErrors({ groupKey: "bin-create" });
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -216,69 +269,44 @@ function BinsSheet({
                 {!b.isActive ? <StatusBadge tone="warning">{t("binInactive")}</StatusBadge> : null}
               </div>
               {canManage ? (
-                <form
-                  className="grid gap-2"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const fd = new FormData(event.currentTarget);
-                    setError(null);
-                    startTransition(async () => {
-                      const result = await updateBinAction({
-                        binId: b.id,
-                        name: String(fd.get("name") ?? "") || null,
-                        isActive: fd.get("isActive") === "on",
-                      });
-                      if (!result.ok) {
-                        setError(message(result));
-                        return;
-                      }
-                      router.refresh();
-                    });
-                  }}
-                >
-                  <fieldset disabled={pending} className="grid gap-2">
-                    <Input name="name" aria-label={t("renameBin")} defaultValue={b.name ?? ""} className="min-h-11" />
-                    <label className="flex min-h-11 items-center gap-2 text-sm">
-                      <input type="checkbox" name="isActive" defaultChecked={b.isActive} className="size-4" />
-                      {t("binActive")}
-                    </label>
-                    <Button type="submit" variant="outline" className="min-h-11">{t("saveBin")}</Button>
-                  </fieldset>
-                </form>
+                <BinEditForm bin={b} onError={setError} />
               ) : null}
             </li>
           ))}
           {bins.length === 0 ? <li className="px-3 py-2 text-muted-foreground">{t("noBins")}</li> : null}
         </ul>
         {canManage ? (
-          <form
+          <ErrorForm form={fields}
             className="mt-4 space-y-2"
             onSubmit={(e) => {
               e.preventDefault();
               const form = e.currentTarget;
               const fd = new FormData(form);
               setError(null);
+              const input = {
+                warehouseId: warehouse.id,
+                code: String(fd.get("code") ?? ""),
+                name: String(fd.get("name") ?? "") || null,
+              };
+              if (!fields.validate(binCreateSchema, input)) return;
               startTransition(async () => {
-                const res = await createBinAction({
-                  warehouseId: warehouse.id,
-                  code: String(fd.get("code") ?? ""),
-                  name: String(fd.get("name") ?? "") || null,
-                });
+                const res = await createBinAction(input);
                 if (!res.ok) {
-                  setError(message(res));
+                  setError(fields.fail(res));
                   return;
                 }
                 form.reset();
+                fields.saved();
                 router.refresh();
               });
             }}
           >
-            <Input name="code" placeholder={t("binCode")} required className="min-h-11 font-mono uppercase tabular-nums" />
-            <Input name="name" placeholder={t("binName")} className="min-h-11" />
+            <Input name="code" aria-label={t("binCode")} placeholder={t("binCode")} required className="min-h-11 font-mono uppercase tabular-nums" />
+            <Input name="name" aria-label={t("binName")} placeholder={t("binName")} className="min-h-11" />
             <Button type="submit" className="min-h-11 w-full cursor-pointer" disabled={pending}>
               {t("addBin")}
             </Button>
-          </form>
+          </ErrorForm>
         ) : null}
       </SheetContent>
     </Sheet>
@@ -301,9 +329,10 @@ function WarehouseEditSheet({
     name: string;
     isRetailStore: boolean;
     address: { line1: string | null; city: string | null; region: string | null; postalCode: string | null; countryCode: string | null };
-  }) => void;
+  }, form: FormErrors) => void;
 }) {
   const t = useTranslations("catalog");
+  const fields = useFormErrors({ groupKey: "location-edit" });
   const address = warehouse.address;
   const text = (key: string) => (typeof address[key] === "string" ? address[key] : "");
   return (
@@ -314,7 +343,7 @@ function WarehouseEditSheet({
           <SheetDescription className="font-mono tabular-nums">{warehouse.code}</SheetDescription>
         </SheetHeader>
         {error ? <Alert variant="destructive" className="mt-4">{error}</Alert> : null}
-        <form
+        <ErrorForm form={fields}
           className="mt-4 space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
@@ -331,7 +360,7 @@ function WarehouseEditSheet({
                 postalCode: value("postalCode"),
                 countryCode: value("countryCode"),
               },
-            });
+            }, fields);
           }}
         >
           <fieldset disabled={pending} className="space-y-3">
@@ -343,14 +372,29 @@ function WarehouseEditSheet({
               <input type="checkbox" name="isRetailStore" defaultChecked={warehouse.isRetailStore} className="size-4" />
               {t("retailStore")}
             </label>
-            <Input name="line1" aria-label={t("addressLine")} defaultValue={text("line1")} className="min-h-11" />
-            <Input name="city" aria-label={t("city")} defaultValue={text("city")} className="min-h-11" />
-            <Input name="region" aria-label={t("region")} defaultValue={text("region")} className="min-h-11" />
-            <Input name="postalCode" aria-label={t("postalCode")} defaultValue={text("postalCode")} className="min-h-11 tabular-nums" />
-            <Input name="countryCode" aria-label={t("country")} defaultValue={text("countryCode")} maxLength={2} className="min-h-11 font-mono uppercase" />
+            <div className="space-y-1.5">
+              <Label htmlFor="wh-edit-line1">{t("addressLine")}</Label>
+              <Input id="wh-edit-line1" name="line1" data-field="address.line1" defaultValue={text("line1")} className="min-h-11" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="wh-edit-city">{t("city")}</Label>
+              <Input id="wh-edit-city" name="city" data-field="address.city" defaultValue={text("city")} className="min-h-11" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="wh-edit-region">{t("region")}</Label>
+              <Input id="wh-edit-region" name="region" data-field="address.region" defaultValue={text("region")} className="min-h-11" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="wh-edit-postalCode">{t("postalCode")}</Label>
+              <Input id="wh-edit-postalCode" name="postalCode" data-field="address.postalCode" defaultValue={text("postalCode")} className="min-h-11 tabular-nums" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="wh-edit-countryCode">{t("country")}</Label>
+              <Input id="wh-edit-countryCode" name="countryCode" data-field="address.countryCode" defaultValue={text("countryCode")} maxLength={2} className="min-h-11 font-mono uppercase" />
+            </div>
             <Button type="submit" className="min-h-11 w-full">{t("saveWarehouse")}</Button>
           </fieldset>
-        </form>
+        </ErrorForm>
       </SheetContent>
     </Sheet>
   );
