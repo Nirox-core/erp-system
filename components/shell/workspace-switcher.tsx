@@ -45,11 +45,13 @@ export function WorkspaceSwitcher({
   logoUrl,
   options,
   collapsed,
+  onOpenChange,
 }: {
   current: WorkspaceOption;
   logoUrl: string | null;
   options: WorkspaceOption[];
   collapsed: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const t = useTranslations("shell");
   const tRoles = useTranslations("roles");
@@ -67,7 +69,7 @@ export function WorkspaceSwitcher({
   }
 
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
         className={cn(
           "flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",

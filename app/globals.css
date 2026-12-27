@@ -74,6 +74,8 @@
   /* Per-tenant accent: inline vars are set by the dashboard shell from a validated hex. */
   .tenant-theme {
     --tenant-accent: var(--tenant-accent-light, 222 47% 11%);
+    /* Help button sits under the pop-ups: 1rem inset + 2.75rem button + 0.75rem gap. */
+    --toast-offset: calc(4.5rem + env(safe-area-inset-bottom, 0px));
   }
   .dark .tenant-theme {
     --tenant-accent: var(--tenant-accent-dark, 213 94% 68%);
@@ -90,5 +92,15 @@
   body {
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "cv11", "ss01";
+  }
+}
+
+@layer utilities {
+  .scrollbar-none {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
   }
 }

@@ -593,7 +593,7 @@ export function PosScreen({
             <Label htmlFor="pos-supply">{t("placeOfSupply")}</Label>
             <Input id="pos-supply" data-field="placeOfSupply" value={placeOfSupply} onChange={(e) => setPlaceOfSupply(e.target.value)} readOnly={!canOverridePrice} className="min-h-11 font-mono uppercase" />
           </div>
-          <Button id="pos-checkout" type="submit" className="min-h-11 w-full" disabled={!session || sent.length === 0 || stale || scanning > 0 || (!preview && !refusal)}>{t("checkout")}</Button>
+          <Button id="pos-checkout" type="submit" className="relative z-[45] min-h-11 w-full" disabled={!session || sent.length === 0 || stale || scanning > 0 || (!preview && !refusal)}>{t("checkout")}</Button>
         </fieldset>
       </ErrorForm>
 

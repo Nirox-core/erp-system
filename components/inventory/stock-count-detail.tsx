@@ -340,7 +340,7 @@ export function StockCountDetail({ count, canApprove, timeZone }: { count: Stock
       {open ? <FoundItem isCounted={(hit, batch) => count.lines.some((l) => l.productId === hit.id && (l.batch === null || l.batch.id === batch?.batchId || (l.batch.batchNumber.toLowerCase() === batch?.batchNumber?.toLowerCase() && l.batch.expiryDate === batch.expiryDate)) && (l.countedQty !== null || edits[l.id] !== undefined))} onListed={(sku) => { setShow("all"); setFind(sku); router.refresh(); }} sessionId={count.id} warehouseId={count.warehouseId} disabled={pending} onSaved={() => { clearMessages(); router.refresh(); }} /> : null}
 
       {open ? (
-        <div data-form-actions className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 border-t bg-background px-1 py-3">
+        <div data-form-actions className="sticky bottom-0 z-[45] -mx-1 flex flex-wrap items-center justify-end gap-2 border-t bg-background px-1 py-3">
           {dirty > 0 ? <p role="status" className="mr-auto text-xs tabular-nums text-muted-foreground">{t("unsaved", { count: dirty })}</p> : null}
           <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={pending} onClick={() => setDialog("cancel")}>{t("cancelCount")}</Button>
           <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={pending || dirty === 0} onClick={save}>{pending ? tCommon("saving") : t("save")}</Button>

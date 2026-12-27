@@ -332,3 +332,6 @@
 - [Due: Launch] [From: Ops Step 5B] Favourites can be saved, set as default and deleted, but not renamed, overwritten or unshared on screen; `updateSavedSearchAction` already does it on the server.
 - [Due: Launch] [From: Ops Step 5B] Goods receiving for staff who may not see costs has no filters or favourites: its list function `app.po_receiving_list` takes only a search text.
 - [Due: Launch] [From: Ops Step 5B] "Select all" and the bulk actions of a grouped list work on the rows of the opened groups, not on every row of a group. Add "select the whole group" if people need it.
+- [Due: Launch] [From: Ops Step 6] Command palette Navigate still lists every page in one flat group; group those entries under the same 10 sidebar sections.
+- [Due: Launch] [From: Ops Step 6] Collapsed accordion section buttons mark `data-active` but do not set `aria-current`; expose the current section to assistive tech when its children are unmounted.
+- [Due: Launch] [From: Ops Step 6] Tablet rail rows stay 32px with the desktop compact rule; raise them to 44px on coarse pointers if warehouse taps miss.

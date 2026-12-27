@@ -1,12 +1,11 @@
-import { cookies } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { NextIntlClientProvider } from "next-intl";
-import { getTranslations } from "next-intl/server";
+import { getMessages, getTranslations } from "next-intl/server";
 
 import { FyPrefixBanner } from "@/components/invoices/fy-prefix-reminder";
-import { AppShell, SIDEBAR_COOKIE } from "@/components/shell/app-shell";
-import { NAV_ITEMS } from "@/components/shell/nav-config";
+import { AppShell } from "@/components/shell/app-shell";
+import { navSectionsFor } from "@/components/shell/nav-config";
 import { Alert } from "@/components/ui/alert";
 import { signInPath, workspaceEntryPath } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
@@ -28,12 +27,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
   if (!hasTenantSession(session)) redirect(await workspaceEntryPath(session, "/dashboard"));
 
   const alertsEnabled = can(session.role, "alerts.view");
-  const [shell, cookieStore, tRoles, tShell, alertPrefs] = await Promise.all([
+  const [shell, tRoles, tShell, alertPrefs, messages] = await Promise.all([
     getShellData({ countUnknownTax: true }),
-    cookies(),
     getTranslations("roles"),
     getTranslations("shell"),
     alertsEnabled ? getMyNotificationPreferences() : Promise.resolve(null),
+    getMessages(),
   ]);
   const logoUrl = await signBrandingUrl(session.tenantId, shell.tenant.logoPath);
 
@@ -49,13 +48,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
   }
 
   return (
-    <NextIntlClientProvider>
+    <NextIntlClientProvider messages={messages}>
     <AppShell
       // Keyed by workspace: no open form or drawer survives a change of workspace.
       key={session.tenantId}
       accentVars={accentStyle(shell.tenant.accentColor)}
-      navItems={NAV_ITEMS.filter((item) => can(session.role, item.permission))}
-      initialCollapsed={cookieStore.get(SIDEBAR_COOKIE)?.value === "collapsed"}
+      navSections={navSectionsFor(session.role)}
       workspace={{ tenantId: session.tenantId, tenantName: shell.tenant.name, role: session.role }}
       workspaces={session.memberships.map((m) => ({ tenantId: m.tenantId, tenantName: m.tenantName, role: m.role }))}
       logoUrl={logoUrl}

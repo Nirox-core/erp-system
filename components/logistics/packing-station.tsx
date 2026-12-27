@@ -476,7 +476,7 @@ function PackOrder({ initial, onAnother, onPacked }: { initial: OrderPackingDeta
       ) : null}
 
       {!order.blocked ? (
-        <div className={cn("space-y-1 border-t bg-background py-3", complete && "sticky bottom-0 z-10")}>
+        <div data-form-actions className={cn("space-y-1 border-t bg-background py-3", complete && "sticky bottom-0 z-[45]")}>
           <Button type="button" className="min-h-12 w-full cursor-pointer" disabled={pending || !complete || manualOpen} onClick={submit}>{pending ? t("completing") : t("complete")}</Button>
           {!complete ? <p className="text-center text-xs text-muted-foreground">{t("completeHint")}</p> : manualOpen ? <p className="text-center text-xs text-muted-foreground">{t("manualFirst")}</p> : null}
         </div>
