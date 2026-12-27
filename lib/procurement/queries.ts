@@ -109,6 +109,14 @@ export function listSuppliers(filters: z.input<typeof supplierFiltersSchema> = {
   return legacyPage(SUPPLIER_LIST, supplierFiltersSchema.parse(filters));
 }
 
+/** For the currency filter: the ones in use, whatever the page shows. */
+export async function listSupplierCurrencies(): Promise<string[]> {
+  return withOrdersRead("procurement.view", async (tx) => {
+    const rows = await tx.execute<{ currency: string }>(sql`select distinct s.currency::text as currency from public.suppliers s where s.deleted_at is null order by 1`);
+    return rows.map((r) => r.currency.trim());
+  });
+}
+
 export async function getSupplier(supplierId: string): Promise<SupplierDetail | null> {
   return withOrdersRead("procurement.view", async (tx) => {
     const rows = await tx.execute<SupplierRow>(sql`select ${SUPPLIER_COLUMNS} from public.suppliers s where s.id = ${supplierId}::uuid and s.deleted_at is null`);

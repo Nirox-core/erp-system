@@ -44,6 +44,7 @@ export type DealDto = {
   currency: string;
   leadId: string | null;
   leadTitle: string | null;
+  leadSource: string | null;
   b2bAccountId: string | null;
   b2bAccountName: string | null;
   assignedUserId: string | null;
@@ -52,6 +53,8 @@ export type DealDto = {
   notes: string | null;
   lostReason: string | null;
   closedAt: string | null;
+  /** The three newest. */
+  quoteNumbers: string[];
   updatedAt: string;
 };
 

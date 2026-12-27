@@ -242,13 +242,6 @@ export const rtoReceiveSchema = z
 
 // --- list filters (URL params) ------------------------------------------------------
 const page = { page: z.coerce.number().int().min(1).max(10_000).default(1).catch(1), pageSize: z.coerce.number().int().min(1).max(100).default(25).catch(25) };
-export const shipmentFiltersSchema = z.object({
-  ...page,
-  status: z.enum(SHIPMENT_STATUSES).optional().catch(undefined),
-  provider: z.string().regex(/^[a-z0-9_]{1,40}$/).optional().catch(undefined),
-  q: z.string().trim().max(80).optional().catch(undefined),
-  unmanifested: z.union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")]).optional().catch(undefined),
-});
 export const ndrFiltersSchema = z.object({
   ...page,
   status: z.enum(["open", "action_requested", "action_submitted", "resolved", "rto"]).optional().catch(undefined),

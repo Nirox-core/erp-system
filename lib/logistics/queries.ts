@@ -10,7 +10,7 @@ import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { fromDbAddress } from "@/lib/orders/dto";
 import { withOrdersRead } from "@/lib/orders/queries";
 import { flagIs, oneOf, oneOfIds, textKey } from "@/lib/search/compile";
-import { defineList, requestFromParams, searchRows } from "@/lib/search/engine";
+import { defineList } from "@/lib/search/engine";
 
 import { isLiveCourierEnabled } from "./credentials";
 import type {
@@ -30,7 +30,7 @@ import type {
 import type { PackingSlipInput } from "./label";
 import { canChangeShippingMode, orderShippingMode, type ShippingMode } from "./routing";
 import { ruleConditionsSchema } from "./rules";
-import { awbSchema, ndrFiltersSchema, pageSchema, shipmentFiltersSchema } from "./schemas";
+import { awbSchema, ndrFiltersSchema, pageSchema } from "./schemas";
 
 /**
  * Phase 6 reads. Every function runs in the caller's verified tenant transaction (withOrdersRead:
@@ -254,7 +254,6 @@ type ShipmentRow = {
   status: ShipmentListItem["status"];
   service_name: string | null;
   payment_mode: PaymentMode;
-  cod_amount: string;
   currency: string | null;
   box_count: number;
   billable_weight_kg: string | null;
@@ -273,7 +272,7 @@ type ShipmentRow = {
 };
 const SHIPMENT_COLUMNS = sql`
   s.id, s.order_id, coalesce(o.order_number, o.external_order_id) as order_number, s.awb, s.carrier, s.provider, s.route, s.sandbox, s.status,
-  s.service_name, s.payment_mode, s.cod_amount::text as cod_amount, s.currency, s.box_count, s.billable_weight_kg::text as billable_weight_kg,
+  s.service_name, s.payment_mode, s.currency, s.box_count, s.billable_weight_kg::text as billable_weight_kg,
   s.dest_city, s.dest_region, s.dest_postal_code, s.dest_country, s.estimated_delivery_at, s.pickup_at, s.manifest_id,
   s.label_storage_path is not null as has_label, s.cancel_requested_at, s.last_error_code, s.created_at, s.updated_at`;
 
@@ -290,7 +289,6 @@ function toShipmentItem(r: ShipmentRow): ShipmentListItem {
     status: r.status,
     serviceName: r.service_name,
     paymentMode: r.payment_mode,
-    codAmount: r.cod_amount,
     currency: r.currency,
     boxCount: r.box_count,
     billableWeightKg: r.billable_weight_kg,
@@ -348,10 +346,6 @@ export const SHIPMENT_LIST = defineList("shipments", "main", {
     tie: sql`s.id`,
   },
 });
-
-export function listShipments(input: unknown = {}): Promise<Paged<ShipmentListItem>> {
-  return searchRows(SHIPMENT_LIST, requestFromParams(SHIPMENT_LIST, shipmentFiltersSchema.parse(input ?? {})));
-}
 
 type NdrRow = {
   id: string;

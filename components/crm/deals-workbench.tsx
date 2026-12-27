@@ -1,33 +1,32 @@
 "use client";
 
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-  type ColumnDef,
-  type VisibilityState,
-} from "@tanstack/react-table";
+import type { ColumnDef } from "@tanstack/react-table";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useMemo, useState, useTransition } from "react";
+import { useCallback, useMemo, useState, useTransition } from "react";
 
 import { moveDealStageAction } from "@/app/(dashboard)/crm/actions";
 import { DealDrawer } from "@/components/crm/deal-drawer";
-import { Pager } from "@/components/crm/pager";
-import { useQueryPatch } from "@/components/crm/use-query-patch";
+import { ColumnsMenu, ListPager, ListTable, useListTable } from "@/components/search/list-table";
+import { useListSearch } from "@/components/search/use-list-search";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SearchPanel } from "@/components/ui/search-panel";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import type { ActivityDto, DealDto, QuoteListItem } from "@/lib/crm/dto";
 import { DEAL_STAGES } from "@/lib/crm/schemas";
-import { formatMoney } from "@/lib/format";
+import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
+import type { ListPage } from "@/lib/search/page";
+import { SHOW_ALL } from "@/lib/search/ui";
 import { cn } from "@/lib/utils";
+
+/** Column -> sort of the list. */
+const SORTS = { name: "name", value: "amount", close: "expectedCloseDate", updated: "updatedAt" };
+const HIDDEN_COLUMNS = ["close", "updated"];
+const dealRowId = (row: DealDto) => row.id;
 
 function stageLabel(t: ReturnType<typeof useTranslations<"crm">>, stage: string): string {
   switch (stage) {
@@ -64,15 +63,9 @@ function outlookLabel(t: ReturnType<typeof useTranslations<"crm">>, stage: strin
 }
 
 export function DealsWorkbench({
-  deals,
-  stages,
-  truncated,
-  view,
-  query,
-  assignee,
+  list,
+  pipeline,
   assignees,
-  sourceByLead,
-  quotesByDeal,
   openDeal,
   linkedQuotes,
   activities,
@@ -84,15 +77,10 @@ export function DealsWorkbench({
   openNew,
   historySlot,
 }: {
-  deals: DealDto[];
-  stages: { stage: string; count: number; totals: { currency: string; amount: string }[] }[];
-  truncated: boolean;
-  view: "board" | "table";
-  query: string;
-  assignee?: string;
+  list: ListPage<DealDto>;
+  /** The board; null while the table is shown. */
+  pipeline: { deals: DealDto[]; stages: { stage: string; count: number; totals: { currency: string; amount: string }[] }[]; truncated: boolean } | null;
   assignees: { userId: string; name: string }[];
-  sourceByLead: Record<string, string | null>;
-  quotesByDeal: Record<string, string[]>;
   openDeal: DealDto | null;
   linkedQuotes: QuoteListItem[];
   activities: ActivityDto[];
@@ -107,17 +95,14 @@ export function DealsWorkbench({
   const t = useTranslations("crm");
   const locale = useLocale();
   const router = useRouter();
-  const push = useQueryPatch("/crm/deals");
+  const search = useListSearch(list);
+  const { patch: push } = search;
+  const tSource = useTranslations("search.value.leadSource");
+  const options = useMemo(() => ({ assignee: assignees.map((p) => ({ value: p.userId, label: p.name })) }), [assignees]);
   const message = useActionMessage();
   const reportError = useActionErrorToast();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
-  const [page, setPage] = useState(1);
-  const pageSize = 25;
-  // Filtering can shrink the list under the current page.
-  const currentPage = Math.min(page, Math.max(1, Math.ceil(deals.length / pageSize)));
-  const pageRows = deals.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const [lostDealId, setLostDealId] = useState<string | null>(null);
 
   function move(deal: DealDto, stage: string) {
@@ -146,6 +131,8 @@ export function DealsWorkbench({
     });
   }
 
+  const sourceLabel = useCallback((source: string | null) => (source && tSource.has(source as "phone") ? tSource(source as "phone") : source), [tSource]);
+
   const columns = useMemo<ColumnDef<DealDto>[]>(
     () => [
       {
@@ -159,7 +146,7 @@ export function DealsWorkbench({
         ),
       },
       { id: "stage", header: t("colStage"), cell: ({ row }) => stageLabel(t, row.original.stage) },
-      { id: "source", header: t("colSource"), cell: ({ row }) => (row.original.leadId ? sourceByLead[row.original.leadId] || "—" : "—") },
+      { id: "source", header: t("colSource"), cell: ({ row }) => sourceLabel(row.original.leadSource) || "—" },
       {
         id: "value",
         header: t("colValue"),
@@ -178,22 +165,16 @@ export function DealsWorkbench({
       {
         id: "quotes",
         header: t("colQuotes"),
-        cell: ({ row }) => <span className="font-mono tabular-nums">{(quotesByDeal[row.original.id] ?? []).join(", ") || "—"}</span>,
+        cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.quoteNumbers.join(", ") || "—"}</span>,
       },
+      { id: "close", header: t("expectedClose"), cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.expectedCloseDate ?? undefined}>{formatDate(row.original.expectedCloseDate, locale, "UTC")}</time> },
+      { id: "updated", header: t("colUpdated"), cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.updatedAt}>{formatDateTime(row.original.updatedAt, locale, timeZone)}</time> },
     ],
-    [locale, push, quotesByDeal, sourceByLead, t]
+    [locale, push, sourceLabel, t, timeZone]
   );
 
-  const table = useReactTable({
-    data: pageRows,
-    columns,
-    state: { columnVisibility },
-    onColumnVisibilityChange: setColumnVisibility,
-    getCoreRowModel: getCoreRowModel(),
-    getRowId: (row) => row.id,
-  });
-
-  const stageMeta = new Map(stages.map((stage) => [stage.stage, stage]));
+  const table = useListTable({ list, search, options, columns, rowId: dealRowId, sorts: SORTS, hidden: HIDDEN_COLUMNS });
+  const stageMeta = new Map(pipeline?.stages.map((stage) => [stage.stage, stage]));
 
   return (
     <div className="space-y-4">
@@ -203,10 +184,11 @@ export function DealsWorkbench({
           <p className="text-sm text-muted-foreground">{t("dealsSubtitle")}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant={view === "board" ? "default" : "outline"} className="min-h-11 cursor-pointer" aria-pressed={view === "board"} onClick={() => push({ view: undefined })}>
+          {/* SHOW_ALL: without it a default favourite that only groups would lead straight back to the table. */}
+          <Button type="button" variant={pipeline ? "default" : "outline"} className="min-h-11 cursor-pointer" aria-pressed={!!pipeline} onClick={() => push({ view: undefined, groupBy: undefined, [SHOW_ALL]: "1" })}>
             {t("viewBoard")}
           </Button>
-          <Button type="button" variant={view === "table" ? "default" : "outline"} className="min-h-11 cursor-pointer" aria-pressed={view === "table"} onClick={() => push({ view: "table" })}>
+          <Button type="button" variant={!pipeline ? "default" : "outline"} className="min-h-11 cursor-pointer" aria-pressed={!pipeline} onClick={() => push({ view: "table" })}>
             {t("viewTable")}
           </Button>
           {canManage ? (
@@ -217,62 +199,15 @@ export function DealsWorkbench({
         </div>
       </div>
       {error ? <Alert variant="destructive">{error}</Alert> : null}
-      {truncated ? <p className="text-sm text-muted-foreground">{t("truncatedDeals")}</p> : null}
-      <form
-        className="flex flex-wrap items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const fd = new FormData(event.currentTarget);
-          push({ q: String(fd.get("q") ?? ""), assignee: String(fd.get("assignee") ?? "") });
-        }}
-      >
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <Label htmlFor="deal-q">{t("search")}</Label>
-          <Input id="deal-q" name="q" defaultValue={query} className="min-h-11" />
-        </div>
-        {assignees.length > 0 ? (
-          <div className="space-y-1.5">
-            <Label htmlFor="deal-assignee">{t("assignee")}</Label>
-            <NativeSelect id="deal-assignee" name="assignee" className="min-h-11" defaultValue={assignee ?? ""}>
-              <option value="">{t("assigneeAll")}</option>
-              {assignees.map((person) => (
-                <option key={person.userId} value={person.userId}>
-                  {person.name}
-                </option>
-              ))}
-            </NativeSelect>
-          </div>
-        ) : null}
-        <Button type="submit" className="min-h-11 cursor-pointer">
-          {t("search")}
-        </Button>
-        {view === "table" ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" className="min-h-11 cursor-pointer">
-                {t("columns")}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              {table
-                .getAllColumns()
-                .filter((column) => column.getCanHide())
-                .map((column) => (
-                  <DropdownMenuItem key={column.id} onSelect={(event) => { event.preventDefault(); column.toggleVisibility(); }}>
-                    {String(column.columnDef.header)}
-                  </DropdownMenuItem>
-                ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-      </form>
+      {pipeline?.truncated ? <p className="text-sm text-muted-foreground">{t("truncatedDeals")}</p> : null}
+      <SearchPanel search={search} options={options} label={t("search")} />
 
-      {view === "board" ? (
+      {pipeline ? (
         // relative: keeps the cards' screen-reader labels inside this scroller instead of widening the page.
         <div className="relative flex gap-3 overflow-x-auto pb-2">
           {DEAL_STAGES.map((stage) => {
             const meta = stageMeta.get(stage);
-            const cards = deals.filter((deal) => deal.stage === stage);
+            const cards = pipeline.deals.filter((deal) => deal.stage === stage);
             return (
               <section key={stage} className="w-72 shrink-0 rounded-md border bg-muted/40 p-2" aria-label={stageLabel(t, stage)}>
                 <header className="mb-2 space-y-1 px-1">
@@ -293,9 +228,9 @@ export function DealsWorkbench({
                         {t("colOutlook")}: {outlookLabel(t, deal.stage)}
                       </p>
                       <p className="text-xs text-muted-foreground">{deal.assigneeName ?? t("unassigned")}</p>
-                      {deal.leadId && sourceByLead[deal.leadId] ? <p className="text-xs text-muted-foreground">{sourceByLead[deal.leadId]}</p> : null}
-                      {(quotesByDeal[deal.id] ?? []).length > 0 ? (
-                        <p className="font-mono text-xs tabular-nums">{quotesByDeal[deal.id]?.join(", ")}</p>
+                      {deal.leadSource ? <p className="text-xs text-muted-foreground">{sourceLabel(deal.leadSource)}</p> : null}
+                      {deal.quoteNumbers.length > 0 ? (
+                        <p className="font-mono text-xs tabular-nums">{deal.quoteNumbers.join(", ")}</p>
                       ) : null}
                       {canManage ? (
                         <div className="mt-2 space-y-1.5">
@@ -320,49 +255,9 @@ export function DealsWorkbench({
         </div>
       ) : (
         <>
-          <div className="overflow-x-auto rounded-md border">
-            <Table>
-              <TableHeader>
-                {table.getHeaderGroups().map((group) => (
-                  <TableRow key={group.id}>
-                    {group.headers.map((header) => (
-                      <TableHead key={header.id}>{flexRender(header.column.columnDef.header, header.getContext())}</TableHead>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableHeader>
-              <TableBody>
-                {pageRows.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={columns.length} className="h-24 text-center text-muted-foreground">
-                      {t("noDeals")}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  table.getRowModel().rows.map((row) => (
-                    <TableRow key={row.id}>
-                      {row.getVisibleCells().map((cell) => (
-                        <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
-                      ))}
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-          <Pager
-            page={currentPage}
-            pageSize={pageSize}
-            total={deals.length}
-            previous={t("previous")}
-            next={t("next")}
-            summary={t("resultCount", {
-              from: deals.length === 0 ? 0 : (page - 1) * pageSize + 1,
-              to: Math.min(page * pageSize, deals.length),
-              total: deals.length,
-            })}
-            onPage={setPage}
-          />
+          <ColumnsMenu table={table.table} />
+          <ListTable state={table} empty={t("noDeals")} />
+          <ListPager list={list} search={search} />
         </>
       )}
 

@@ -1,17 +1,16 @@
 import { forbidden } from "next/navigation";
 import { getTranslations } from "next-intl/server";
-import { ZodError } from "zod";
 
 import { ExpiringStockPanel } from "@/components/inventory/expiring-stock-panel";
 import { StockWorkbench } from "@/components/inventory/stock-workbench";
+import { ListRefused } from "@/components/search/list-refused";
 import { Alert } from "@/components/ui/alert";
-import type { ProductDTO } from "@/lib/catalog/dto";
-import { CatalogForbiddenError, listBins, listProducts, listStockLevels, listTransfers, listWarehouses } from "@/lib/catalog/queries";
-import { stockLevelFiltersSchema } from "@/lib/catalog/schemas";
+import { CatalogForbiddenError, INVENTORY_LIST, listBins, listCatalogFacets, listProducts, listTransfers, listWarehouses } from "@/lib/catalog/queries";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import { listExpiringBatches } from "@/lib/inventory/queries";
 import { expiringBatchFiltersSchema } from "@/lib/inventory/schemas";
+import { loadList, openDefault } from "@/lib/search/page";
 import { getBillingOverview } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
@@ -47,31 +46,17 @@ export default async function InventoryPage({ searchParams }: PageProps) {
     );
   }
 
-  let filters;
-  let list;
-  let virtualCombos: ProductDTO[] = [];
-  try {
-    filters = stockLevelFiltersSchema.parse({
-      q: pickOne(raw.q),
-      warehouseId: pickOne(raw.warehouseId),
-      lowStockOnly: pickOne(raw.lowStockOnly),
-      page: pickOne(raw.page),
-      pageSize: pickOne(raw.pageSize),
-    });
-    const [stockList, comboList] = await Promise.all([
-      listStockLevels(filters),
-      // No swallow: forbidden / DB errors reach the catch below (same handling as the stock list).
-      listProducts({ kind: "bundle", sort: "updatedAt", dir: "desc", page: 1, pageSize: 25 }),
-    ]);
-    list = stockList;
-    virtualCombos = comboList.rows;
-  } catch (err) {
+  await openDefault("inventory", "main", raw, "/inventory");
+  const [{ list, refused }, { rows: virtualCombos }, facets] = await Promise.all([
+    loadList(INVENTORY_LIST, raw, { role: session.role, defaultPageSize: 50, maxPageSize: 200 }),
+    // No swallow: forbidden and database errors are handled like those of the stock list.
+    listProducts({ kind: "bundle", sort: "updatedAt", dir: "desc", page: 1, pageSize: 25 }),
+    listCatalogFacets(),
+  ]).catch((err: unknown) => {
     if (err instanceof CatalogForbiddenError) forbidden();
-    if (err instanceof ZodError) {
-      return <Alert variant="destructive">{t("invalidFilters")}</Alert>;
-    }
     throw err;
-  }
+  });
+  if (refused) return <ListRefused reason={refused} href="/inventory" />;
 
   const warehouses = await listWarehouses();
   const binsEntries = await Promise.all(
@@ -101,7 +86,7 @@ export default async function InventoryPage({ searchParams }: PageProps) {
       list={list}
       virtualCombos={virtualCombos}
       warehouses={warehouses}
-      filters={filters}
+      facets={facets}
       canAdjust={can(session.role, "inventory.adjust")}
       canManageLocations={can(session.role, "locations.manage")}
       canReorder={can(session.role, "inventory.settings")}

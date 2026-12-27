@@ -118,7 +118,7 @@
 - [Due: Launch] [From: Phase 5B Part 1] The `price_lists` feature flag is enforced but no plan sets it (missing = enabled); wire it to plan entitlements.
 - [Due: Launch] [From: Phase 5B Part 1] Audit rows for failed logins and denied access written before 5B Part 1 hold their JSON as an encoded string; readers of old rows must accept both forms (rows are immutable).
 - [Due: Launch] [From: Phase 5B] KNOWN BOUNDARY: conversion lock ordering (B2B credit, number series, stock) has no two-session deadlock test.
-- [Due: Launch] [From: Phase 5B] CRM, deals, price list and quote tables need header sorting, row selection and bulk actions.
+- [Due: Launch] [From: Phase 5B] The price list table needs header sorting; CRM, deals, price list and quote tables need row selection and bulk actions.
 - [Due: Launch] [From: Phase 5B] Audit staff quote PDF downloads.
 - [Due: Launch] [From: Phase 5B] Quote builder: search leads beyond the first 100, merge a re-scanned SKU into its line, and do not offer reserve-on-accept without a location.
 - [Due: Launch] [From: Phase 5B] CRM / portal polish: translated order status and deal stage in Customer 360, checkbox state in column menus, per-line discount / HSN and place of supply on the public page, `aria-pressed` on the accept / request toggles.
@@ -326,6 +326,9 @@
 - [Due: Launch] [From: Ops Step 5A] CRM and reconciliation keep several tables under one favourites key, so leads, customers and deals share one default and one limit of 50.
 - [Due: Launch] [From: Ops Step 5A] Favourites store fixed dates. Add relative ones (this month, last 7 days) if people ask for them.
 - [Due: Launch] [From: Ops Step 5A] A register filtered on the invoice list holds a marketplace invoice beside the ERP invoice of the same order, as the list does; the unfiltered register leaves the marketplace one out. Confirm this with the accountant.
-- [Due: Ops Step 5B] [From: Ops Step 5A] Pages still read one value per filter. Pass the raw parameters to the list functions, or load rows and groups through `app/(dashboard)/search/actions.ts`, and send the same parameters to the CSV links.
-- [Due: Ops Step 5B] [From: Ops Step 5A] The CRM customers page merges leads and accounts in memory. Use `crm/customers` and `crm/leads` of the search engine there.
 - [Due: Ops Step 3] [From: Ops Step 5A] `labelStatus` is declared in `lib/search/registry.ts` but inactive: fill in its values, remove `inactive` and add its SQL to `ORDER_LIST`.
+- [Due: Launch] [From: Ops Step 5B] The walk-in and direct tab of CRM is still built in memory from the latest 100 orders and has only a search box and a kind. Give those buyers a list in the search engine if people work from it.
+- [Due: Launch] [From: Ops Step 5B] The ungrouped stock ledger keeps its keyset pages (newest first, "Back to the start"), so it shows no total and no page numbers.
+- [Due: Launch] [From: Ops Step 5B] Favourites can be saved, set as default and deleted, but not renamed, overwritten or unshared on screen; `updateSavedSearchAction` already does it on the server.
+- [Due: Launch] [From: Ops Step 5B] Goods receiving for staff who may not see costs has no filters or favourites: its list function `app.po_receiving_list` takes only a search text.
+- [Due: Launch] [From: Ops Step 5B] "Select all" and the bulk actions of a grouped list work on the rows of the opened groups, not on every row of a group. Add "select the whole group" if people need it.

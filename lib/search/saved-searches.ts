@@ -96,6 +96,19 @@ export async function listSavedSearchesIn(tx: DbTx, listKey: ListKey, role: Memb
   return rows.map((r) => toSavedSearch(r, role)).filter((s) => can(role, listPermission(listKey, s.view)));
 }
 
+/** What the user opens this list with; null = nothing, or a favourite the role or the list no longer allows. */
+export async function defaultSearch(listKey: ListKey, view: string): Promise<SearchState | null> {
+  return withTenant(async (tx) => {
+    const rows = await tx.execute<SavedSearchRow & { role: string | null }>(sql`
+      select ${SAVED_SEARCH_COLUMNS}, null::text as owner_name, app.current_role() as role from public.saved_searches s
+      where s.tenant_id = app.current_tenant_id() and s.owner_user_id = app.current_app_user_id() and s.list_key = ${listKey} and s.is_default`);
+    const row = rows[0];
+    if (!row || !isMembershipRole(row.role)) return null;
+    const saved = toSavedSearch(row, row.role);
+    return saved.view === view ? saved.search : null;
+  });
+}
+
 export async function listSavedSearches(listKey: ListKey): Promise<SavedSearch[]> {
   return withTenant(async (tx) => {
     const rows = await tx.execute<{ role: string | null }>(sql`select app.current_role() as role`);

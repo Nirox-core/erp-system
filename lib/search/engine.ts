@@ -184,7 +184,7 @@ export function searchGroups(source: ListSource<never, unknown>, input: SearchRe
   return source.read((tx, role) => searchGroupsIn(tx, source, input, role));
 }
 
-/** For the action log: which filters an export used, without the values of free text. */
+/** For the action log: the search text and filters an export used, and which rules, without the values typed into them. */
 export function searchForAudit(state: SearchState): Record<string, unknown> {
   return {
     q: state.q ?? "",

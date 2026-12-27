@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import postgres from "postgres";
 
-import { expect, screenCheck, signIn, test } from "./fixtures";
+import { closeSearchPanel, expect, pickFilter, screenCheck, signIn, test } from "./fixtures";
 
 const TENANT_ONE = "b0000000-0000-4000-8000-000000000001";
 const RUN = Date.now().toString(36).toUpperCase();
@@ -135,9 +135,9 @@ test.describe("tax on orders, quotations and POS", () => {
 
     const openList = async () => {
       await page.goto(`/orders?q=${encodeURIComponent(`Old ${tag}`)}`);
-      await page.getByLabel("Tax", { exact: true }).selectOption({ label: "Check tax" });
-      await page.getByRole("button", { name: "Apply filters" }).click();
+      await pickFilter(page, "Tax", "Check tax");
       await expect(page).toHaveURL(/tax=check/);
+      await closeSearchPanel(page);
     };
     await openList();
     await expect(page.getByText("1–1 of 1")).toBeVisible();

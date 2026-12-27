@@ -7,8 +7,9 @@ import type { DbTx } from "@/lib/db";
 import { toIso, type DbTimestamp } from "@/lib/db/timestamps";
 import { fromDbAddress, fromRegisteredAddress } from "@/lib/orders/dto";
 import { withOrdersRead } from "@/lib/orders/queries";
-import { flagIs, oneOf, oneOfIds, oneOfTexts, textKey } from "@/lib/search/compile";
-import { defineList, requestFromParams, searchRows } from "@/lib/search/engine";
+import { anyOf, flagIs, oneOf, oneOfIds, oneOfTexts, textKey } from "@/lib/search/compile";
+import { defineList, requestFromParams, searchCondition, searchRows } from "@/lib/search/engine";
+import type { SearchInput } from "@/lib/search/state";
 import type { MembershipRole } from "@/types";
 
 import {
@@ -39,7 +40,6 @@ import { DEAL_STAGES } from "./schemas";
  */
 const iso = (v: DbTimestamp | null): string | null => (v === null ? null : toIso(v));
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const like = (q: string) => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
 export type Paged<T> = { rows: T[]; total: number; page: number; pageSize: number };
 
 // ---------------------------------------------------------------------------
@@ -96,6 +96,7 @@ export const LEAD_LIST = defineList("crm", "leads", {
     filters: {
       status: oneOf(sql`l.status`),
       source: oneOfTexts(sql`l.source`),
+      tag: (values) => anyOf(values.map((v) => (v === "vip" ? sql`lower(btrim(l.source)) = 'vip'` : sql`l.updated_at < now() - interval '45 days'`))),
       assignee: oneOfIds(sql`l.assigned_user_id`),
       createdDate: { at: sql`l.created_at` },
     },
@@ -156,6 +157,8 @@ type DealRow = {
   currency: string;
   lead_id: string | null;
   lead_title: string | null;
+  lead_source: string | null;
+  quote_numbers: string[];
   b2b_account_id: string | null;
   account_name: string | null;
   assigned_user_id: string | null;
@@ -172,7 +175,9 @@ const DEAL_FROM = sql`
   left join public.crm_leads l on l.id = d.lead_id
   left join public.b2b_accounts a on a.id = d.b2b_account_id`;
 const DEAL_SELECT = sql`
-  select d.id, d.name, d.stage, d.amount::text as amount, d.currency::text as currency, d.lead_id, l.title as lead_title,
+  select d.id, d.name, d.stage, d.amount::text as amount, d.currency::text as currency, d.lead_id, l.title as lead_title, l.source as lead_source,
+    array(select q.quote_number from public.quotations q where q.tenant_id = d.tenant_id and q.deal_id = d.id and q.deleted_at is null
+      order by q.created_at desc, q.id limit 3) as quote_numbers,
     d.b2b_account_id, a.name as account_name, d.assigned_user_id, u.full_name as assignee,
     d.expected_close_date::text as expected_close_date, d.notes, d.lost_reason, d.closed_at, d.updated_at
   from ${DEAL_FROM}
@@ -233,6 +238,8 @@ function toDeal(r: DealRow): DealDto {
     currency: r.currency.trim(),
     leadId: r.lead_id,
     leadTitle: r.lead_title,
+    leadSource: r.lead_source,
+    quoteNumbers: r.quote_numbers,
     b2bAccountId: r.b2b_account_id,
     b2bAccountName: r.account_name,
     assignedUserId: r.assigned_user_id,
@@ -257,21 +264,19 @@ export async function listDealActivities(dealId: string): Promise<ActivityDto[]>
 
 export const PIPELINE_LIMIT = 500;
 
-/** Kanban source: open deals plus deals closed in the last 30 days, with count / value per stage. */
-export async function getDealPipeline(f: { q?: string; assignedUserId?: string } = {}): Promise<{
+/** Kanban source: open deals plus deals closed in the last 30 days, with count / value per stage. Takes the search of the deals list. */
+export async function getDealPipeline(search: SearchInput = {}): Promise<{
   deals: DealDto[];
   stages: { stage: string; count: number; totals: { currency: string; amount: string }[] }[];
   truncated: boolean;
 }> {
-  return withOrdersRead("crm.view", async (tx) => {
-    const conds: SQL[] = [sql`(d.closed_at is null or d.closed_at > now() - interval '30 days')`];
-    if (f.assignedUserId && UUID.test(f.assignedUserId)) conds.push(sql`d.assigned_user_id = ${f.assignedUserId}::uuid`);
-    const q = f.q?.trim();
-    if (q) conds.push(sql`d.name ilike ${like(q)}`);
+  return DEAL_LIST.read(async (tx, role) => {
+    const { where } = await searchCondition(tx, DEAL_LIST, search, role);
+    const conds: SQL[] = [where, sql`(d.closed_at is null or d.closed_at > now() - interval '30 days')`];
     const deals = await queryDeals(tx, conds, PIPELINE_LIMIT + 1);
     const sums = await tx.execute<{ stage: string; currency: string; n: number; amount: string }>(sql`
       select d.stage, d.currency::text as currency, count(*)::int as n, coalesce(sum(d.amount), 0)::text as amount
-      from public.crm_deals d where ${sql.join([sql`d.deleted_at is null`, ...conds], sql` and `)} group by 1, 2 order by 2
+      from ${DEAL_FROM} where ${sql.join([sql`d.deleted_at is null`, ...conds], sql` and `)} group by 1, 2 order by 2
     `);
     return {
       deals: deals.slice(0, PIPELINE_LIMIT),

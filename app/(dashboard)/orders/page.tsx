@@ -6,6 +6,7 @@ import { z } from "zod";
 import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
 import type { OrderRefunds } from "@/components/orders/order-detail-drawer";
 import { OrdersWorkbench } from "@/components/orders/orders-workbench";
+import { ListRefused } from "@/components/search/list-refused";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { requirePagePermission } from "@/lib/auth/guards";
@@ -15,10 +16,10 @@ import { listOrderBatchAllocations } from "@/lib/inventory/queries";
 import { MarketplaceForbiddenError, listChannelConnections } from "@/lib/marketplace/queries";
 import { listManualStores } from "@/lib/marketplace/store-queries";
 import { listB2bAccounts } from "@/lib/orders/queries";
-import { OrdersForbiddenError, getInvoice, getOrder, listCashRefundRegisters, listOrderEwayBills, listOrders, listStoreSales } from "@/lib/orders/queries";
+import { OrdersForbiddenError, getInvoice, getOrder, listCashRefundRegisters, listOrderEwayBills, listStoreSales, ORDER_LIST } from "@/lib/orders/queries";
 import type { OrderDetail } from "@/lib/orders/dto";
-import { orderListFiltersSchema } from "@/lib/orders/schemas";
 import { listInvoiceRefunds } from "@/lib/returns/queries";
+import { loadList, openDefault } from "@/lib/search/page";
 import { getTransportSettings } from "@/lib/tax/queries";
 import { getShellData } from "@/lib/tenant/queries";
 
@@ -49,30 +50,12 @@ export default async function OrdersPage({
   }
   const orderId = requestedId;
 
-  let filters;
-  try {
-    filters = orderListFiltersSchema.parse({
-      status: optional(raw.status),
-      channel: optional(raw.channel),
-      store: optional(raw.store),
-      paymentType: optional(raw.paymentType),
-      sla: optional(raw.sla),
-      tax: optional(raw.tax),
-      q: optional(raw.q),
-      page: optional(raw.page),
-      pageSize: optional(raw.pageSize),
-    });
-  } catch {
-    return <Alert variant="destructive">{t("invalidFilters")}</Alert>;
-  }
-
-  let list;
-  try {
-    list = await listOrders(filters);
-  } catch (err) {
+  await openDefault("orders", "main", raw, "/orders");
+  const { list, refused } = await loadList(ORDER_LIST, raw, { role: session.role }).catch((err: unknown) => {
     if (err instanceof OrdersForbiddenError) forbidden();
     throw err;
-  }
+  });
+  if (refused) return <ListRefused reason={refused} href="/orders" />;
 
   const canManage = can(session.role, "orders.manage");
   const canLogisticsView = can(session.role, "logistics.view");
@@ -121,9 +104,7 @@ export default async function OrdersPage({
   return (
     <div className="mx-auto w-full max-w-7xl">
       <OrdersWorkbench
-        rows={list.rows}
-        total={list.total}
-        filters={filters}
+        list={list}
         nowMs={Date.now()}
         canManage={canManage}
         canFulfil={can(session.role, "orders.fulfil")}

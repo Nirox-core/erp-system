@@ -48,8 +48,8 @@ export function SettlementDrawer({
   function showLines(linePage: number, onlyFlagged: boolean) {
     const next = new URLSearchParams(searchParams.toString());
     next.set("linePage", String(linePage));
-    if (onlyFlagged) next.set("flagged", "1");
-    else next.delete("flagged");
+    if (onlyFlagged) next.set("flaggedLines", "1");
+    else next.delete("flaggedLines");
     router.push(`/reconciliation/settlements?${next.toString()}`, { scroll: false });
   }
 

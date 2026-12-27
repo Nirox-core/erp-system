@@ -137,7 +137,6 @@ test.describe("operations flow (tenant admin)", () => {
 
     await page.goto("/orders");
     await page.getByLabel("Search order number, external id, or customer").fill(`Buyer ${tag}`);
-    await page.getByRole("button", { name: "Apply filters" }).click();
     await expect(page.getByText("1–1 of 1")).toBeVisible();
     await screenCheck(page);
   });

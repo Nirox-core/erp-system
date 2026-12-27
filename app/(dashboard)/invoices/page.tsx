@@ -4,6 +4,7 @@ import { Suspense } from "react";
 
 import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
 import { InvoicesWorkbench } from "@/components/invoices/invoices-workbench";
+import { ListRefused } from "@/components/search/list-refused";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { requirePagePermission } from "@/lib/auth/guards";
@@ -14,13 +15,15 @@ import { MarketplaceForbiddenError, listChannelConnections } from "@/lib/marketp
 import {
   getInvoice,
   listCashRefundRegisters,
+  INVOICE_LIST,
+  listB2bAccounts,
   listCreditNoteRegister,
   listDocumentSeries,
   listExchangeRates,
-  listInvoices,
   OrdersForbiddenError,
 } from "@/lib/orders/queries";
 import { listInvoiceRefunds } from "@/lib/returns/queries";
+import { loadList, openDefault } from "@/lib/search/page";
 import { getBusinessProfile, getShellData } from "@/lib/tenant/queries";
 import { z } from "zod";
 
@@ -36,30 +39,16 @@ export default async function InvoicesPage({
   const session = await requirePagePermission("invoices.view", "/invoices");
   const t = await getTranslations("invoices");
   const raw = await searchParams;
-  const page = Number(one(raw.page) ?? "1");
-  const pageSize = Number(one(raw.pageSize) ?? "25");
-  const filters = {
-    q: one(raw.q),
-    status: one(raw.status),
-    source: one(raw.source) === "marketplace" || one(raw.source) === "erp" ? (one(raw.source) as "erp" | "marketplace") : undefined,
-    from: one(raw.from),
-    to: one(raw.to),
-    overdue: one(raw.overdue) === "1",
-    page: Number.isFinite(page) && page > 0 ? page : 1,
-    pageSize: Number.isFinite(pageSize) ? Math.min(Math.max(pageSize, 1), 100) : 25,
-  };
-
-  let list;
-  let credits;
-  try {
-    [list, credits] = await Promise.all([
-      listInvoices(filters),
-      listCreditNoteRegister({ q: filters.q, page: Number(one(raw.cnPage) ?? "1") || 1, pageSize: 25 }),
-    ]);
-  } catch (err) {
+  await openDefault("invoices", "main", raw, "/invoices");
+  const [{ list, refused }, credits] = await Promise.all([
+    // This list never refused a value it did not know.
+    loadList(INVOICE_LIST, raw, { role: session.role, lenient: true }),
+    listCreditNoteRegister({ q: one(raw.q)?.slice(0, 200), page: Number(one(raw.cnPage) ?? "1") || 1, pageSize: 25 }),
+  ]).catch((err: unknown) => {
     if (err instanceof OrdersForbiddenError) forbidden();
     throw err;
-  }
+  });
+  if (refused) return <ListRefused reason={refused} href="/invoices" />;
 
   const invoiceId = one(raw.invoiceId);
   if (invoiceId && !z.guid().safeParse(invoiceId).success) {
@@ -71,7 +60,7 @@ export default async function InvoicesPage({
   const canManage = can(session.role, "invoices.manage");
   const canRemind = can(session.role, "invoices.remind");
   const remindQ = one(raw.remindQ)?.slice(0, 120) ?? "";
-  const [series, rates, connections, shell, refundRegisters, refunds, profile, reminders] = await Promise.all([
+  const [series, rates, connections, shell, refundRegisters, refunds, profile, reminders, accounts] = await Promise.all([
     canManage
       ? listDocumentSeries().catch((err: unknown) => {
           if (err instanceof OrdersForbiddenError) return [];
@@ -93,6 +82,7 @@ export default async function InvoicesPage({
     invoice ? listInvoiceRefunds(invoice.id) : Promise.resolve([]),
     invoice && can(session.role, "settings.view") ? getBusinessProfile() : null,
     canRemind && one(raw.reminders) === "1" ? listOverdueInvoicesForReminder({ q: remindQ || undefined, page: one(raw.remindPage) }) : null,
+    can(session.role, "b2b.view") ? listB2bAccounts() : [],
   ]);
   const upiFound = invoice && profile ? upiQrState(invoice, { upiId: profile.upiId, payeeName: profile.upiPayeeName }) : null;
   // Business Profile offers the UPI fields to these workspaces only, so nobody else is sent there.
@@ -101,10 +91,9 @@ export default async function InvoicesPage({
   return (
     <div className="mx-auto w-full max-w-7xl">
       <InvoicesWorkbench
-        rows={list.rows}
-        total={list.total}
+        list={list}
+        accounts={accounts.map((a) => ({ id: a.id, name: a.name }))}
         credits={{ rows: credits.rows, total: credits.total, page: credits.page }}
-        filters={filters}
         today={new Date().toISOString().slice(0, 10)}
         invoice={invoice}
         refundRegisters={refundRegisters}

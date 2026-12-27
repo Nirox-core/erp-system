@@ -57,6 +57,10 @@ function withInactive(tags: DirectoryTag[], iso: string, nowMs: number): Directo
   return inactive(iso, nowMs) ? [...tags, "inactive_45"] : tags;
 }
 
+export const leadTags = (lead: LeadDto, nowMs: number): DirectoryTag[] =>
+  withInactive((lead.source ?? "").trim().toLowerCase() === "vip" ? ["vip"] : [], lead.updatedAt, nowMs);
+export const accountTags = (account: B2bAccountDto, nowMs: number): DirectoryTag[] => withInactive(tierTags(account.wholesaleTier), account.updatedAt, nowMs);
+
 /**
  * Merges the Part 1 list APIs into one directory. Walk-in and direct rows come from recent
  * orders and are omitted when the same name is already a lead or wholesale account.
@@ -79,7 +83,6 @@ export function buildDirectory(input: {
     known.add(lead.title.trim().toLowerCase());
     if (lead.companyName) known.add(lead.companyName.trim().toLowerCase());
     if (input.assignee && lead.assignedUserId !== input.assignee) continue;
-    const tags: DirectoryTag[] = (lead.source ?? "").trim().toLowerCase() === "vip" ? ["vip"] : [];
     rows.push({
       id: `lead:${lead.id}`,
       kind: "lead",
@@ -90,7 +93,7 @@ export function buildDirectory(input: {
       status: lead.status,
       assigneeName: lead.assigneeName,
       assignedUserId: lead.assignedUserId,
-      tags: withInactive(tags, lead.updatedAt, input.nowMs),
+      tags: leadTags(lead, input.nowMs),
       updatedAt: lead.updatedAt,
       latestTotal: null,
       latestCurrency: null,
@@ -112,7 +115,7 @@ export function buildDirectory(input: {
       status: account.creditHold ? "credit_hold" : null,
       assigneeName: account.assignedUserId ? (input.assigneeNames[account.assignedUserId] ?? null) : null,
       assignedUserId: account.assignedUserId,
-      tags: withInactive(tierTags(account.wholesaleTier), account.updatedAt, input.nowMs),
+      tags: accountTags(account, input.nowMs),
       updatedAt: account.updatedAt,
       latestTotal: null,
       latestCurrency: null,

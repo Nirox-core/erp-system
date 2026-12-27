@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import postgres from "postgres";
 
-import { expect, expectNoHorizontalOverflow, expectSaved, screenCheck, signIn, test, waitForNetworkQuiet } from "./fixtures";
+import { chip, closeSearchPanel, expect, expectNoHorizontalOverflow, expectSaved, openSearchPanel, pickFilter, screenCheck, signIn, test, waitForNetworkQuiet } from "./fixtures";
 
 /**
  * Step 2B: Items and Products in the catalog, associated items and services, the cost breakdown, default extra costs, and the
@@ -295,13 +295,13 @@ test("the section and its filters survive reload, Back and closing the drawer", 
   await signIn(page, "admin", `/catalog?q=${tag}`);
   await expect(tabs(page).getByRole("link", { name: /^Items 3$/ })).toHaveAttribute("aria-current", "page");
   await expect(tabs(page).getByRole("link", { name: /^Products 2$/ })).toBeVisible();
-  await page.getByLabel("Item type").selectOption("service");
-  await page.getByRole("button", { name: "Apply" }).click();
+  await pickFilter(page, "Item type", "Service");
   await expect(page).toHaveURL(/itemKind=service/);
+  await closeSearchPanel(page);
   await expect(rowOf(page, service)).toContainText("Not counted");
   await expect(rowOf(page, soap)).toHaveCount(0);
   await page.reload();
-  await expect(page.getByLabel("Item type")).toHaveValue("service");
+  await expect(chip(page, "Item type: Service")).toBeVisible();
   await expect(rowOf(page, service)).toBeVisible();
   await page.getByRole("button", { name: service, exact: true }).click();
   await expect(page).toHaveURL(/productId=/);
@@ -309,17 +309,19 @@ test("the section and its filters survive reload, Back and closing the drawer", 
   await expect(page).toHaveURL(/section=items.*|itemKind=service/);
   await expect(page).not.toHaveURL(/productId=/);
   await tabs(page).getByRole("link", { name: /^Products/ }).click();
-  await expect(page.getByLabel("Item type")).toHaveCount(0);
+  await expect(chip(page, "Item type: Service")).toHaveCount(0);
   await expect(rowOf(page, set)).toBeVisible();
-  await expect(page.locator("#cat-q")).toHaveValue(tag);
+  await expect(page.getByRole("search").getByRole("textbox")).toHaveValue(tag);
+  await expect((await openSearchPanel(page)).getByRole("button", { name: /^Item type/ })).toHaveCount(0);
+  await closeSearchPanel(page);
   await page.goBack();
   await expect(rowOf(page, service)).toBeVisible();
-  await expect(page.getByLabel("Item type")).toHaveValue("service");
+  await expect(chip(page, "Item type: Service")).toBeVisible();
   await page.goBack();
   await page.goBack();
   await page.goBack();
   await expect(rowOf(page, soap)).toBeVisible();
-  await expect(page.getByLabel("Item type")).toHaveValue("");
+  await expect(chip(page, "Item type: Service")).toHaveCount(0);
   await screenCheck(page);
 });
 

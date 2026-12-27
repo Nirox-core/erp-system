@@ -295,6 +295,11 @@ export async function listProducts(input: object = {}): Promise<ProductListResul
   }));
 }
 
+/** Currency and cost visibility of the catalog, for a list that was read by lib/search. */
+export function getCatalogMeta(): Promise<ProductListResult["meta"]> {
+  return withCatalogRead("catalog.view", (tx, ctx) => loadMeta(tx, ctx.costVisible));
+}
+
 /** Scanner / quick lookup by exact barcode or SKU (live products only), among those the purpose allows. */
 export async function findProductByCode(code: string, purpose: ProductPurpose = "sell"): Promise<ProductDTO | null> {
   const value = code.trim();
@@ -759,14 +764,15 @@ export const LEDGER_LIST = defineList("ledger", "main", {
   },
 });
 
-/** Ledger history, newest first. Keyset by seq: `beforeSeq` is the last row of the previous page. */
+/** Ledger history, newest first unless sorted the other way. Keyset by seq: `beforeSeq` is the last row of the previous page. */
 export async function listLedgerEntries(input: object = {}): Promise<LedgerEntryDTO[]> {
   const { beforeSeq, limit } = ledgerFiltersSchema.pick({ beforeSeq: true, limit: true }).parse(input);
   return LEDGER_LIST.read(async (tx, role) => {
-    const { where } = await searchCondition(tx, LEDGER_LIST, searchFromParams("ledger", "main", input), role);
+    const { state, where } = await searchCondition(tx, LEDGER_LIST, searchFromParams("ledger", "main", input), role);
+    const oldestFirst = state.sort?.dir === "asc";
     const rows = await tx.execute<LedgerRow>(sql`
-      ${LEDGER_SELECT} where ${where} ${beforeSeq ? sql`and sl.seq < ${beforeSeq}::bigint` : sql``}
-      order by sl.seq desc limit ${limit}`);
+      ${LEDGER_SELECT} where ${where} ${beforeSeq ? sql`and sl.seq ${oldestFirst ? sql`>` : sql`<`} ${beforeSeq}::bigint` : sql``}
+      order by sl.seq ${oldestFirst ? sql`asc` : sql`desc`} limit ${limit}`);
     return rows.map(toLedgerEntry);
   });
 }

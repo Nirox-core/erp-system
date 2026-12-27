@@ -1,69 +1,65 @@
 "use client";
 
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-  type ColumnDef,
-} from "@tanstack/react-table";
+import type { ColumnDef } from "@tanstack/react-table";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { ActorName } from "@/components/audit/actor-name";
+import { ColumnsMenu, ListPager, ListTable, useListTable } from "@/components/search/list-table";
+import { useListSearch } from "@/components/search/use-list-search";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { SearchPanel } from "@/components/ui/search-panel";
 import { resolveActor } from "@/lib/audit/actor";
 import type { LedgerEntryDTO, WarehouseDTO } from "@/lib/catalog/dto";
-import type { LedgerFilters } from "@/lib/catalog/schemas";
 import { negateDecimalQty } from "@/lib/catalog/idempotency";
 import { formatDate, formatDateTime, formatNumber, formatSignedNumber } from "@/lib/format";
+import type { ListPage } from "@/lib/search/page";
 
 import { StockAdjustSheet, type AdjustPreset } from "./stock-adjust-sheet";
 
+/** Column -> sort of the list. */
+const SORTS = { createdAt: "createdAt" };
+const PAGE_SIZES = [50, 100, 200];
+/** Reached from a product, a transfer or a movement; the ledger has no list of either to choose from. */
+const TYPED = ["productId", "transferId"];
+const entryId = (row: LedgerEntryDTO) => row.id;
+
 export function LedgerWorkbench({
-  rows,
-  filters,
+  list,
+  older,
+  paged,
   warehouses,
   canAdjust,
   timeZone,
 }: {
-  rows: LedgerEntryDTO[];
-  filters: LedgerFilters;
+  list: ListPage<LedgerEntryDTO>;
+  /** `beforeSeq` of the next rows, or null at the end. */
+  older: string | null;
+  /** Not on the first rows. */
+  paged: boolean;
   warehouses: WarehouseDTO[];
   canAdjust: boolean;
   timeZone: string;
 }) {
   const t = useTranslations("catalog");
+  const tBucket = useTranslations("search.value.bucket");
+  const tChannels = useTranslations("channels");
   const tBatches = useTranslations("batches");
   const locale = useLocale();
-  const router = useRouter();
-  const searchParams = useSearchParams();
   const [compensate, setCompensate] = useState<AdjustPreset | null>(null);
 
-  const pushFilters = useCallback(
-    (patch: Record<string, string | undefined>) => {
-      const next = new URLSearchParams(searchParams.toString());
-      for (const [k, v] of Object.entries(patch)) {
-        if (v === undefined || v === "") next.delete(k);
-        else next.set(k, v);
-      }
-      router.push(`/inventory/ledger?${next.toString()}`);
-    },
-    [router, searchParams]
-  );
+  const search = useListSearch(list);
+  const chosenProduct = list.search.filters.productId?.[0];
+  const options = useMemo(() => {
+    const row = chosenProduct ? list.rows.find((r) => r.productId === chosenProduct) : undefined;
+    return {
+      warehouseId: warehouses.map((w) => ({ value: w.id, label: w.code })),
+      ...(row ? { productId: [{ value: row.productId, label: row.sku }] } : {}),
+    };
+  }, [chosenProduct, list.rows, warehouses]);
 
   const columns = useMemo<ColumnDef<LedgerEntryDTO>[]>(
     () => [
@@ -107,7 +103,7 @@ export function LedgerWorkbench({
       {
         accessorKey: "bucket",
         header: t("bucket"),
-        cell: ({ row }) => <span className="text-xs uppercase">{row.original.bucket.replace("_", " ")}</span>,
+        cell: ({ row }) => tBucket(row.original.bucket),
       },
       {
         accessorKey: "quantityDelta",
@@ -138,7 +134,7 @@ export function LedgerWorkbench({
       {
         accessorKey: "channel",
         header: t("colChannel"),
-        cell: ({ row }) => row.original.channel ?? "—",
+        cell: ({ row: { original: { channel } } }) => (channel && tChannels.has(channel as "amazon") ? tChannels(channel as "amazon") : (channel ?? "—")),
       },
       {
         id: "reference",
@@ -208,14 +204,7 @@ export function LedgerWorkbench({
     [canAdjust, locale, t, tBatches, timeZone]
   );
 
-  const table = useReactTable({
-    data: rows,
-    columns,
-    getCoreRowModel: getCoreRowModel(),
-    getRowId: (r) => r.id,
-  });
-
-  const lastSeq = rows.length > 0 ? rows[rows.length - 1]?.seq : undefined;
+  const table = useListTable({ list, search, options, columns, rowId: entryId, sorts: SORTS });
 
   return (
     <div className="space-y-4">
@@ -225,101 +214,28 @@ export function LedgerWorkbench({
         <StatusBadge tone="info">{t("ledgerReadOnly")}</StatusBadge>
       </header>
 
-      <form
-        className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-2 lg:grid-cols-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const fd = new FormData(e.currentTarget);
-          pushFilters({
-            productId: String(fd.get("productId") ?? ""),
-            warehouseId: String(fd.get("warehouseId") ?? ""),
-            transferId: String(fd.get("transferId") ?? ""),
-            limit: String(fd.get("limit") ?? "50"),
-            beforeSeq: undefined,
-          });
-        }}
-      >
-        <div className="space-y-1.5">
-          <Label htmlFor="led-product">{t("filterProductId")}</Label>
-          <Input id="led-product" name="productId" defaultValue={filters.productId ?? ""} className="min-h-11 font-mono text-xs" />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="led-wh">{t("filterWarehouse")}</Label>
-          <NativeSelect id="led-wh" name="warehouseId" defaultValue={filters.warehouseId ?? ""} className="min-h-11">
-            <option value="">{t("filterAny")}</option>
-            {warehouses.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.code}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="led-transfer">{t("filterTransferId")}</Label>
-          <Input id="led-transfer" name="transferId" defaultValue={filters.transferId ?? ""} className="min-h-11 font-mono text-xs" />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="led-limit">{t("pageSize")}</Label>
-          <NativeSelect id="led-limit" name="limit" defaultValue={String(filters.limit)} className="min-h-11">
-            {[50, 100, 200].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
-        <div className="flex items-end sm:col-span-2">
-          <Button type="submit" className="min-h-11 cursor-pointer">
-            {t("applyFilters")}
-          </Button>
-        </div>
-      </form>
+      <SearchPanel search={search} options={options} label={t("filterSearch")} placeholder={t("filterSearchHint")} typed={TYPED} />
+      <ColumnsMenu table={table.table} />
+      <ListTable state={table} empty={t("emptyLedger")} />
 
-      <p className="text-sm text-muted-foreground tabular-nums">{t("ledgerRowCount", { count: rows.length })}</p>
-
-      <div className="overflow-x-auto rounded-md border border-border">
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((group) => (
-              <TableRow key={group.id}>
-                {group.headers.map((header) => (
-                  <TableHead key={header.id} className="whitespace-nowrap">
-                    {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={columns.length} className="text-muted-foreground">
-                  {t("emptyLedger")}
-                </TableCell>
-              </TableRow>
-            ) : (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
-                  ))}
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
-
-      {lastSeq ? (
-        <Button
-          type="button"
-          variant="outline"
-          className="min-h-11 cursor-pointer"
-          onClick={() => pushFilters({ beforeSeq: lastSeq })}
-        >
-          {t("loadOlder")}
-        </Button>
-      ) : null}
+      {list.groups ? (
+        <ListPager list={list} search={search} />
+      ) : (
+        // The ledger only grows: it is read from a position, not by page number, and never counted as a whole.
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm tabular-nums text-muted-foreground">{t("ledgerRowCount", { count: list.rows.length })}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              <span className="whitespace-nowrap">{t("pageSize")}</span>
+              <NativeSelect className="min-h-11 w-20 tabular-nums" value={list.pageSize} onChange={(e) => search.patch({ limit: e.target.value, beforeSeq: undefined })}>
+                {(PAGE_SIZES.includes(list.pageSize) ? PAGE_SIZES : [list.pageSize, ...PAGE_SIZES].sort((a, b) => a - b)).map((n) => <option key={n} value={n}>{n}</option>)}
+              </NativeSelect>
+            </label>
+            {paged ? <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={search.pending} onClick={() => search.patch({ beforeSeq: undefined })}>{t("ledgerStart")}</Button> : null}
+            {older ? <Button type="button" variant="outline" className="min-h-11 cursor-pointer" disabled={search.pending} onClick={() => search.patch({ beforeSeq: older })}>{t(list.search.sort?.dir === "asc" ? "loadNewer" : "loadOlder")}</Button> : null}
+          </div>
+        </div>
+      )}
 
       <StockAdjustSheet open={compensate !== null} row={null} preset={compensate} onClose={() => setCompensate(null)} />
     </div>

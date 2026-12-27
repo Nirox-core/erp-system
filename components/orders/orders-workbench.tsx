@@ -1,29 +1,23 @@
 "use client";
 
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-  type ColumnDef,
-  type VisibilityState,
-} from "@tanstack/react-table";
-import { useRouter, useSearchParams } from "next/navigation";
+import type { ColumnDef } from "@tanstack/react-table";
+import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 
 import { fetchChannelOrdersAction } from "@/app/(dashboard)/orders/actions";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { PickListCreateSheet } from "@/components/logistics/pick-list-create-sheet";
 import { ScanPackLink } from "@/components/logistics/scan-pack-link";
+import { ColumnsMenu, ListPager, ListTable, useListTable } from "@/components/search/list-table";
+import { RowCheckbox } from "@/components/search/row-checkbox";
+import { useListSearch } from "@/components/search/use-list-search";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { orderStatusTone, StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SearchPanel } from "@/components/ui/search-panel";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import type { TransportSettingsDTO } from "@/lib/tax/transport-schemas";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
@@ -31,9 +25,10 @@ import type { OrderBatchAllocationDTO } from "@/lib/inventory/dto";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { channelKey, orderStatusKey } from "@/lib/i18n-keys";
 import type { B2bAccountDto, OrderDetail, OrderEwayBillDto, OrderListItem, StoreSalesDto } from "@/lib/orders/dto";
-import { ORDER_CHANNELS, ORDER_STATUSES, PAYMENT_TYPES, type OrderListFilters } from "@/lib/orders/schemas";
 import type { ManualStoreDTO } from "@/lib/marketplace/store-dto";
 import type { ConnectionDTO } from "@/lib/marketplace/dto";
+import type { ListPage } from "@/lib/search/page";
+import { searchToParams } from "@/lib/search/state";
 import type { TaxCodeTable } from "@/lib/tax/rates";
 
 import { OrderCreateDrawer } from "./order-create-drawer";
@@ -43,10 +38,12 @@ import { orderTags } from "./urgency";
 
 type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean; taxCodes: TaxCodeTable };
 
+/** Column -> sort of the list. */
+const SORTS = { order: "orderNumber", customer: "customerName", total: "total", placed: "orderDate", sla: "dispatchBy" };
+const orderId = (row: OrderListItem) => row.id;
+
 export function OrdersWorkbench({
-  rows,
-  total,
-  filters,
+  list,
   nowMs,
   canManage,
   canFulfil,
@@ -77,9 +74,7 @@ export function OrdersWorkbench({
   timeZone,
   historySlot,
 }: {
-  rows: OrderListItem[];
-  total: number;
-  filters: OrderListFilters;
+  list: ListPage<OrderListItem>;
   nowMs: number;
   canManage: boolean;
   canFulfil: boolean;
@@ -114,27 +109,22 @@ export function OrdersWorkbench({
   const tChannels = useTranslations("channels");
   const locale = useLocale();
   const router = useRouter();
-  const searchParams = useSearchParams();
   const message = useActionMessage();
   const reportError = useActionErrorToast();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const [open, setOpen] = useState<"import" | "pick" | null>(null);
   const [connectionId, setConnectionId] = useState(connections.find((c) => c.mode === "sandbox")?.id ?? connections[0]?.id ?? "");
 
-  const pushFilters = useCallback(
-    (patch: Record<string, string | undefined>) => {
-      const next = new URLSearchParams(searchParams.toString());
-      for (const [key, value] of Object.entries(patch)) {
-        if (!value) next.delete(key);
-        else next.set(key, value);
-      }
-      router.push(`/orders?${next.toString()}`, { scroll: false });
-    },
-    [router, searchParams]
+  const search = useListSearch(list);
+  const { patch } = search;
+  const options = useMemo(
+    () => ({
+      store: stores.map((s) => ({ value: s.id, label: s.archived ? t("storeArchived", { name: s.name }) : s.name })),
+      warehouse: warehouses.map((w) => ({ value: w.id, label: w.name })),
+    }),
+    [stores, t, warehouses]
   );
 
   const columns = useMemo<ColumnDef<OrderListItem>[]>(() => {
@@ -143,17 +133,17 @@ export function OrdersWorkbench({
         id: "select",
         enableHiding: false,
         header: ({ table }) => (
-          <input type="checkbox" className="size-4" checked={table.getIsAllPageRowsSelected()} onChange={table.getToggleAllPageRowsSelectedHandler()} aria-label={t("selectAll")} />
+          <RowCheckbox checked={table.getIsAllPageRowsSelected()} onChange={table.getToggleAllPageRowsSelectedHandler()} aria-label={t("selectAll")} />
         ),
         cell: ({ row }) => (
-          <input type="checkbox" className="size-4" checked={row.getIsSelected()} onChange={row.getToggleSelectedHandler()} aria-label={t("selectRow", { number: row.original.orderNumber ?? row.original.id })} />
+          <RowCheckbox checked={row.getIsSelected()} onChange={row.getToggleSelectedHandler()} aria-label={t("selectRow", { number: row.original.orderNumber ?? row.original.id })} />
         ),
       },
       {
         id: "order",
         header: t("colOrder"),
         cell: ({ row }) => (
-          <button type="button" className="min-h-11 cursor-pointer text-left font-mono tabular-nums underline-offset-2 hover:underline" onClick={() => pushFilters({ orderId: row.original.id, new: undefined })}>
+          <button type="button" className="min-h-11 cursor-pointer text-left font-mono tabular-nums underline-offset-2 hover:underline" onClick={() => patch({ orderId: row.original.id, new: undefined })}>
             {row.original.orderNumber ?? row.original.externalOrderId ?? t("untitled")}
           </button>
         ),
@@ -232,23 +222,10 @@ export function OrdersWorkbench({
       });
     }
     return cols;
-  }, [canFulfil, canViewMoney, locale, nowMs, pushFilters, t, tChannels, timeZone]);
+  }, [canFulfil, canViewMoney, locale, nowMs, patch, t, tChannels, timeZone]);
 
-  const table = useReactTable({
-    data: rows,
-    columns,
-    state: { rowSelection, columnVisibility },
-    onRowSelectionChange: setRowSelection,
-    onColumnVisibilityChange: setColumnVisibility,
-    getCoreRowModel: getCoreRowModel(),
-    getRowId: (row) => row.id,
-    enableRowSelection: true,
-  });
-
-  const selected = table.getSelectedRowModel().rows.map((row) => row.original);
-  const exportQuery = new URLSearchParams(
-    Object.entries(filters).filter(([key, value]) => value && key !== "page" && key !== "pageSize").map(([key, value]) => [key, String(value)])
-  ).toString();
+  const table = useListTable({ list, search, options, columns, rowId: orderId, sorts: SORTS });
+  const { selected } = table;
   const sandboxConnections = connections.filter((connection) => connection.mode === "sandbox" && connection.syncable);
 
   function simulate() {
@@ -280,7 +257,7 @@ export function OrdersWorkbench({
         {canManage ? (
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={() => setOpen("import")}>{t("importCsv")}</Button>
-            <Button type="button" className="min-h-11" onClick={() => pushFilters({ new: "1", orderId: undefined })}>
+            <Button type="button" className="min-h-11" onClick={() => patch({ new: "1", orderId: undefined })}>
               {t("createOrder")}
             </Button>
           </div>
@@ -289,41 +266,7 @@ export function OrdersWorkbench({
       {error ? <Alert variant="destructive">{error}</Alert> : null}
       {notice ? <Alert variant="success">{notice}</Alert> : null}
 
-      <form
-        className="grid gap-3 rounded-md border p-3 sm:grid-cols-2 lg:grid-cols-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const fd = new FormData(e.currentTarget);
-          pushFilters({
-            q: String(fd.get("q") ?? ""),
-            channel: String(fd.get("channel") ?? ""),
-            store: String(fd.get("store") ?? ""),
-            status: String(fd.get("status") ?? ""),
-            paymentType: String(fd.get("paymentType") ?? ""),
-            sla: String(fd.get("sla") ?? ""),
-            tax: String(fd.get("tax") ?? ""),
-            page: "1",
-          });
-        }}
-      >
-        <div className="space-y-1.5 sm:col-span-2 lg:col-span-3">
-          <Label htmlFor="ord-q">{t("search")}</Label>
-          <Input id="ord-q" name="q" defaultValue={filters.q ?? ""} className="min-h-11" />
-        </div>
-        <FilterSelect id="ord-channel" name="channel" label={t("channel")} value={filters.channel} options={ORDER_CHANNELS.map((id) => ({ id, label: tChannels(channelKey(id)) }))} anyLabel={t("any")} />
-        {stores.length > 0 ? (
-          <FilterSelect id="ord-store-filter" name="store" label={t("soldOn")} value={filters.store} options={stores.map((s) => ({ id: s.id, label: s.archived ? t("storeArchived", { name: s.name }) : s.name }))} anyLabel={t("any")} />
-        ) : null}
-        <FilterSelect id="ord-status" name="status" label={t("statusLabel")} value={filters.status} options={ORDER_STATUSES.map((id) => ({ id, label: t(`status.${id}`) }))} anyLabel={t("any")} />
-        <FilterSelect id="ord-pay" name="paymentType" label={t("paymentType")} value={filters.paymentType} options={PAYMENT_TYPES.map((id) => ({ id, label: t(`pay.${id}`) }))} anyLabel={t("any")} />
-        <FilterSelect id="ord-sla" name="sla" label={t("sla")} value={filters.sla} options={[{ id: "due_soon", label: t("tagSla") }, { id: "overdue", label: t("tagOverdue") }]} anyLabel={t("any")} />
-        {canViewMoney ? (
-          <FilterSelect id="ord-tax-check" name="tax" label={t("taxFilter")} value={filters.tax} options={[{ id: "check", label: t("tagTax") }]} anyLabel={t("any")} />
-        ) : null}
-        <div className="flex items-end">
-          <Button type="submit" className="min-h-11 w-full">{t("applyFilters")}</Button>
-        </div>
-      </form>
+      <SearchPanel search={search} options={options} label={t("search")} />
 
       {storeSales.length > 0 ? (
         <section aria-labelledby="store-sales" className="space-y-2 rounded-md border p-3">
@@ -344,21 +287,10 @@ export function OrdersWorkbench({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline" className="min-h-11">{t("columns")}</Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            {table.getAllColumns().filter((column) => column.getCanHide()).map((column) => (
-              <DropdownMenuItem key={column.id} onSelect={(e) => { e.preventDefault(); column.toggleVisibility(!column.getIsVisible()); }}>
-                {column.getIsVisible() ? "✓ " : ""}{String(column.columnDef.header)}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ColumnsMenu table={table.table} />
         {canExport ? (
           <Button type="button" variant="outline" className="min-h-11" asChild>
-            <a href={`/orders/export?${exportQuery}`}>{t("exportCsv")}</a>
+            <a href={`/orders/export?${searchToParams(list.listKey, list.search)}`}>{t("exportCsv")}</a>
           </Button>
         ) : null}
         {canFulfil && selected.length > 0 && warehouses.length > 0 ? (
@@ -385,43 +317,8 @@ export function OrdersWorkbench({
         ) : null}
       </div>
 
-      <p className="text-sm text-muted-foreground tabular-nums">
-        {t("resultCount", { from: total === 0 ? 0 : (filters.page - 1) * filters.pageSize + 1, to: Math.min(filters.page * filters.pageSize, total), total })}
-      </p>
-
-      <div className="overflow-x-auto rounded-md border">
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((group) => (
-              <TableRow key={group.id}>
-                {group.headers.map((header) => (
-                  <TableHead key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={columns.length} className="h-24 text-center text-muted-foreground">{t("empty")}</TableCell>
-              </TableRow>
-            ) : (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
-                  ))}
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
-
-      <div className="flex justify-between gap-2">
-        <Button type="button" variant="outline" className="min-h-11" disabled={filters.page <= 1} onClick={() => pushFilters({ page: String(filters.page - 1) })}>{t("prev")}</Button>
-        <Button type="button" variant="outline" className="min-h-11" disabled={filters.page * filters.pageSize >= total} onClick={() => pushFilters({ page: String(filters.page + 1) })}>{t("next")}</Button>
-      </div>
+      <ListTable state={table} empty={t("empty")} />
+      <ListPager list={list} search={search} />
 
       {open === "import" && canManage ? (
         <OrderImportDrawer
@@ -452,7 +349,7 @@ export function OrdersWorkbench({
           canSaveTaxOnItem={canSaveTaxOnItem}
           presetAccountId={presetAccountId}
           baseCurrency={baseCurrency}
-          onClose={() => pushFilters({ new: undefined })}
+          onClose={() => patch({ new: undefined })}
         />
       ) : null}
       {detail ? (
@@ -477,37 +374,9 @@ export function OrdersWorkbench({
           canCreateReturn={canCreateReturn}
           timeZone={timeZone}
           historySlot={historySlot}
-          onClose={() => pushFilters({ orderId: undefined })}
+          onClose={() => patch({ orderId: undefined })}
         />
       ) : null}
-    </div>
-  );
-}
-
-function FilterSelect({
-  id,
-  name,
-  label,
-  value,
-  options,
-  anyLabel,
-}: {
-  id: string;
-  name: string;
-  label: string;
-  value?: string;
-  options: { id: string; label: string }[];
-  anyLabel: string;
-}) {
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <NativeSelect id={id} name={name} defaultValue={value ?? ""} className="min-h-11">
-        <option value="">{anyLabel}</option>
-        {options.map((option) => (
-          <option key={option.id} value={option.id}>{option.label}</option>
-        ))}
-      </NativeSelect>
     </div>
   );
 }

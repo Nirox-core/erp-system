@@ -5,29 +5,29 @@ import { z } from "zod";
 
 import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
 import { ShipmentsWorkbench } from "@/components/logistics/shipments-workbench";
+import { ListRefused } from "@/components/search/list-refused";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
+import { CatalogForbiddenError, listWarehouses } from "@/lib/catalog/queries";
 import {
   getActiveShipmentId,
+  getCourierCatalog,
   getShipmentDetail,
   listDispatchQueue,
   listCourierConnections,
-  listShipments,
+  SHIPMENT_LIST,
 } from "@/lib/logistics/queries";
-import { shipmentFiltersSchema } from "@/lib/logistics/schemas";
+import { pageSchema } from "@/lib/logistics/schemas";
 import { getOrder } from "@/lib/orders/queries";
 import { copyableOrigin } from "@/lib/logistics/public-origin";
+import { loadList, openDefault } from "@/lib/search/page";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
 
 const optional = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) || undefined;
-
-const pageFiltersSchema = shipmentFiltersSchema.extend({
-  view: z.enum(["shipments", "dispatch"]).catch("shipments"),
-});
 
 export default async function LogisticsShipmentsPage({
   searchParams,
@@ -51,28 +51,17 @@ export default async function LogisticsShipmentsPage({
     if (active) redirect(`/logistics?shipmentId=${active}`);
   }
 
-  let filters;
-  try {
-    filters = pageFiltersSchema.parse({
-      status: optional(raw.status),
-      provider: optional(raw.provider),
-      q: optional(raw.q),
-      unmanifested: optional(raw.unmanifested),
-      page: optional(raw.page),
-      pageSize: optional(raw.pageSize),
-      view: optional(raw.view),
-    });
-  } catch {
-    return <Alert variant="destructive">{t("emptyShipments")}</Alert>;
-  }
-
   const canDispatch = can(session.role, "logistics.dispatch");
   const canCancel = can(session.role, "logistics.cancel");
   const canViewCost = can(session.role, "logistics.view_cost");
 
-  const [shipments, dispatchPage, shell, connections] = await Promise.all([
-    listShipments(filters),
-    canDispatch && filters.view === "dispatch" ? listDispatchQueue(filters) : Promise.resolve({ rows: [], total: 0, page: 1, pageSize: filters.pageSize }),
+  const view = canDispatch && optional(raw.view) === "dispatch" ? "dispatch" : "shipments";
+  if (view === "shipments") await openDefault("shipments", "main", raw, "/logistics");
+  const paging = pageSchema.safeParse({ page: optional(raw.page), pageSize: optional(raw.pageSize) });
+
+  const [{ list, refused }, dispatchPage, shell, connections, warehouses] = await Promise.all([
+    loadList(SHIPMENT_LIST, view === "shipments" ? raw : {}, { role: session.role, lenient: true }),
+    view === "dispatch" ? listDispatchQueue(paging.success ? paging.data : {}) : { rows: [], total: 0, page: 1, pageSize: 25 },
     getShellData(),
     canDispatch
       ? listCourierConnections().catch((err) => {
@@ -81,7 +70,12 @@ export default async function LogisticsShipmentsPage({
           return [];
         })
       : Promise.resolve([]),
+    listWarehouses().catch((err: unknown) => {
+      if (err instanceof CatalogForbiddenError) return [];
+      throw err;
+    }),
   ]);
+  if (refused) return <ListRefused reason={refused} href="/logistics" />;
 
   const dispatchOrder = orderId && canDispatch ? await getOrder(orderId) : null;
   if (orderId && canDispatch && !dispatchOrder) {
@@ -109,11 +103,11 @@ export default async function LogisticsShipmentsPage({
 
   return (
     <ShipmentsWorkbench
-      shipments={shipments.rows}
-      shipmentTotal={shipments.total}
-      dispatchRows={dispatchPage.rows}
-      dispatchTotal={dispatchPage.total}
-      filters={filters}
+      list={list}
+      providers={getCourierCatalog().map((c) => ({ id: c.id, name: c.name }))}
+      warehouses={warehouses.map((w) => ({ id: w.id, name: w.name }))}
+      view={view}
+      dispatch={dispatchPage}
       canDispatch={canDispatch}
       canViewCost={canViewCost}
       canCancel={canCancel}

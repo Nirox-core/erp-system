@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import postgres from "postgres";
 
-import { expect, screenCheck, signIn, test } from "./fixtures";
+import { closeSearchPanel, expect, pickFilter, screenCheck, signIn, test } from "./fixtures";
 
 const TENANT_ONE = "b0000000-0000-4000-8000-000000000001";
 const RUN = Date.now().toString(36).toUpperCase();
@@ -55,7 +55,7 @@ test.describe("my stores and website stock", () => {
   const filterCatalog = async (page: Page, pick: () => Promise<unknown>) => {
     await page.goto(`/catalog?q=${encodeURIComponent(tag)}`);
     await pick();
-    await page.getByRole("button", { name: "Apply filters" }).click();
+    await closeSearchPanel(page);
     await page.waitForURL(/store=|listing=|stockAttention=/);
     await screenCheck(page);
   };
@@ -93,12 +93,13 @@ test.describe("my stores and website stock", () => {
     await expect(storeRow(drawer, siteA).getByText("Not listed", { exact: true })).toBeVisible();
 
     await filterCatalog(page, async () => {
-      await page.getByLabel("Store", { exact: true }).selectOption({ label: siteA });
-      await page.getByLabel("Listing", { exact: true }).selectOption({ label: "Listed" });
+      await pickFilter(page, "Store", siteA);
+      await pickFilter(page, "Listing", "Listed");
+      await page.waitForURL(/store=.*listing=|listing=.*store=/);
     });
     await expect(cell(page, "TEE-RED").first()).toBeVisible();
     await expect(cell(page, "TEE-BLUE")).toHaveCount(0);
-    await filterCatalog(page, () => page.getByLabel("Listing", { exact: true }).selectOption({ label: "Not listed anywhere" }));
+    await filterCatalog(page, () => pickFilter(page, "Listing", "Not listed anywhere"));
     await expect(cell(page, "TEE-BLUE").first()).toBeVisible();
     await expect(cell(page, "TEE-RED")).toHaveCount(0);
 
@@ -126,7 +127,7 @@ test.describe("my stores and website stock", () => {
     await screenCheck(page);
     await page.screenshot({ path: test.info().outputPath("channels-tab.png") });
 
-    await filterCatalog(page, () => page.getByLabel("Stock needs attention").check());
+    await filterCatalog(page, () => pickFilter(page, "Stock needs attention"));
     await expect(cell(page, "TEE-RED").first()).toBeVisible();
 
     const again = await channelsTab(page, "TEE-RED");
@@ -188,9 +189,9 @@ test.describe("my stores and website stock", () => {
     await page.waitForURL(/orderId=/, { timeout: 60_000 });
 
     await page.goto(`/orders?q=${encodeURIComponent(ref)}`);
-    await page.getByLabel("Sold on", { exact: true }).selectOption({ label: siteA });
-    await page.getByRole("button", { name: "Apply filters" }).click();
+    await pickFilter(page, "Sold on", siteA);
     await page.waitForURL(/store=/);
+    await closeSearchPanel(page);
     await expect(page.getByRole("heading", { name: "Sales by store" })).toBeVisible();
     await screenCheck(page);
     await page.screenshot({ path: test.info().outputPath("orders-list.png"), fullPage: true });

@@ -5,6 +5,8 @@ import { z } from "zod";
 
 import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
 import { PurchaseOrdersWorkbench } from "@/components/procurement/purchase-orders-workbench";
+import { ReceivingWorkbench } from "@/components/procurement/receiving-workbench";
+import { ListRefused } from "@/components/search/list-refused";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AI_CREDIT_COST } from "@/lib/ai/runtime";
@@ -14,11 +16,12 @@ import { listWarehouses } from "@/lib/catalog/queries";
 import {
   getPurchaseOrder,
   getReceivingDetail,
-  listPurchaseOrders,
   listReceivableOrders,
   listSuppliers,
+  PURCHASE_ORDER_LIST,
 } from "@/lib/procurement/queries";
 import { OrdersForbiddenError } from "@/lib/orders/queries";
+import { loadList, openDefault } from "@/lib/search/page";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
@@ -39,47 +42,44 @@ export default async function ProcurementPage({
 
   const t = await getTranslations("procurement");
   const raw = await searchParams;
-  const page = Number(one(raw.page) ?? "1");
-  const pageSize = Number(one(raw.pageSize) ?? "25");
-  const filters = {
-    q: one(raw.q),
-    status: one(raw.status),
-    page: Number.isFinite(page) && page > 0 ? page : 1,
-    pageSize: Number.isFinite(pageSize) ? Math.min(Math.max(pageSize, 1), 100) : 25,
-  };
-
-  const costBlind = !canView;
-  let list;
-  try {
-    list = costBlind ? await listReceivableOrders(filters) : await listPurchaseOrders(filters);
-  } catch (err) {
+  const onForbidden = (err: unknown): never => {
     if (err instanceof OrdersForbiddenError) forbidden();
     throw err;
-  }
+  };
 
   const poId = one(raw.poId);
   if (poId && !z.guid().safeParse(poId).success) {
     return <Alert variant="destructive">{t("notFound")}</Alert>;
   }
 
+  if (!canView) {
+    const count = (value: string | undefined, fallback: number, max: number) => Math.min(Math.max(Math.trunc(Number(value ?? fallback)) || fallback, 1), max);
+    const query = one(raw.q)?.slice(0, 200);
+    const [received, detail, places] = await Promise.all([
+      listReceivableOrders({ q: query, page: count(one(raw.page), 1, 10_000), pageSize: count(one(raw.pageSize), 25, 100) }),
+      poId ? getReceivingDetail(poId) : null,
+      listWarehouses(),
+    ]).catch(onForbidden);
+    if (poId && !detail) return <Alert variant="destructive">{t("notFound")}</Alert>;
+    return <ReceivingWorkbench list={received} query={query ?? ""} detail={detail} canReceive={canReceive} warehouses={places} />;
+  }
+
+  await openDefault("purchase_orders", "main", raw, "/procurement");
+  const { list, refused } = await loadList(PURCHASE_ORDER_LIST, raw, { role: session.role, lenient: true }).catch(onForbidden);
+  if (refused) return <ListRefused reason={refused} href="/procurement" />;
+
   const [purchaseOrder, receiving, suppliers, warehouses, shell] = await Promise.all([
-    poId && canView ? getPurchaseOrder(poId) : Promise.resolve(null),
+    poId ? getPurchaseOrder(poId) : Promise.resolve(null),
     poId && canReceive ? getReceivingDetail(poId) : Promise.resolve(null),
-    canView
-      ? listSuppliers({ pageSize: 100 }).catch((err: unknown) => {
-          if (err instanceof OrdersForbiddenError) return { rows: [], totalRows: 0, page: 1, pageSize: 100 };
-          throw err;
-        })
-      : Promise.resolve({ rows: [], totalRows: 0, page: 1, pageSize: 100 }),
-    canView || canReceive ? listWarehouses() : Promise.resolve([]),
+    listSuppliers({ pageSize: 100 }),
+    listWarehouses(),
     getShellData(),
   ]);
 
-  if (poId && canView && !purchaseOrder && !costBlind) return <Alert variant="destructive">{t("notFound")}</Alert>;
-  if (poId && costBlind && !receiving) return <Alert variant="destructive">{t("notFound")}</Alert>;
+  if (poId && !purchaseOrder) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
   const historySlot =
-    purchaseOrder && canView ? (
+    purchaseOrder ? (
       <Suspense fallback={<Skeleton className="h-16 w-full" />}>
         <EntityHistoryTab entityType="purchase_order" entityId={purchaseOrder.id} />
       </Suspense>
@@ -87,10 +87,7 @@ export default async function ProcurementPage({
 
   return (
     <PurchaseOrdersWorkbench
-      costBlind={costBlind}
-      rows={list.rows}
-      totalRows={list.totalRows}
-      filters={filters}
+      list={list}
       purchaseOrder={purchaseOrder}
       receiving={receiving}
       canManage={can(session.role, "procurement.manage")}
@@ -99,7 +96,8 @@ export default async function ProcurementPage({
       canVoidPayment={can(session.role, "procurement.void_payment")}
       suppliers={suppliers.rows}
       warehouses={warehouses}
-      baseCurrency={costBlind ? null : shell.tenant.baseCurrency}
+      baseCurrency={shell.tenant.baseCurrency}
+      timeZone={shell.tenant.timezone ?? "UTC"}
       billScanCost={AI_CREDIT_COST.bill_ocr}
       historySlot={historySlot}
     />

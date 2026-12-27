@@ -177,7 +177,7 @@ test("manager sees stock and average cost, records and voids a payment", async (
     join public.stock_balances b on b.product_id = p.id where p.sku = ${sku} and p.tenant_id = ${TENANT_ONE} group by p.cost_price`);
   expect(row).toEqual({ cost: "61787.1264", qty: "10.0000" });
   const drawer = dialog(page);
-  await expect(drawer.getByText("Completed")).toBeVisible();
+  await expect(drawer.getByText("Completed", { exact: true })).toBeVisible();
   await drawer.getByLabel("Amount (USD)").fill("100");
   await drawer.getByRole("button", { name: "Record payment" }).click();
   await expect(page.locator("[data-toast-item='success']").filter({ hasText: "Payment recorded." })).toBeVisible();

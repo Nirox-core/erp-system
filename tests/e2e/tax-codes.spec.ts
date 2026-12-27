@@ -1,6 +1,6 @@
 import postgres from "postgres";
 
-import { expect, expectSaved, screenCheck, signIn, test } from "./fixtures";
+import { chip, expect, expectSaved, screenCheck, signIn, test } from "./fixtures";
 
 const TENANT_ONE = "b0000000-0000-4000-8000-000000000001";
 const RUN = Date.now().toString(36).toUpperCase();
@@ -135,7 +135,7 @@ test.describe("tax codes on products", () => {
     await screenCheck(page);
     await page.getByRole("link", { name: "Show products" }).click();
     await expect(page).toHaveURL(/\/catalog\?tax=unknown/);
-    await expect(page.getByLabel("Tax code", { exact: true })).toHaveValue("unknown");
+    await expect(chip(page, "Tax code: Code with no rate")).toBeVisible();
     await expect(page.getByRole("button", { name: new RegExp(`^${tag}-OLD`) })).toHaveCount(2);
     await expect(page.getByText("No rate", { exact: true })).toHaveCount(2);
     await screenCheck(page);
@@ -161,7 +161,7 @@ test.describe("tax codes on products", () => {
     await expect(page.getByText("No items match these filters.")).toBeVisible();
     await expect(banner).toHaveCount(0);
     await page.goto(`/catalog?tax=code:gst5&q=${tag}-OLD`);
-    await expect(page.getByLabel("Tax code", { exact: true })).toHaveValue("code:GST5");
+    await expect(chip(page, "Tax code: GST5 · 5%")).toBeVisible();
     await expect(page.getByRole("cell", { name: "GST5 · 5%" })).toHaveCount(2);
   });
 

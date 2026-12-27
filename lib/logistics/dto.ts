@@ -102,7 +102,6 @@ export type ShipmentListItem = {
   status: ShipmentStatus;
   serviceName: string | null;
   paymentMode: PaymentMode;
-  codAmount: string;
   currency: string | null;
   boxCount: number;
   billableWeightKg: string | null;

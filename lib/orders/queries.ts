@@ -1102,7 +1102,18 @@ export const CUSTOMER_LIST = defineList("crm", "customers", {
     root: sql`a`,
     base: sql`a.deleted_at is null`,
     q: (like) => sql`a.name ilike ${like} or a.tax_id ilike ${like}`,
-    filters: { assignee: oneOfIds(sql`a.assigned_user_id`), creditHold: flagIs(sql`a.credit_hold`), currency: oneOf(sql`a.currency`) },
+    filters: {
+      // Tiers are typed by hand: "Tier A", "tier  a" and "A" are the same one.
+      tag: (values) =>
+        anyOf(
+          values.map((v) => {
+            if (v === "inactive_45") return sql`a.updated_at < now() - interval '45 days'`;
+            const tier = sql`regexp_replace(lower(btrim(a.wholesale_tier)), '\\s+', ' ', 'g')`;
+            return v === "vip" ? sql`${tier} = 'vip'` : sql`${tier} in ('a', 'tier a', 'wholesale tier a')`;
+          })
+        ),
+      assignee: oneOfIds(sql`a.assigned_user_id`), creditHold: flagIs(sql`a.credit_hold`), currency: oneOf(sql`a.currency`),
+    },
     fields: { name: sql`a.name`, taxId: sql`a.tax_id`, outstanding: sql`o.outstanding`, creditLimit: sql`a.credit_limit`, createdAt: { at: sql`a.created_at` } },
     groups: {
       assignee: { key: sql`a.assigned_user_id`, lookup: (key) => sql`(select u.full_name from public.users u where u.id = ${key}::uuid)` },

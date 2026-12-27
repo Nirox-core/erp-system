@@ -1,28 +1,24 @@
 "use client";
 
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-  type ColumnDef,
-  type VisibilityState,
-} from "@tanstack/react-table";
-import { useRouter, useSearchParams } from "next/navigation";
+import type { ColumnDef } from "@tanstack/react-table";
+import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 
 import { createExchangeRateAction, setDocumentSeriesAction } from "@/app/(dashboard)/invoices/actions";
 import { queueOrderSyncJobAction } from "@/app/(dashboard)/orders/actions";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { invoiceIsOverdue } from "@/components/orders/urgency";
+import { ColumnsMenu, ListPager, ListTable, useListTable } from "@/components/search/list-table";
+import { RowCheckbox } from "@/components/search/row-checkbox";
+import { useListSearch } from "@/components/search/use-list-search";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { SearchPanel } from "@/components/ui/search-panel";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useActionErrorToast } from "@/components/ui/toaster";
 import type { ActionFailure } from "@/lib/db/errors";
@@ -33,17 +29,21 @@ import type { ConnectionDTO } from "@/lib/marketplace/dto";
 import type { CashRefundRegisterDto, CreditNoteListItem, DocumentSeriesDto, ExchangeRateDto, InvoiceDetail, InvoiceListItem } from "@/lib/orders/dto";
 import { exportKindsFor, type ExportKind } from "@/lib/exports/kinds";
 import { ACCOUNTING_FORMATS, DOCUMENT_SERIES } from "@/lib/orders/schemas";
+import type { ListPage } from "@/lib/search/page";
+import { isEmptySearch, searchToParams } from "@/lib/search/state";
 
 import { InvoiceDrawer, invoiceStatusKey } from "./invoice-drawer";
 import { OverdueRemindersSheet, type OverdueReminders } from "./overdue-reminders-sheet";
 
-const INVOICE_STATUSES = ["draft", "issued", "partially_paid", "paid", "void"] as const;
+/** Column -> sort of the list. */
+const SORTS = { number: "invoiceNumber", buyer: "buyerName", total: "total", balance: "balanceDue", due: "dueDate", issued: "issuedAt" };
+const HIDDEN_COLUMNS = ["issued"];
+const invoiceRowId = (row: InvoiceListItem) => row.id;
 
 export function InvoicesWorkbench({
-  rows,
-  total,
+  list,
   credits,
-  filters,
+  accounts,
   today,
   invoice,
   refundRegisters,
@@ -65,10 +65,10 @@ export function InvoicesWorkbench({
   timeZone,
   historySlot,
 }: {
-  rows: InvoiceListItem[];
-  total: number;
+  list: ListPage<InvoiceListItem>;
   credits: { rows: CreditNoteListItem[]; total: number; page: number };
-  filters: { q?: string; status?: string; source?: string; from?: string; to?: string; overdue?: boolean; page: number; pageSize: number };
+  /** Wholesale accounts to filter by; empty for who may not see them. */
+  accounts: { id: string; name: string }[];
   today: string;
   invoice: InvoiceDetail | null;
   refundRegisters: CashRefundRegisterDto[];
@@ -96,27 +96,16 @@ export function InvoicesWorkbench({
   const tChannels = useTranslations("channels");
   const locale = useLocale();
   const router = useRouter();
-  const searchParams = useSearchParams();
   const message = useActionMessage();
   const reportError = useActionErrorToast();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const [showExport, setShowExport] = useState(false);
 
-  const push = useCallback(
-    (patch: Record<string, string | undefined>) => {
-      const next = new URLSearchParams(searchParams.toString());
-      for (const [key, value] of Object.entries(patch)) {
-        if (!value) next.delete(key);
-        else next.set(key, value);
-      }
-      router.push(`/invoices?${next.toString()}`, { scroll: false });
-    },
-    [router, searchParams]
-  );
+  const search = useListSearch(list);
+  const { patch: push } = search;
+  const options = useMemo(() => ({ b2bAccountId: accounts.map((a) => ({ value: a.id, label: a.name })) }), [accounts]);
 
   function fail(result: ActionFailure) {
     setError(message(result));
@@ -129,10 +118,10 @@ export function InvoicesWorkbench({
         id: "select",
         enableHiding: false,
         header: ({ table }) => (
-          <input type="checkbox" className="size-4" aria-label={t("selectAll")} checked={table.getIsAllPageRowsSelected()} onChange={table.getToggleAllPageRowsSelectedHandler()} />
+          <RowCheckbox aria-label={t("selectAll")} checked={table.getIsAllPageRowsSelected()} onChange={table.getToggleAllPageRowsSelectedHandler()} />
         ),
         cell: ({ row }) => (
-          <input type="checkbox" className="size-4" aria-label={row.original.invoiceNumber} checked={row.getIsSelected()} onChange={row.getToggleSelectedHandler()} />
+          <RowCheckbox aria-label={row.original.invoiceNumber} checked={row.getIsSelected()} onChange={row.getToggleSelectedHandler()} />
         ),
       },
       {
@@ -170,22 +159,13 @@ export function InvoicesWorkbench({
       { id: "total", header: t("grand"), cell: ({ row }) => <span className="tabular-nums">{formatMoney(row.original.grandTotal, row.original.currency, locale)}</span> },
       { id: "balance", header: t("balance"), cell: ({ row }) => <span className="tabular-nums">{formatMoney(row.original.balanceDue, row.original.currency, locale)}</span> },
       { id: "due", header: t("due"), cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.dueDate ?? undefined}>{formatDate(row.original.dueDate, locale, "UTC")}</time> },
+      { id: "issued", header: t("issuedAt"), cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.issuedAt ?? undefined}>{formatDate(row.original.issuedAt, locale, timeZone)}</time> },
     ],
-    [locale, push, t, tChannels, today]
+    [locale, push, t, tChannels, timeZone, today]
   );
 
-  const table = useReactTable({
-    data: rows,
-    columns,
-    state: { rowSelection, columnVisibility },
-    onRowSelectionChange: setRowSelection,
-    onColumnVisibilityChange: setColumnVisibility,
-    getCoreRowModel: getCoreRowModel(),
-    getRowId: (row) => row.id,
-    enableRowSelection: true,
-  });
-
-  const selected = table.getSelectedRowModel().rows.map((row) => row.original);
+  const table = useListTable({ list, search, options, columns, rowId: invoiceRowId, sorts: SORTS, hidden: HIDDEN_COLUMNS });
+  const { selected } = table;
 
   function fetchInvoices() {
     const targets = selected.filter((row) => row.orderId);
@@ -235,71 +215,12 @@ export function InvoicesWorkbench({
       {notice ? <Alert variant="success">{notice}</Alert> : null}
       {connections.length === 0 && sandbox ? <p className="text-sm text-muted-foreground">{t("noConnections")}</p> : null}
 
-      <form
-        className="grid gap-3 rounded-md border p-3 sm:grid-cols-2 lg:grid-cols-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const fd = new FormData(e.currentTarget);
-          push({
-            q: String(fd.get("q") ?? ""),
-            status: String(fd.get("status") ?? ""),
-            source: String(fd.get("source") ?? ""),
-            from: String(fd.get("from") ?? ""),
-            to: String(fd.get("to") ?? ""),
-            overdue: fd.get("overdue") === "on" ? "1" : undefined,
-            page: "1",
-          });
-        }}
-      >
-        <div className="space-y-1.5 sm:col-span-2">
-          <Label htmlFor="inv-q">{t("search")}</Label>
-          <Input id="inv-q" name="q" defaultValue={filters.q ?? ""} className="min-h-11" />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="inv-status">{t("statusLabel")}</Label>
-          <NativeSelect id="inv-status" name="status" defaultValue={filters.status ?? ""} className="min-h-11">
-            <option value="">{t("any")}</option>
-            {INVOICE_STATUSES.map((status) => <option key={status} value={status}>{t(`status.${status}`)}</option>)}
-          </NativeSelect>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="inv-source">{t("sourceLabel")}</Label>
-          <NativeSelect id="inv-source" name="source" defaultValue={filters.source ?? ""} className="min-h-11">
-            <option value="">{t("any")}</option>
-            <option value="erp">{t("source.erp")}</option>
-            <option value="marketplace">{t("source.marketplace")}</option>
-          </NativeSelect>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="inv-from">{t("from")}</Label>
-          <Input id="inv-from" name="from" type="date" defaultValue={filters.from ?? ""} className="min-h-11 tabular-nums" />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="inv-to">{t("to")}</Label>
-          <Input id="inv-to" name="to" type="date" defaultValue={filters.to ?? ""} className="min-h-11 tabular-nums" />
-        </div>
-        <label className="flex min-h-11 items-center gap-2 text-sm">
-          <input type="checkbox" name="overdue" defaultChecked={filters.overdue} className="size-4" />
-          {t("overdueOnly")}
-        </label>
-        <Button type="submit" className="min-h-11">{t("apply")}</Button>
-      </form>
+      <SearchPanel search={search} options={options} label={t("search")} />
 
-      {showExport && canExport ? <ExportPanel kinds={exportKindsFor(countryCode)} /> : null}
+      {showExport && canExport ? <ExportPanel kinds={exportKindsFor(countryCode)} search={list.search} /> : null}
 
       <div className="flex flex-wrap gap-2">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline" className="min-h-11">{t("columns")}</Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent>
-            {table.getAllColumns().filter((column) => column.getCanHide()).map((column) => (
-              <DropdownMenuItem key={column.id} onSelect={(event) => { event.preventDefault(); column.toggleVisibility(!column.getIsVisible()); }}>
-                {String(column.columnDef.header)}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ColumnsMenu table={table.table} />
         {canExport && selected.length > 0 ? (
           <Button type="button" variant="outline" className="min-h-11" onClick={() => selected.forEach((row) => window.open(`/invoices/${row.id}/pdf?format=a4`, "_blank", "noopener"))}>
             {t("bulkPdf")}
@@ -307,12 +228,8 @@ export function InvoicesWorkbench({
         ) : null}
       </div>
 
-      <p className="text-sm tabular-nums text-muted-foreground">{t("resultCount", { from: total === 0 ? 0 : (filters.page - 1) * filters.pageSize + 1, to: Math.min(filters.page * filters.pageSize, total), total })}</p>
-      <DataTable table={table} empty={t("empty")} />
-      <div className="flex justify-between">
-        <Button type="button" variant="outline" className="min-h-11" disabled={filters.page <= 1} onClick={() => push({ page: String(filters.page - 1) })}>{t("prev")}</Button>
-        <Button type="button" variant="outline" className="min-h-11" disabled={filters.page * filters.pageSize >= total} onClick={() => push({ page: String(filters.page + 1) })}>{t("next")}</Button>
-      </div>
+      <ListTable state={table} empty={t("empty")} />
+      <ListPager list={list} search={search} />
 
       <section className="space-y-2">
         <h2 className="text-sm font-medium">{t("creditNotes")}</h2>
@@ -442,7 +359,8 @@ export function InvoicesWorkbench({
   );
 }
 
-function ExportPanel({ kinds }: { kinds: readonly ExportKind[] }) {
+/** The register and the ZIP hold what the list shows, within the dates chosen here. A GSTR-1 file is always the whole period. */
+function ExportPanel({ kinds, search }: { kinds: readonly ExportKind[]; search: ListPage<InvoiceListItem>["search"] }) {
   const t = useTranslations("invoices");
   const [error, setError] = useState<string | null>(null);
   /** Marketplace documents the last file had to leave out. */
@@ -452,8 +370,12 @@ function ExportPanel({ kinds }: { kinds: readonly ExportKind[] }) {
   async function download(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    const query = new URLSearchParams();
-    for (const [name, value] of new FormData(form)) query.set(name, String(value));
+    const own = new FormData(form);
+    const whole = own.has("kind") && own.get("kind") !== "register";
+    const query = whole ? new URLSearchParams() : searchToParams("invoices", search);
+    // The period is the form's; `source` of the ZIP narrows the list's own filter only when one is chosen.
+    query.delete("issuedDate");
+    for (const [name, value] of own) if (name !== "source" || value !== "all") query.set(name, String(value));
     setError(null);
     setOmitted(0);
     setBusy(true);
@@ -481,6 +403,11 @@ function ExportPanel({ kinds }: { kinds: readonly ExportKind[] }) {
   return (
     <div className="grid gap-4 rounded-md border p-3 lg:grid-cols-2">
       {error ? <Alert variant="destructive" className="lg:col-span-2">{error}</Alert> : null}
+      {!isEmptySearch(search) ? (
+        <p className="text-xs text-muted-foreground lg:col-span-2">
+          {t("exportFiltered")} {kinds.length > 1 ? t("gstrUnfiltered") : null}
+        </p>
+      ) : null}
       {omitted > 0 ? (
         <Alert className="border-amber-600/40 tabular-nums text-amber-800 dark:text-amber-300 lg:col-span-2">{t("exportOmitted", { count: omitted })}</Alert>
       ) : null}
@@ -508,35 +435,6 @@ function ExportPanel({ kinds }: { kinds: readonly ExportKind[] }) {
         <Input name="to" type="date" required aria-label={t("to")} className="min-h-11 tabular-nums" />
         <Button type="submit" className="min-h-11" disabled={busy}>{t("downloadZip")}</Button>
       </form>
-    </div>
-  );
-}
-
-function DataTable<T>({ table, empty }: { table: ReturnType<typeof useReactTable<T>>; empty: string }) {
-  return (
-    <div className="overflow-x-auto rounded-md border">
-      <Table>
-        <TableHeader>
-          {table.getHeaderGroups().map((group) => (
-            <TableRow key={group.id}>
-              {group.headers.map((header) => (
-                <TableHead key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</TableHead>
-              ))}
-            </TableRow>
-          ))}
-        </TableHeader>
-        <TableBody>
-          {table.getRowModel().rows.length === 0 ? (
-            <TableRow><TableCell colSpan={table.getAllColumns().length} className="h-24 text-center text-muted-foreground">{empty}</TableCell></TableRow>
-          ) : table.getRowModel().rows.map((row) => (
-            <TableRow key={row.id}>
-              {row.getVisibleCells().map((cell) => (
-                <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
-              ))}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
     </div>
   );
 }

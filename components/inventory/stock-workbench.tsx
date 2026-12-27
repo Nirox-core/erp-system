@@ -1,35 +1,21 @@
 "use client";
 
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-  type ColumnDef,
-  type VisibilityState,
-} from "@tanstack/react-table";
+import type { ColumnDef } from "@tanstack/react-table";
 import { ArrowRightLeft, Download, SlidersHorizontal } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
+import { ColumnsMenu, ListPager, ListTable, useListTable } from "@/components/search/list-table";
+import { useListSearch } from "@/components/search/use-list-search";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { NativeSelect } from "@/components/ui/native-select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { SearchPanel } from "@/components/ui/search-panel";
 import { ComboBadge } from "@/components/catalog/combo-badge";
-import type { ProductDTO, StockLevelDTO, StockLevelListResult, WarehouseDTO } from "@/lib/catalog/dto";
-import type { StockLevelFilters } from "@/lib/catalog/schemas";
+import type { ProductDTO, StockLevelDTO, WarehouseDTO } from "@/lib/catalog/dto";
 import { formatNumber } from "@/lib/format";
+import type { ListPage } from "@/lib/search/page";
+import { searchToParams } from "@/lib/search/state";
 
 import { LocationsPanel } from "./locations-panel";
 import { ReorderSheet } from "./reorder-sheet";
@@ -39,11 +25,16 @@ import { TransferBatches, TransferSheet } from "./transfer-sheet";
 
 type UsageHint = { used: number; limit: number | null } | null;
 
+/** Column -> sort of the list. */
+const SORTS = { sku: "sku", name: "name", warehouseCode: "warehouse", available: "available" };
+const PAGE_SIZES = [50, 100, 200];
+const stockId = (row: StockLevelDTO) => `${row.warehouseId}:${row.productId}`;
+
 export function StockWorkbench({
   list,
+  facets,
   virtualCombos,
   warehouses,
-  filters,
   canAdjust,
   canManageLocations,
   canReorder,
@@ -52,11 +43,11 @@ export function StockWorkbench({
   inTransitTransfers,
   binsByWarehouse,
 }: {
-  list: StockLevelListResult;
+  list: ListPage<StockLevelDTO>;
+  facets: { categories: string[]; brands: string[] };
   /** Virtual combo SKUs (no stock_balances rows) with buildable availability totals. */
   virtualCombos: ProductDTO[];
   warehouses: WarehouseDTO[];
-  filters: StockLevelFilters;
   canAdjust: boolean;
   canManageLocations: boolean;
   canReorder: boolean;
@@ -69,8 +60,6 @@ export function StockWorkbench({
   const tBatches = useTranslations("batches");
   const locale = useLocale();
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const [adjustTarget, setAdjustTarget] = useState<StockLevelDTO | null>(null);
   const [returnTarget, setReturnTarget] = useState<StockLevelDTO | null>(null);
   const [reorderTarget, setReorderTarget] = useState<StockLevelDTO | null>(null);
@@ -79,20 +68,18 @@ export function StockWorkbench({
     (typeof inTransitTransfers)[number] | null
   >(null);
 
-  const pushFilters = useCallback(
-    (patch: Record<string, string | undefined>) => {
-      const next = new URLSearchParams(searchParams.toString());
-      for (const [k, v] of Object.entries(patch)) {
-        if (v === undefined || v === "") next.delete(k);
-        else next.set(k, v);
-      }
-      router.push(`/inventory?${next.toString()}`);
-    },
-    [router, searchParams]
+  const search = useListSearch(list);
+  const options = useMemo(
+    () => ({
+      warehouseId: warehouses.map((w) => ({ value: w.id, label: `${w.code} — ${w.name}` })),
+      category: facets.categories.map((c) => ({ value: c, label: c })),
+      brand: facets.brands.map((b) => ({ value: b, label: b })),
+    }),
+    [facets, warehouses]
   );
 
   // Most shops never track expiry: they don't need the column.
-  const showExpired = list.rows.some((r) => r.trackExpiry || Number(r.expired) > 0);
+  const showExpired = list.groups !== null || list.rows.some((r) => r.trackExpiry || Number(r.expired) > 0);
   const columns = useMemo<ColumnDef<StockLevelDTO>[]>(
     () => [
       {
@@ -214,17 +201,7 @@ export function StockWorkbench({
     [canAdjust, canReorder, locale, showExpired, t, tBatches]
   );
 
-  const table = useReactTable({
-    data: list.rows,
-    columns,
-    state: { columnVisibility },
-    onColumnVisibilityChange: setColumnVisibility,
-    getCoreRowModel: getCoreRowModel(),
-    getRowId: (r) => `${r.warehouseId}:${r.productId}`,
-  });
-
-  const exportQs = searchParams.toString();
-  const totalPages = Math.max(1, Math.ceil(list.total / list.pageSize));
+  const table = useListTable({ list, search, options, columns, rowId: stockId, sorts: SORTS });
 
   return (
     <div className="space-y-6">
@@ -286,153 +263,21 @@ export function StockWorkbench({
         </section>
       ) : null}
 
-      <form
-        className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-2 lg:grid-cols-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const fd = new FormData(e.currentTarget);
-          pushFilters({
-            q: String(fd.get("q") ?? ""),
-            warehouseId: String(fd.get("warehouseId") ?? ""),
-            lowStockOnly: fd.get("lowStockOnly") === "on" ? "true" : undefined,
-            page: "1",
-            pageSize: String(fd.get("pageSize") ?? String(filters.pageSize)),
-          });
-        }}
-      >
-        <div className="space-y-1.5 sm:col-span-2">
-          <Label htmlFor="inv-q">{t("filterSearch")}</Label>
-          <Input id="inv-q" name="q" defaultValue={filters.q ?? ""} className="min-h-11 font-mono" autoComplete="off" />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="inv-wh">{t("filterWarehouse")}</Label>
-          <NativeSelect id="inv-wh" name="warehouseId" defaultValue={filters.warehouseId ?? ""} className="min-h-11">
-            <option value="">{t("filterAny")}</option>
-            {warehouses.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.code} — {w.name}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="inv-page-size">{t("pageSize")}</Label>
-          <NativeSelect id="inv-page-size" name="pageSize" defaultValue={String(filters.pageSize)} className="min-h-11">
-            {[50, 100, 200].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
-        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm sm:col-span-2">
-          <input name="lowStockOnly" type="checkbox" className="size-4" defaultChecked={filters.lowStockOnly} />
-          {t("filterLowStock")}
-        </label>
-        <div className="flex flex-wrap items-end gap-2 sm:col-span-2">
-          <Button type="submit" className="min-h-11 cursor-pointer">
-            {t("applyFilters")}
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" className="min-h-11 cursor-pointer">
-                {t("columns")}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              {table
-                .getAllColumns()
-                .filter((c) => c.getCanHide())
-                .map((column) => (
-                  <DropdownMenuItem
-                    key={column.id}
-                    onSelect={(e) => {
-                      e.preventDefault();
-                      column.toggleVisibility(!column.getIsVisible());
-                    }}
-                  >
-                    {column.getIsVisible() ? "✓ " : ""}
-                    {column.id}
-                  </DropdownMenuItem>
-                ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+      <div className="space-y-4">
+        <SearchPanel search={search} options={options} label={t("filterSearch")} placeholder={t("filterSearchHint")} />
+        <div className="flex flex-wrap items-center gap-2">
+          <ColumnsMenu table={table.table} />
           {canExport ? (
             <Button type="button" variant="outline" className="min-h-11 cursor-pointer" asChild>
-              <a href={`/inventory/export?${exportQs}`}>
+              <a href={`/inventory/export?${searchToParams(list.listKey, list.search)}`}>
                 <Download className="size-4" aria-hidden="true" />
                 {t("exportCsv")}
               </a>
             </Button>
           ) : null}
         </div>
-      </form>
-
-      <p className="text-sm text-muted-foreground tabular-nums">
-        {t("resultCount", {
-          from: list.total === 0 ? 0 : (list.page - 1) * list.pageSize + 1,
-          to: Math.min(list.page * list.pageSize, list.total),
-          total: list.total,
-        })}
-      </p>
-
-      <div className="overflow-x-auto rounded-md border border-border">
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((group) => (
-              <TableRow key={group.id}>
-                {group.headers.map((header) => (
-                  <TableHead key={header.id}>
-                    {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={columns.length} className="text-muted-foreground">
-                  {t("emptyStock")}
-                </TableCell>
-              </TableRow>
-            ) : (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
-                  ))}
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm text-muted-foreground tabular-nums">
-          {t("pageOf", { page: list.page, total: totalPages })}
-        </span>
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            className="min-h-11 cursor-pointer"
-            disabled={list.page <= 1}
-            onClick={() => pushFilters({ page: String(list.page - 1) })}
-          >
-            {t("prevPage")}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="min-h-11 cursor-pointer"
-            disabled={list.page >= totalPages}
-            onClick={() => pushFilters({ page: String(list.page + 1) })}
-          >
-            {t("nextPage")}
-          </Button>
-        </div>
+        <ListTable state={table} empty={t("emptyStock")} />
+        <ListPager list={list} search={search} sizes={PAGE_SIZES} />
       </div>
 
       {inTransitTransfers.length > 0 ? (

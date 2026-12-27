@@ -233,7 +233,7 @@ const SHIPMENTS = {
 
 const LEADS = {
   permission: "crm.view",
-  filters: { status: { kind: "enum", values: LEAD_STATUSES }, source: { kind: "text" }, assignee: uuid, createdDate: { kind: "date" } },
+  filters: { status: { kind: "enum", values: LEAD_STATUSES }, source: { kind: "text" }, tag: { kind: "enum", values: ["vip", "inactive_45"] }, assignee: uuid, createdDate: { kind: "date" } },
   fields: { title: text, companyName: text, createdAt: date },
   groups: { status: byValue, source: byValue, assignee: byValue, createdDate: byDate },
   sorts: { createdAt: {}, title: {}, companyName: {} },
@@ -252,7 +252,7 @@ const DEALS = {
 
 const CUSTOMERS = {
   permission: "b2b.view",
-  filters: { assignee: uuid, creditHold: flag, currency: { kind: "code", pattern: /^[A-Z]{3}$/ } },
+  filters: { tag: { kind: "enum", values: ["vip", "wholesale_tier_a", "inactive_45"] }, assignee: uuid, creditHold: flag, currency: { kind: "code", pattern: /^[A-Z]{3}$/ } },
   fields: { name: text, taxId: text, outstanding: { type: "number", needs: "b2b.view" }, creditLimit: { type: "number", needs: "b2b.view" }, createdAt: date },
   groups: { assignee: byValue, currency: byValue, tier: byValue },
   sorts: { name: {}, createdAt: {}, outstanding: { needs: "b2b.view" } },

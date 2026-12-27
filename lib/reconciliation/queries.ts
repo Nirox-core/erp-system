@@ -10,6 +10,7 @@ import { defineList, requestFromParams, searchRows, searchRowsIn } from "@/lib/s
 
 import type {
   FreightReport,
+  FreightSummary,
   FreightRow,
   Page,
   RiskSettings,
@@ -74,6 +75,14 @@ export const SETTLEMENT_LIST = defineList("reconciliation", "settlements", {
     money: { amount: sql`s.expected_payout`, currency: sql`s.currency` },
   },
 });
+
+/** For the channel filter: the ones that have settlements. */
+export function listSettlementChannels(): Promise<string[]> {
+  return SETTLEMENT_LIST.read(async (tx) => {
+    const rows = await tx.execute<{ channel: string }>(sql`select distinct s.channel from public.marketplace_settlements s order by 1`);
+    return rows.map((r) => r.channel);
+  });
+}
 
 export async function listSettlements(filters: FilterInput<typeof settlementFiltersSchema> = {}): Promise<Page<SettlementListItem>> {
   const { total, ...page } = await searchRows(SETTLEMENT_LIST, requestFromParams(SETTLEMENT_LIST, settlementFiltersSchema.parse(filters)));
@@ -187,28 +196,43 @@ export const FREIGHT_LIST = defineList("reconciliation", "freight", {
   },
 });
 
+async function freightSummary(tx: DbTx): Promise<FreightSummary> {
+  const counts = await tx.execute<{ open: number; disputed: number }>(sql`
+    select count(*) filter (where status = 'open')::int as open, count(*) filter (where status = 'disputed')::int as disputed from public.freight_reconciliation`);
+  const sums = await tx.execute<{ currency: string; expected: string; billed: string; overcharged: string; credited: string; cod: string }>(sql`
+    select fr.currency::text as currency, coalesce(sum(fr.expected_amount) filter (where fr.billed_amount is not null), 0)::text as expected,
+      coalesce(sum(fr.billed_amount), 0)::text as billed, coalesce(sum(greatest(fr.variance, 0)), 0)::text as overcharged,
+      coalesce(sum(fr.credit_amount), 0)::text as credited,
+      coalesce(sum(greatest(fr.cod_expected_amount - coalesce(fr.cod_remitted_amount, 0), 0)), 0)::text as cod
+    from public.freight_reconciliation fr where fr.status <> 'void' and fr.currency is not null group by fr.currency order by fr.currency`);
+  return {
+    open: counts[0]?.open ?? 0,
+    disputed: counts[0]?.disputed ?? 0,
+    byCurrency: sums.map((r) => ({
+      currency: r.currency, expected: r.expected, billed: r.billed, overcharged: r.overcharged, credited: r.credited, codOutstanding: r.cod,
+    })),
+  };
+}
+
+/** Totals of the whole workspace, whatever the list below them is filtered by. */
+export function getFreightSummary(): Promise<FreightSummary> {
+  return FREIGHT_LIST.read((tx) => freightSummary(tx));
+}
+
+/** One row by id: it may be on another page or inside a group. */
+export function getFreightRow(id: string): Promise<FreightRow | null> {
+  return FREIGHT_LIST.read(async (tx) => {
+    const rows = await tx.execute<FreightDbRow>(sql`${FREIGHT_SELECT} where ${FREIGHT_LIST.binding.base} and fr.id = ${id}::uuid`);
+    return rows[0] ? toFreightRow(rows[0]) : null;
+  });
+}
+
 export async function getFreightReport(filters: FilterInput<typeof freightFiltersSchema> = {}): Promise<FreightReport> {
   const f = freightFiltersSchema.parse(filters);
   return FREIGHT_LIST.read(async (tx, role) => {
-    const counts = await tx.execute<{ open: number; disputed: number }>(sql`
-      select count(*) filter (where status = 'open')::int as open, count(*) filter (where status = 'disputed')::int as disputed from public.freight_reconciliation`);
-    const sums = await tx.execute<{ currency: string; expected: string; billed: string; overcharged: string; credited: string; cod: string }>(sql`
-      select fr.currency::text as currency, coalesce(sum(fr.expected_amount) filter (where fr.billed_amount is not null), 0)::text as expected,
-        coalesce(sum(fr.billed_amount), 0)::text as billed, coalesce(sum(greatest(fr.variance, 0)), 0)::text as overcharged,
-        coalesce(sum(fr.credit_amount), 0)::text as credited,
-        coalesce(sum(greatest(fr.cod_expected_amount - coalesce(fr.cod_remitted_amount, 0), 0)), 0)::text as cod
-      from public.freight_reconciliation fr where fr.status <> 'void' and fr.currency is not null group by fr.currency order by fr.currency`);
+    const summary = await freightSummary(tx);
     const page = await searchRowsIn(tx, FREIGHT_LIST, requestFromParams(FREIGHT_LIST, f), role);
-    return {
-      summary: {
-        open: counts[0]?.open ?? 0,
-        disputed: counts[0]?.disputed ?? 0,
-        byCurrency: sums.map((r) => ({
-          currency: r.currency, expected: r.expected, billed: r.billed, overcharged: r.overcharged, credited: r.credited, codOutstanding: r.cod,
-        })),
-      },
-      page: { totalRows: page.total, page: page.page, pageSize: page.pageSize, rows: page.rows },
-    };
+    return { summary, page: { totalRows: page.total, page: page.page, pageSize: page.pageSize, rows: page.rows } };
   });
 }
 

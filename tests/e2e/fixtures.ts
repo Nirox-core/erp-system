@@ -1,5 +1,5 @@
 import { totp } from "../../scripts/totp";
-import { test as base, expect, type Page, type Request } from "@playwright/test";
+import { test as base, expect, type Locator, type Page, type Request } from "@playwright/test";
 
 export type UserKey = "admin" | "ops" | "sales" | "viewer" | "warehouse" | "newbie";
 
@@ -109,6 +109,32 @@ export async function expectSaved(page: Page): Promise<void> {
   await expect(saved).toBeVisible({ timeout: 30_000 });
   await saved.getByRole("button", { name: "Close" }).click();
   await expect(saved).toHaveCount(0);
+}
+
+/** The search of a list (components/ui/search-panel.tsx): three columns on a computer, a full screen with three tabs on a phone. */
+export const searchPanel = (page: Page): Locator => page.getByRole("dialog", { name: "Search options" });
+export const chip = (page: Page, name: string): Locator => page.getByRole("button", { name: `Remove ${name}`, exact: true });
+
+export async function openSearchPanel(page: Page): Promise<Locator> {
+  const panel = searchPanel(page);
+  if (!(await panel.isVisible())) await page.getByRole("button", { name: "Filters, grouping and favourites" }).click();
+  await expect(panel).toBeVisible();
+  return panel;
+}
+/** Ticks one value of a filter, or an on/off filter when there is no value. The panel stays open. */
+export async function pickFilter(page: Page, field: string, value?: string): Promise<void> {
+  const panel = await openSearchPanel(page);
+  if (value !== undefined) {
+    const heading = panel.getByRole("button", { name: new RegExp(`^${field}( ?\\d+)?$`) });
+    if ((await heading.getAttribute("aria-expanded")) === "false") await heading.click();
+  }
+  const box = (value === undefined ? panel : panel.getByRole("group", { name: field, exact: true })).getByRole("checkbox", { name: value ?? field, exact: true });
+  await box.click();
+  await expect(box).toBeChecked();
+}
+export async function closeSearchPanel(page: Page): Promise<void> {
+  await page.keyboard.press("Escape");
+  await expect(searchPanel(page)).toBeHidden();
 }
 
 let shot = 0;

@@ -5,35 +5,37 @@ import { z } from "zod";
 
 import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
 import { DealsWorkbench } from "@/components/crm/deals-workbench";
+import { ListRefused } from "@/components/search/list-refused";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
-import { getDeal, getDealPipeline, listAssignees, listDealActivities, listLeads, listQuotations } from "@/lib/crm/queries";
+import { DEAL_LIST, getDeal, getDealPipeline, listAssignees, listDealActivities, listLeads, listQuotations } from "@/lib/crm/queries";
 import { OrdersForbiddenError, listB2bAccounts } from "@/lib/orders/queries";
+import type { DealDto } from "@/lib/crm/dto";
+import type { RawSearchParams } from "@/lib/filter-input";
+import { loadList, openDefault, refusalOf, type ListResult } from "@/lib/search/page";
+import { checkSearch, searchFromParams, toSearchInput } from "@/lib/search/state";
+import type { MembershipRole } from "@/types";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
 
 const optional = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) || undefined;
 
-function sourceLabel(t: Awaited<ReturnType<typeof getTranslations>>, source: string | null): string {
-  switch (source) {
-    case "whatsapp":
-      return t("sourceWhatsapp");
-    case "walk_in":
-      return t("sourceWalkIn");
-    case "phone":
-      return t("sourcePhone");
-    case "website":
-      return t("sourceWebsite");
-    case "referral":
-      return t("sourceReferral");
-    case "trade_show":
-      return t("sourceTradeShow");
-    default:
-      return source ?? "";
+type Pipeline = Awaited<ReturnType<typeof getDealPipeline>>;
+
+/** The board draws the pipeline (open and recently closed deals); the table pages through all of them. A grouped search needs the table. */
+async function loadDeals(raw: RawSearchParams, role: MembershipRole): Promise<{ result: ListResult<DealDto>; pipeline: Pipeline | null }> {
+  if (optional(raw.view) === "table" || optional(raw.groupBy)) return { result: await loadList(DEAL_LIST, raw, { role }), pipeline: null };
+  let search;
+  try {
+    search = checkSearch("crm", "deals", searchFromParams("crm", "deals", raw), role);
+  } catch (err) {
+    return { result: { list: null, refused: refusalOf(err) }, pipeline: null };
   }
+  const pipeline = await getDealPipeline(toSearchInput(search));
+  return { result: { list: { listKey: "crm", view: "deals", role, search, rows: pipeline.deals, total: pipeline.deals.length, page: 1, pageSize: 25, groups: null }, refused: null }, pipeline };
 }
 
 export default async function DealsPage({
@@ -47,29 +49,22 @@ export default async function DealsPage({
   const dealId = optional(raw.deal);
   const openNew = optional(raw.new) === "1";
   if (dealId && !z.guid().safeParse(dealId).success) return <Alert variant="destructive">{t("notFound")}</Alert>;
-  const assignee = optional(raw.assignee);
-  if (assignee && !z.guid().safeParse(assignee).success) return <Alert variant="destructive">{t("invalidFilters")}</Alert>;
-  const view = optional(raw.view) === "table" ? "table" : "board";
-  const q = optional(raw.q)?.slice(0, 200);
-
-  let pipeline;
-  try {
-    pipeline = await getDealPipeline({ q, assignedUserId: assignee });
-  } catch (err) {
+  await openDefault("crm", "deals", raw, "/crm/deals");
+  const { result, pipeline } = await loadDeals(raw, session.role).catch((err: unknown) => {
     if (err instanceof OrdersForbiddenError) forbidden();
     throw err;
-  }
+  });
+  if (result.refused) return <ListRefused reason={result.refused} href="/crm/deals" />;
   const openDeal = dealId ? await getDeal(dealId) : null;
   if (dealId && !openDeal) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
   const canAssign = can(session.role, "crm.assign");
-  const [leads, accounts, sampleQuotes, linked, assignees, activities, shell] = await Promise.all([
-    listLeads({ q, page: 1, pageSize: 100 }),
+  const [leads, accounts, linked, assignees, activities, shell] = await Promise.all([
+    listLeads({ page: 1, pageSize: 100 }),
     listB2bAccounts().catch((err: unknown) => {
       if (err instanceof OrdersForbiddenError) return [];
       throw err;
     }),
-    listQuotations({ q, page: 1, pageSize: 100 }),
     dealId ? listQuotations({ dealId, page: 1, pageSize: 25 }) : Promise.resolve({ rows: [], total: 0, page: 1, pageSize: 25 }),
     canAssign
       ? listAssignees().catch((err: unknown) => {
@@ -80,16 +75,6 @@ export default async function DealsPage({
     dealId ? listDealActivities(dealId) : Promise.resolve([]),
     getShellData(),
   ]);
-
-  const sourceByLead: Record<string, string | null> = {};
-  for (const lead of leads.rows) sourceByLead[lead.id] = sourceLabel(t, lead.source);
-  const quotesByDeal: Record<string, string[]> = {};
-  for (const quote of sampleQuotes.rows) {
-    if (!quote.dealId) continue;
-    const list = quotesByDeal[quote.dealId] ?? [];
-    if (list.length < 3) list.push(quote.quoteNumber);
-    quotesByDeal[quote.dealId] = list;
-  }
 
   const leadOptions = leads.rows.map((lead) => ({ id: lead.id, title: lead.title }));
   if (openDeal?.leadId && !leadOptions.some((lead) => lead.id === openDeal.leadId)) {
@@ -108,15 +93,9 @@ export default async function DealsPage({
 
   return (
     <DealsWorkbench
-      deals={pipeline.deals}
-      stages={pipeline.stages}
-      truncated={pipeline.truncated || leads.total > leads.rows.length || sampleQuotes.total > sampleQuotes.rows.length}
-      view={view}
-      query={q ?? ""}
-      assignee={assignee}
+      list={result.list}
+      pipeline={pipeline}
       assignees={assignees.map((person) => ({ userId: person.userId, name: person.name }))}
-      sourceByLead={sourceByLead}
-      quotesByDeal={quotesByDeal}
       openDeal={openNew ? null : openDeal}
       linkedQuotes={linked.rows}
       activities={activities}

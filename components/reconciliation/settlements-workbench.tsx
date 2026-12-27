@@ -1,34 +1,37 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
+import type { ColumnDef } from "@tanstack/react-table";
+import { useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useState } from "react";
+import { useMemo, useState } from "react";
 
+import { ColumnsMenu, ListPager, ListTable, useListTable } from "@/components/search/list-table";
+import { useListSearch } from "@/components/search/use-list-search";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { NativeSelect } from "@/components/ui/native-select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SearchPanel } from "@/components/ui/search-panel";
 import { formatDate, formatMoney } from "@/lib/format";
 import type { SettlementDetail, SettlementListItem } from "@/lib/reconciliation/dto";
-import { SETTLEMENT_STATUSES } from "@/lib/reconciliation/schemas";
+import type { ListPage } from "@/lib/search/page";
 
 import { SettlementDrawer } from "./settlement-drawer";
 import { SettlementImportDrawer } from "./settlement-import-drawer";
 
+/** Column -> sort of the list. */
+const SORTS = { ref: "settlementRef", period: "periodEnd", payout: "expectedPayout" };
+const settlementRowId = (row: SettlementListItem) => row.id;
+
 export function SettlementsWorkbench({
-  rows,
-  totalRows,
-  filters,
+  list,
+  channels,
   settlement,
   flaggedOnly,
   canManage,
   sandbox,
 }: {
-  rows: SettlementListItem[];
-  totalRows: number;
-  filters: { status?: string; channel?: string; page: number; pageSize: number };
+  list: ListPage<SettlementListItem>;
+  /** Channels that have settlements. */
+  channels: string[];
   settlement: SettlementDetail | null;
   flaggedOnly: boolean;
   canManage: boolean;
@@ -37,25 +40,43 @@ export function SettlementsWorkbench({
   const t = useTranslations("reconciliation");
   const tChannel = useTranslations("channels");
   const locale = useLocale();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const [importOpen, setImportOpen] = useState(false);
 
-  const push = useCallback(
-    (patch: Record<string, string | undefined>) => {
-      const next = new URLSearchParams(searchParams.toString());
-      for (const [key, value] of Object.entries(patch)) {
-        if (!value) next.delete(key);
-        else next.set(key, value);
-      }
-      router.push(`/reconciliation/settlements?${next.toString()}`, { scroll: false });
-    },
-    [router, searchParams]
+  const search = useListSearch(list);
+  const { patch: push } = search;
+  const options = useMemo(
+    () => ({ channel: channels.map((c) => ({ value: c, label: tChannel.has(c as "amazon") ? tChannel(c as "amazon") : c })) }),
+    [channels, tChannel]
   );
-
-  const pageCount = Math.max(1, Math.ceil(totalRows / filters.pageSize));
-  const from = totalRows === 0 ? 0 : (filters.page - 1) * filters.pageSize + 1;
-  const to = Math.min(filters.page * filters.pageSize, totalRows);
+  const columns = useMemo<ColumnDef<SettlementListItem>[]>(
+    () => [
+      {
+        id: "ref",
+        header: t("settlementRef"),
+        cell: ({ row }) => (
+          <button type="button" className="min-h-11 cursor-pointer font-mono tabular-nums hover:underline" onClick={() => push({ settlementId: row.original.id })}>
+            {row.original.settlementRef}
+          </button>
+        ),
+      },
+      { id: "channel", header: t("channel"), cell: ({ row }) => (tChannel.has(row.original.channel as "amazon") ? tChannel(row.original.channel as "amazon") : row.original.channel) },
+      {
+        id: "period",
+        header: t("period"),
+        cell: ({ row }) => <span className="whitespace-nowrap tabular-nums text-muted-foreground">{formatDate(row.original.periodStart, locale, "UTC")} – {formatDate(row.original.periodEnd, locale, "UTC")}</span>,
+      },
+      {
+        id: "status",
+        header: t("statusLabel"),
+        cell: ({ row }) => <StatusBadge tone={row.original.flaggedCount > 0 ? "warning" : "info"}>{t(`settlementStatus.${row.original.status}` as "settlementStatus.open")}</StatusBadge>,
+      },
+      { id: "payout", header: t("expectedPayout"), cell: ({ row }) => <span className="tabular-nums">{formatMoney(row.original.totals.expectedPayout, row.original.currency, locale)}</span> },
+      { id: "flagged", header: t("flagged"), cell: ({ row }) => <span className="tabular-nums">{row.original.flaggedCount}</span> },
+    ],
+    [locale, push, t, tChannel]
+  );
+  const table = useListTable({ list, search, options, columns, rowId: settlementRowId, sorts: SORTS });
   const settlementId = searchParams.get("settlementId");
 
   return (
@@ -71,101 +92,14 @@ export function SettlementsWorkbench({
           </Button>
         ) : null}
       </div>
-      <form
-        className="flex flex-wrap items-end gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const fd = new FormData(e.currentTarget);
-          push({ status: String(fd.get("status") ?? "") || undefined, channel: String(fd.get("channel") ?? "") || undefined, page: "1" });
-        }}
-      >
-        <div className="space-y-1">
-          <Label htmlFor="stl-status">{t("statusLabel")}</Label>
-          <NativeSelect id="stl-status" name="status" key={filters.status ?? ""} defaultValue={filters.status ?? ""} className="min-h-11">
-            <option value="">{t("filterAny")}</option>
-            {SETTLEMENT_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {t(`settlementStatus.${s}` as "settlementStatus.open")}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="stl-channel">{t("channel")}</Label>
-          <Input id="stl-channel" name="channel" key={filters.channel ?? ""} defaultValue={filters.channel ?? ""} className="min-h-11" placeholder={t("channelHint")} />
-        </div>
-        <Button type="submit" variant="outline" className="min-h-11">
-          {t("applyFilters")}
-        </Button>
-      </form>
-      <TableWrap>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("settlementRef")}</TableHead>
-              <TableHead>{t("channel")}</TableHead>
-              <TableHead>{t("period")}</TableHead>
-              <TableHead>{t("statusLabel")}</TableHead>
-              <TableHead className="text-right">{t("expectedPayout")}</TableHead>
-              <TableHead className="text-right">{t("flagged")}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.length ? (
-              rows.map((row) => (
-                <TableRow key={row.id}>
-                  <TableCell>
-                    <button type="button" className="min-h-11 cursor-pointer font-mono tabular-nums hover:underline" onClick={() => push({ settlementId: row.id })}>
-                      {row.settlementRef}
-                    </button>
-                  </TableCell>
-                  <TableCell>{tChannel.has(row.channel as "amazon") ? tChannel(row.channel as "amazon") : row.channel}</TableCell>
-                  <TableCell className="tabular-nums text-muted-foreground">
-                    {formatDate(row.periodStart, locale)} – {formatDate(row.periodEnd, locale)}
-                  </TableCell>
-                  <TableCell>
-                    <StatusBadge tone={row.flaggedCount > 0 ? "warning" : "info"}>{t(`settlementStatus.${row.status}` as "settlementStatus.open")}</StatusBadge>
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">{formatMoney(row.totals.expectedPayout, row.currency, locale)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{row.flaggedCount}</TableCell>
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
-                  {t("emptySettlements")}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </TableWrap>
-      <Pager from={from} to={to} total={totalRows} page={filters.page} pageCount={pageCount} onPrev={() => push({ page: String(filters.page - 1) })} onNext={() => push({ page: String(filters.page + 1) })} t={t} />
+      <SearchPanel search={search} options={options} label={t("settlementSearch")} />
+      <ColumnsMenu table={table.table} />
+      <ListTable state={table} empty={t("emptySettlements")} />
+      <ListPager list={list} search={search} />
       {settlementId && settlement ? (
-        <SettlementDrawer flaggedOnly={flaggedOnly} settlement={settlement} canManage={canManage} onClose={() => push({ settlementId: undefined, linePage: undefined, flagged: undefined })} />
+        <SettlementDrawer flaggedOnly={flaggedOnly} settlement={settlement} canManage={canManage} onClose={() => push({ settlementId: undefined, linePage: undefined, flaggedLines: undefined })} />
       ) : null}
       {canManage ? <SettlementImportDrawer open={importOpen} sandbox={sandbox} onClose={() => setImportOpen(false)} /> : null}
-    </div>
-  );
-}
-
-function TableWrap({ children }: { children: React.ReactNode }) {
-  return <div className="overflow-x-auto rounded-md border">{children}</div>;
-}
-
-function Pager({ from, to, total, page, pageCount, onPrev, onNext, t }: { from: number; to: number; total: number; page: number; pageCount: number; onPrev: () => void; onNext: () => void; t: ReturnType<typeof useTranslations<"reconciliation">> }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-      <p>{t("resultCount", { from, to, total })}</p>
-      <div className="flex gap-2">
-        <Button type="button" variant="outline" className="min-h-11" disabled={page <= 1} onClick={onPrev}>
-          {t("prevPage")}
-        </Button>
-        <span className="inline-flex min-h-11 items-center tabular-nums">{t("pageOf", { page, total: pageCount })}</span>
-        <Button type="button" variant="outline" className="min-h-11" disabled={page >= pageCount} onClick={onNext}>
-          {t("nextPage")}
-        </Button>
-      </div>
     </div>
   );
 }

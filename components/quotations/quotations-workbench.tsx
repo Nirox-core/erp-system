@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-  type ColumnDef,
-  type VisibilityState,
-} from "@tanstack/react-table";
+import type { ColumnDef } from "@tanstack/react-table";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo, useState, useTransition } from "react";
@@ -14,26 +8,29 @@ import { useMemo, useState, useTransition } from "react";
 import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
 import { quoteSettingsSchema } from "@/lib/crm/schemas";
 import { saveQuoteSettingsAction } from "@/app/(dashboard)/quotations/actions";
-import { Pager } from "@/components/crm/pager";
-import { useQueryPatch } from "@/components/crm/use-query-patch";
 import { QuotationDrawer } from "@/components/quotations/quotation-drawer";
 import { QuoteStatusBadges } from "@/components/quotations/quote-status";
 import { isExpiring } from "@/components/quotations/quote-status";
+import { ColumnsMenu, ListPager, ListTable, useListTable } from "@/components/search/list-table";
+import { useListSearch } from "@/components/search/use-list-search";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect } from "@/components/ui/native-select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SearchPanel } from "@/components/ui/search-panel";
 import { Textarea } from "@/components/ui/textarea";
 import type { QuoteDetail, QuoteListItem, QuoteSettingsDto } from "@/lib/crm/dto";
-import { QUOTE_STATUSES } from "@/lib/crm/schemas";
 import { formatDateTime, formatMoney } from "@/lib/format";
+import type { ListPage } from "@/lib/search/page";
 import type { TaxCodeTable } from "@/lib/tax/rates";
 import type { TransportSettingsDTO } from "@/lib/tax/transport-schemas";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import type { B2bAccountDto } from "@/lib/orders/dto";
+
+/** Column -> sort of the list. */
+const SORTS = { number: "quoteNumber", buyer: "buyerName", total: "total", expires: "expiresAt", created: "createdAt" };
+const HIDDEN_COLUMNS = ["created"];
+const quoteId = (row: QuoteListItem) => row.id;
 
 function statusLabel(t: ReturnType<typeof useTranslations<"quotations">>, status: string): string {
   switch (status) {
@@ -59,12 +56,7 @@ function statusLabel(t: ReturnType<typeof useTranslations<"quotations">>, status
 }
 
 export function QuotationsWorkbench({
-  rows,
-  total,
-  page,
-  pageSize,
-  query,
-  status,
+  list,
   nowMs,
   timeZone,
   quote,
@@ -90,12 +82,7 @@ export function QuotationsWorkbench({
   canSettings,
   historySlot,
 }: {
-  rows: QuoteListItem[];
-  total: number;
-  page: number;
-  pageSize: number;
-  query: string;
-  status?: string;
+  list: ListPage<QuoteListItem>;
   nowMs: number;
   timeZone: string;
   quote: QuoteDetail | null;
@@ -123,8 +110,16 @@ export function QuotationsWorkbench({
 }) {
   const t = useTranslations("quotations");
   const locale = useLocale();
-  const push = useQueryPatch("/quotations");
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
+  const search = useListSearch(list);
+  const { patch: push } = search;
+  const options = useMemo(
+    () => ({
+      assignee: assignees.map((p) => ({ value: p.userId, label: p.name })),
+      b2bAccountId: accounts.map((a) => ({ value: a.id, label: a.name })),
+      leadId: leads.map((l) => ({ value: l.id, label: l.title })),
+    }),
+    [accounts, assignees, leads]
+  );
   const [banner, setBanner] = useState<string | null>(null);
   const [issued, setIssued] = useState<{ id: string; revision: number; path: string } | null>(null);
 
@@ -182,18 +177,16 @@ export function QuotationsWorkbench({
           </time>
         ),
       },
+      {
+        id: "created",
+        header: t("colCreated"),
+        cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.createdAt}>{formatDateTime(row.original.createdAt, locale, timeZone)}</time>,
+      },
     ],
     [locale, nowMs, push, t, timeZone]
   );
 
-  const table = useReactTable({
-    data: rows,
-    columns,
-    state: { columnVisibility },
-    onColumnVisibilityChange: setColumnVisibility,
-    getCoreRowModel: getCoreRowModel(),
-    getRowId: (row) => row.id,
-  });
+  const table = useListTable({ list, search, options, columns, rowId: quoteId, sorts: SORTS, hidden: HIDDEN_COLUMNS });
 
   // A revoked or superseded link must not stay on offer.
   const issuedLink =
@@ -213,78 +206,10 @@ export function QuotationsWorkbench({
         ) : null}
       </div>
       {banner ? <Alert variant="success">{banner}</Alert> : null}
-      <form
-        className="flex flex-wrap items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const fd = new FormData(event.currentTarget);
-          push({ q: String(fd.get("q") ?? ""), status: String(fd.get("status") ?? ""), page: undefined });
-        }}
-      >
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <Label htmlFor="qt-q">{t("search")}</Label>
-          <Input id="qt-q" name="q" defaultValue={query} className="min-h-11" />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="qt-status">{t("statusFilter")}</Label>
-          <NativeSelect id="qt-status" name="status" className="min-h-11" defaultValue={status ?? ""}>
-            <option value="">{t("statusAll")}</option>
-            {QUOTE_STATUSES.map((item) => (
-              <option key={item} value={item}>
-                {statusLabel(t, item)}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
-        <Button type="submit" className="min-h-11 cursor-pointer">{t("search")}</Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline" className="min-h-11 cursor-pointer">{t("columns")}</Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent>
-            {table.getAllColumns().filter((column) => column.getCanHide()).map((column) => (
-              <DropdownMenuItem key={column.id} onSelect={(event) => { event.preventDefault(); column.toggleVisibility(); }}>
-                {String(column.columnDef.header)}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </form>
-      <div className="overflow-x-auto rounded-md border">
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((group) => (
-              <TableRow key={group.id}>
-                {group.headers.map((header) => (
-                  <TableHead key={header.id}>{flexRender(header.column.columnDef.header, header.getContext())}</TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {rows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={columns.length} className="h-24 text-center text-muted-foreground">{t("empty")}</TableCell>
-              </TableRow>
-            ) : table.getRowModel().rows.map((row) => (
-              <TableRow key={row.id}>
-                {row.getVisibleCells().map((cell) => (
-                  <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
-                ))}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-      <Pager
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        previous={t("previous")}
-        next={t("next")}
-        summary={t("resultCount", { from: total === 0 ? 0 : (page - 1) * pageSize + 1, to: Math.min(page * pageSize, total), total })}
-        onPage={(nextPage) => push({ page: String(nextPage) })}
-      />
+      <SearchPanel search={search} options={options} label={t("search")} />
+      <ColumnsMenu table={table.table} />
+      <ListTable state={table} empty={t("empty")} />
+      <ListPager list={list} search={search} />
       {canSettings ? <QuoteSettingsForm settings={settings} /> : null}
       {openNew || quote ? (
         <QuotationDrawer
@@ -314,7 +239,7 @@ export function QuotationsWorkbench({
           notice={banner}
           defaultReserve={settings.reserveOnAccept}
           historySlot={openNew ? null : historySlot}
-          onClose={() => { setBanner(null); push({ quotationId: undefined, new: undefined, leadId: undefined, accountId: undefined, dealId: undefined }); }}
+          onClose={() => { setBanner(null); push(openNew ? { new: undefined, leadId: undefined, accountId: undefined, dealId: undefined } : { quotationId: undefined }); }}
         />
       ) : null}
     </div>

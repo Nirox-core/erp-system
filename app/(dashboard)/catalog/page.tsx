@@ -1,20 +1,23 @@
 import { forbidden } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
-import { ZodError } from "zod";
 
 import { getTenantDefaultExtraCosts } from "@/app/(dashboard)/catalog/actions";
 import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
 import { CatalogWorkbench, type CatalogSection } from "@/components/catalog/catalog-workbench";
 import { ProductChannelsTab } from "@/components/integrations/product-channels-tab";
+import { ListRefused } from "@/components/search/list-refused";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
-import { CatalogForbiddenError, getProductDetail, listCatalogFacets, listProducts, listWarehouses } from "@/lib/catalog/queries";
-import { productListFiltersSchema, type ProductListFilters } from "@/lib/catalog/schemas";
+import { CATALOG_ITEM_LIST, CATALOG_PRODUCT_LIST, CatalogForbiddenError, getCatalogMeta, getProductDetail, listCatalogFacets, listWarehouses } from "@/lib/catalog/queries";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import { MarketplaceForbiddenError } from "@/lib/marketplace/queries";
 import { listProductStores, listStoreOptions } from "@/lib/marketplace/store-queries";
+import type { RawSearchParams } from "@/lib/filter-input";
+import { loadList, openDefault } from "@/lib/search/page";
+import { normalizeTaxCode } from "@/lib/tax/engine";
+import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +28,12 @@ type PageProps = {
 function pickOne(value: string | string[] | undefined): string | undefined {
   if (Array.isArray(value)) return value[0];
   return value;
+}
+
+/** What each section reads: an item's type and variants mean nothing for a Product, and no item is a bundle. */
+function sectionParams(section: CatalogSection, raw: RawSearchParams): RawSearchParams {
+  if (section === "products") return { ...raw, itemKind: undefined, kind: undefined };
+  return { ...raw, kind: pickOne(raw.kind) === "bundle" ? undefined : raw.kind };
 }
 
 export default async function CatalogPage({ searchParams }: PageProps) {
@@ -44,61 +53,40 @@ export default async function CatalogPage({ searchParams }: PageProps) {
     );
   }
 
-  let filters: ProductListFilters;
-  let list;
-  let section: CatalogSection;
-  let sectionTotals: Record<CatalogSection, number>;
-  let facets;
-  let stores;
-  try {
-    const asked = productListFiltersSchema.parse({
-      section: pickOne(raw.section) || undefined,
-      itemKind: pickOne(raw.itemKind) || undefined,
-      q: pickOne(raw.q),
-      category: pickOne(raw.category),
-      brand: pickOne(raw.brand),
-      kind: pickOne(raw.kind),
-      tax: pickOne(raw.tax) || undefined,
-      store: pickOne(raw.store) || undefined,
-      listing: pickOne(raw.listing) || undefined,
-      stockAttention: pickOne(raw.stockAttention),
-      lowStockOnly: pickOne(raw.lowStockOnly),
-      sort: pickOne(raw.sort),
-      dir: pickOne(raw.dir),
-      page: pickOne(raw.page),
-      pageSize: pickOne(raw.pageSize),
-    });
-    // Links from before the two sections: kind=bundle meant Products, and a link to one product opens where it lives.
-    section = variantOf ? "items" : (asked.section ?? (asked.kind === "bundle" || detail?.product.isBundle ? "products" : "items"));
-    const shared: ProductListFilters = { ...asked, kind: "all", itemKind: undefined, purpose: undefined };
-    filters = section === "products" ? { ...shared, section } : { ...asked, section, kind: asked.kind === "bundle" ? "all" : asked.kind, purpose: undefined };
-    const other: CatalogSection = section === "products" ? "items" : "products";
-    let elsewhere: Awaited<ReturnType<typeof listProducts>>;
-    [list, elsewhere, facets, stores] = await Promise.all([
-      listProducts(filters),
-      listProducts({ ...shared, section: other, page: 1, pageSize: 1 }),
-      listCatalogFacets(),
-      listStoreOptions(),
-    ]);
-    // A link that names no section (the tax code banner) opens where the matches are.
-    if (!asked.section && !openNew && !detail && section === "items" && list.total === 0 && elsewhere.total > 0) {
-      section = "products";
-      filters = { ...shared, section };
-      elsewhere = list;
-      list = await listProducts(filters);
-    }
-    sectionTotals = section === "products" ? { products: list.total, items: elsewhere.total } : { items: list.total, products: elsewhere.total };
-  } catch (err) {
+  const named = pickOne(raw.section);
+  const asked: CatalogSection | null = named === "items" || named === "products" ? named : null;
+  // Links from before the two sections: kind=bundle meant Products, and a link to one product opens where it lives.
+  let section: CatalogSection = variantOf ? "items" : (asked ?? (pickOne(raw.kind) === "bundle" || detail?.product.isBundle ? "products" : "items"));
+  await openDefault(section === "products" ? "catalog_products" : "catalog_items", "main", { ...raw, section }, "/catalog");
+
+  const load = (target: CatalogSection, params: RawSearchParams) =>
+    loadList(target === "products" ? CATALOG_PRODUCT_LIST : CATALOG_ITEM_LIST, sectionParams(target, params), { role: session.role });
+  const other: CatalogSection = section === "products" ? "items" : "products";
+  const [first, second, facets, stores, meta, shell] = await Promise.all([
+    load(section, raw),
+    load(other, { ...raw, page: "1", pageSize: "1", groupBy: undefined }),
+    listCatalogFacets(),
+    listStoreOptions(),
+    getCatalogMeta(),
+    getShellData(),
+  ]).catch((err: unknown) => {
     if (err instanceof CatalogForbiddenError) forbidden();
-    if (err instanceof ZodError) {
-      return (
-        <Alert variant="destructive" className="max-w-3xl">
-          {t("invalidFilters")}
-        </Alert>
-      );
-    }
     throw err;
+  });
+  let [result, elsewhere] = [first, second];
+  // A link that names no section (the tax code banner) opens where the matches are.
+  if (!asked && !openNew && !detail && section === "items" && result.list?.total === 0 && (elsewhere.list?.total ?? 0) > 0) {
+    section = "products";
+    [result, elsewhere] = [await load(section, raw), result];
   }
+  if (result.refused) return <ListRefused reason={result.refused} href={`/catalog?section=${section}`} />;
+  const { list } = result;
+  // `?tax=code:gst5` finds GST5; the chip and the tick in the panel then need the code as it is written in the settings.
+  const { tax } = list.search.filters;
+  const known = facets.tax?.usesCodes ? facets.tax.codes.map((c) => `code:${c.code}`) : [];
+  if (tax) list.search.filters.tax = tax.map((v) => known.find((k) => normalizeTaxCode(k) === normalizeTaxCode(v)) ?? v);
+  const elsewhereTotal = elsewhere.list?.total ?? 0;
+  const sectionTotals: Record<CatalogSection, number> = section === "products" ? { products: list.total, items: elsewhereTotal } : { items: list.total, products: elsewhereTotal };
 
   const canManage = can(session.role, "catalog.manage");
   const canAdjust = can(session.role, "inventory.adjust");
@@ -147,11 +135,12 @@ export default async function CatalogPage({ searchParams }: PageProps) {
     <div className="mx-auto w-full max-w-7xl space-y-4">
       <CatalogWorkbench
         list={list}
+        meta={meta}
+        timeZone={shell.tenant.timezone ?? "UTC"}
         section={section}
         sectionTotals={sectionTotals}
         defaultExtraCosts={defaultExtraCosts}
         facets={facets}
-        filters={filters}
         stores={stores}
         canManageListings={can(session.role, "listings.manage")}
         canManage={canManage}

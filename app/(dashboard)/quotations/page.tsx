@@ -6,28 +6,22 @@ import { z } from "zod";
 import { EntityHistoryTab } from "@/components/audit/entity-history-tab";
 import { CrmSubnav } from "@/components/crm/crm-subnav";
 import { QuotationsWorkbench } from "@/components/quotations/quotations-workbench";
+import { ListRefused } from "@/components/search/list-refused";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { requirePagePermission } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/rbac";
 import { CatalogForbiddenError, listTaxProfileOptions, listWarehouses } from "@/lib/catalog/queries";
 import type { QuoteDetail } from "@/lib/crm/dto";
-import { getQuotation, getQuoteSettings, listAssignees, listLeads, listPriceLists, listQuotations } from "@/lib/crm/queries";
+import { getQuotation, getQuoteSettings, listAssignees, listLeads, listPriceLists, QUOTATION_LIST } from "@/lib/crm/queries";
 import { OrdersForbiddenError, listB2bAccounts } from "@/lib/orders/queries";
-import { QUOTE_STATUSES } from "@/lib/crm/schemas";
+import { loadList, openDefault } from "@/lib/search/page";
 import { getTransportSettings } from "@/lib/tax/queries";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
 
 const optional = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) || undefined;
-
-const filtersSchema = z.object({
-  q: z.string().trim().max(200).optional(),
-  status: z.enum(QUOTE_STATUSES).optional(),
-  page: z.coerce.number().int().min(1).max(10_000).default(1),
-  pageSize: z.coerce.number().int().min(1).max(100).default(25),
-});
 
 function present(quote: QuoteDetail): QuoteDetail {
   return { ...quote, revisions: quote.revisions.map((rev) => ({ ...rev, snapshot: {} })) };
@@ -44,25 +38,14 @@ export default async function QuotationsPage({
   const openNew = optional(raw.new) === "1";
   const quotationId = openNew ? undefined : optional(raw.quotationId);
   if (quotationId && !z.guid().safeParse(quotationId).success) return <Alert variant="destructive">{t("notFound")}</Alert>;
-  let filters;
-  try {
-    filters = filtersSchema.parse({
-      status: optional(raw.status),
-      q: optional(raw.q),
-      page: optional(raw.page),
-      pageSize: optional(raw.pageSize),
-    });
-  } catch {
-    return <Alert variant="destructive">{t("invalidFilters")}</Alert>;
-  }
-
-  let list;
-  try {
-    list = await listQuotations(filters);
-  } catch (err) {
+  await openDefault("quotations", "main", raw, "/quotations");
+  // On a new quotation these name what it is for, not what the list shows.
+  const listed = openNew ? { ...raw, leadId: undefined, dealId: undefined } : raw;
+  const { list, refused } = await loadList(QUOTATION_LIST, listed, { role: session.role }).catch((err: unknown) => {
     if (err instanceof OrdersForbiddenError) forbidden();
     throw err;
-  }
+  });
+  if (refused) return <ListRefused reason={refused} href="/quotations" />;
   const quote = quotationId ? await getQuotation(quotationId) : null;
   if (quotationId && !quote) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
@@ -115,12 +98,7 @@ export default async function QuotationsPage({
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
       <CrmSubnav />
       <QuotationsWorkbench
-        rows={list.rows}
-        total={list.total}
-        page={list.page}
-        pageSize={list.pageSize}
-        query={filters.q ?? ""}
-        status={filters.status}
+        list={list}
         nowMs={Date.now()}
         timeZone={shell.tenant.timezone ?? "UTC"}
         quote={quote ? present(quote) : null}
