@@ -420,6 +420,9 @@ test("supplier return: draft without a PDF, issued debit note, supplier credit i
   await dialog(page).getByRole("option").filter({ hasText: box }).getByRole("button").click();
   await dialog(page).getByLabel("Quantity").fill("10");
   await dialog(page).getByLabel("Unit price").fill("40");
+  // Starts with the item's own rate; this supplier charges no tax.
+  await expect(dialog(page).getByLabel("Tax %")).not.toHaveValue("0");
+  await dialog(page).getByLabel("Tax %").fill("0");
   await dialog(page).getByRole("button", { name: "Save changes" }).click();
   await page.waitForURL(/poId=/);
   const poId = param(page, "poId");

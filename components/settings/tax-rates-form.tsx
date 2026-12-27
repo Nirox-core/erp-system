@@ -17,6 +17,8 @@ import { normalizeTaxCode } from "@/lib/tax/engine";
 import { INDIA_STARTER, MAX_TAX_CODES, taxRatesUpdateSchema, ZERO_RATE_CATEGORIES, type ZeroRateCategory } from "@/lib/tax/rates";
 import type { TaxRatesDTO } from "@/lib/tax/queries";
 
+import { useTaxStamp } from "./tax-stamp";
+
 type Row = { key: number; code: string; rate: string; category: ZeroRateCategory | "" };
 
 /** Same reading of the rate as the saved value: "0", "0.0" and "0.00" are all 0%. */
@@ -36,6 +38,7 @@ const ERROR_CODES = [
 export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEdit: boolean }) {
   const t = useTranslations("settings.taxRates");
   const router = useRouter();
+  const stamp = useTaxStamp();
   const locale = useLocale();
   const nextKey = useRef(initial.codes.length);
   const [defaultRate, setDefaultRate] = useState(initial.defaultRate ?? "");
@@ -88,8 +91,9 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
     e.preventDefault();
     if (pending) return;
     clearErrors();
+    const sent = stamp.current(initial.updatedAt);
     const payload = {
-      expectedUpdatedAt: initial.updatedAt,
+      expectedUpdatedAt: sent,
       defaultRate,
       codes: initial.usesCodes
         ? rows.map((row) => {
@@ -105,6 +109,7 @@ export function TaxRatesForm({ initial, canEdit }: { initial: TaxRatesDTO; canEd
         setError(fields.report(result));
         return;
       }
+      stamp.saved(sent, result.data.updatedAt);
       fields.saved(t("saved"));
       router.refresh();
     });

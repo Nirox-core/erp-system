@@ -274,7 +274,7 @@ describe("tax codes on products", () => {
     assert.deepEqual(await skus("none"), [sku("F3")]);
     assert.equal((await exportProductsCsv({ q: `TC-${RUN}-F`, tax: "unknown" })).rowCount, 1);
     const facets = await listCatalogFacets();
-    assert.deepEqual(facets.tax, { usesCodes: true, defaultRate: "18", codes: [{ code: "GST5", rate: "5" }, { code: "GST12", rate: "12" }] });
+    assert.deepEqual(facets.tax, { usesCodes: true, isGst: true, defaultRate: "18", codes: [{ code: "GST5", rate: "5" }, { code: "GST12", rate: "12" }] });
 
     const total = (await listProducts({ tax: "unknown", pageSize: 1 })).total;
     assert.ok(total >= 1);

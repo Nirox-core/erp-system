@@ -165,7 +165,7 @@ test.describe("tax on orders, quotations and POS", () => {
     await expect(next.getByTestId("line-tax")).toHaveText("Tax GST12 · 12%");
   });
 
-  test("change tax on a new order and on a saved one, always with a reason", async ({ page }) => {
+  test("change tax on a new order and on a saved one, with or without a reason", async ({ page }) => {
     const sku = `${tag}-CHG`;
     await withOwner((sql) => sql`
       insert into public.products (tenant_id, sku, name, selling_price, tax_code) values (${TENANT_ONE}, ${sku}, 'Change widget', 100, 'GST12')`);
@@ -174,11 +174,13 @@ test.describe("tax on orders, quotations and POS", () => {
     const form = await startOrder(page, sku, `Change ${tag}`);
     await expect(form.getByLabel("Tax code").locator("option")).toHaveText(["Use the product's tax code", "GST5 · 4%", "GST12 · 12%"]);
     await form.getByLabel("Tax code").selectOption("GST5");
-    await expect(form.getByText("Write at least 3 characters.")).toBeVisible();
-    await expect(form.getByRole("button", { name: "Create order" })).toBeDisabled();
-    await form.getByLabel("Reason for the change").fill("Book, not stationery");
+    // The reason is optional, but a half-typed one is refused.
+    await form.getByLabel("Reason (optional)").fill("ab");
+    await form.getByRole("button", { name: "Create order" }).click();
+    await expect(form.getByLabel("Reason (optional)")).toHaveAttribute("aria-invalid", "true");
+    await form.getByLabel("Reason (optional)").fill("Book, not stationery");
     await expect(form.getByTestId("line-tax")).toHaveText("Tax GST5 · 4%", { timeout: 30_000 });
-    await form.getByLabel("Reason for the change").scrollIntoViewIfNeeded();
+    await form.getByLabel("Reason (optional)").scrollIntoViewIfNeeded();
     await screenCheck(page);
     await page.screenshot({ path: test.info().outputPath("order-override.png") });
     await createOrder(page);
@@ -187,15 +189,14 @@ test.describe("tax on orders, quotations and POS", () => {
     await expect(drawer.getByText("Changed by hand: Book, not stationery")).toBeVisible();
     await expect(drawer.getByText("₹104.00").first()).toBeVisible();
     await drawer.getByRole("button", { name: "Change tax" }).click();
-    await drawer.getByLabel("Tax code").selectOption("GST12");
     await expect(drawer.getByRole("button", { name: "Save tax" })).toBeDisabled();
-    await drawer.getByLabel("Reason for the change").fill("It was right before");
+    await drawer.getByLabel("Tax code").selectOption("GST12");
     await screenCheck(page);
     await page.screenshot({ path: test.info().outputPath("saved-override.png") });
     await drawer.getByRole("button", { name: "Save tax" }).click();
     await expect(page.getByText("Tax changed. The order total is updated.")).toBeVisible({ timeout: 30_000 });
     await expect(drawer.getByText("₹112.00").first()).toBeVisible();
-    await expect(drawer.getByText("Changed by hand: It was right before")).toBeVisible();
+    await expect(drawer.getByText("Changed by hand", { exact: true })).toBeVisible();
   });
 
   test("quotation: an override is saved, reloads when edited, and a rep only sees it", async ({ page, browser }) => {
@@ -209,7 +210,7 @@ test.describe("tax on orders, quotations and POS", () => {
     await drawer.getByLabel("Add product").press("Enter");
     await expect(drawer.getByTestId("line-tax")).toContainText("Tax GST12 · 12%", { timeout: 30_000 });
     await drawer.getByLabel("Tax code").selectOption("GST5");
-    await drawer.getByLabel("Reason for the change").fill("Agreed rate");
+    await drawer.getByLabel("Reason (optional)").fill("Agreed rate");
     await expect(drawer.getByTestId("line-tax")).toContainText("Tax GST5 · 4%", { timeout: 30_000 });
     await screenCheck(page);
     await page.screenshot({ path: test.info().outputPath("quote-override.png") });
@@ -217,7 +218,7 @@ test.describe("tax on orders, quotations and POS", () => {
     await page.waitForURL(/quotationId=/, { timeout: 60_000 });
     await page.reload();
     await expect(drawer.getByLabel("Tax code")).toHaveValue("GST5");
-    await expect(drawer.getByLabel("Reason for the change")).toHaveValue("Agreed rate");
+    await expect(drawer.getByLabel("Reason (optional)")).toHaveValue("Agreed rate");
 
     const id = new URL(page.url()).searchParams.get("quotationId")!;
     await withOwner((sql) => sql`
@@ -238,7 +239,7 @@ test.describe("tax on orders, quotations and POS", () => {
     expect(note).toEqual({ kind: "override", reason: "Agreed rate" });
   });
 
-  test("POS shows code, rate and the warning, with nothing to change", async ({ page }) => {
+  test("POS shows code, rate and the warning", async ({ page }) => {
     const sku = `${tag}-POS`;
     await withOwner((sql) => sql`
       insert into public.products (tenant_id, sku, name, selling_price, tax_code) values (${TENANT_ONE}, ${sku}, 'Till widget', 100, 'OLDVAT')`);
@@ -256,7 +257,7 @@ test.describe("tax on orders, quotations and POS", () => {
     await page.getByLabel("SKU or barcode").fill(sku);
     await page.getByLabel("SKU or barcode").press("Enter");
     await expect(page.getByText("OLDVAT has no rate, so the default 18% is used.")).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByLabel("Tax code")).toHaveCount(0);
+    await expect(page.getByLabel("Tax code")).toHaveValue("");
     await screenCheck(page);
     await page.screenshot({ path: test.info().outputPath("pos-fallback.png"), fullPage: true });
     await page.getByRole("button", { name: "Checkout" }).click();

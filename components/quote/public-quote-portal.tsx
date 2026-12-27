@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { PublicQuoteDto } from "@/lib/crm/dto";
 import { formatAddress, formatSupportContact } from "@/lib/orders/dto";
-import { formatDate, formatMoney } from "@/lib/format";
+import { formatDate, formatMoney, formatNumber } from "@/lib/format";
 import { accentStyle } from "@/lib/color";
 
 /**
@@ -177,13 +177,17 @@ function QuoteDocument({
                       <div>
                         <p>{line.description}</p>
                         {line.sku ? <p className="font-mono text-xs tabular-nums text-zinc-600">{line.sku}</p> : null}
+                        {quote.taxRegime === "IN_GST" && line.hsnSac ? <p className="text-xs tabular-nums text-zinc-600">{t("hsnSac", { code: line.hsnSac })}</p> : null}
                       </div>
                     </div>
                   </td>
                   <td className="px-3 py-3 tabular-nums">{line.quantity}</td>
                   {quote.showMrp ? <td className="px-3 py-3 tabular-nums">{formatMoney(line.mrp, quote.currency, locale)}</td> : null}
                   <td className="px-3 py-3 tabular-nums">{formatMoney(line.unitPrice, quote.currency, locale)}</td>
-                  <td className="px-3 py-3 tabular-nums">{formatMoney(line.taxAmount, quote.currency, locale)}</td>
+                  <td className="px-3 py-3 tabular-nums">
+                    <p>{formatMoney(line.taxAmount, quote.currency, locale)}</p>
+                    <p className="text-xs text-zinc-600">{formatNumber(line.taxRate, locale)}%</p>
+                  </td>
                   <td className="px-3 py-3 tabular-nums">{formatMoney(line.lineTotal, quote.currency, locale)}</td>
                 </tr>
               ))}

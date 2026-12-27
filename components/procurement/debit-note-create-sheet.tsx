@@ -225,7 +225,7 @@ function DraftForm({ data, onSaved }: { data: CreateDebitNoteData; onSaved: (id:
           {po ? (
             lines.length === 0 ? <p className="text-sm text-muted-foreground">{t("nothingReceived")}</p> : null
           ) : (
-            <SkuCombobox label={t("addProduct")} purpose="purchase" warehouseId={warehouseId} excludeBundles onPick={(hit) => setLines((prev) => [...prev, { ...toDraft({ productId: hit.id, sku: hit.sku, name: hit.name, received: "0", unitCost: "", taxRate: "0", trackExpiry: hit.trackExpiry }, null), quantity: "1" }])} />
+            <SkuCombobox label={t("addProduct")} purpose="purchase" warehouseId={warehouseId} excludeBundles onPick={(hit) => setLines((prev) => [...prev, { ...toDraft({ productId: hit.id, sku: hit.sku, name: hit.name, received: "0", unitCost: "", taxRate: hit.defaultTaxRate ?? "0", trackExpiry: hit.trackExpiry }, null), quantity: "1" }])} />
           )}
           {lines.map((l, index) => {
             const id = `dn-line-${index}`;

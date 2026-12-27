@@ -532,7 +532,7 @@ export async function listTaxProfileOptions(): Promise<
       countryCode: r.country_code,
       taxRegime: r.tax_regime,
       isDefault: r.is_default,
-      taxCodes: { usesCodes: regimeUsesTaxCodes(r.tax_regime), ...readTaxRates(r.config) },
+      taxCodes: { usesCodes: regimeUsesTaxCodes(r.tax_regime), isGst: r.tax_regime === "IN_GST", ...readTaxRates(r.config) },
     }));
   });
 }

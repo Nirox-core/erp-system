@@ -163,11 +163,12 @@ export function PoDrawer({
     setError(null);
   }
 
+  /** The item's own tax rate is only a start: the supplier's bill may say something else. */
   function pickProduct(lineKey: string, hit: ProductSearchHit | null) {
     setLines((current) =>
       current.map((line) =>
         line.key === lineKey
-          ? { ...line, productId: hit?.id ?? "", sku: hit?.sku ?? "", name: hit?.name ?? "", unitPrice: line.unitPrice, supplierSku: hit?.id === line.productId ? line.supplierSku : null }
+          ? { ...line, productId: hit?.id ?? "", sku: hit?.sku ?? "", name: hit?.name ?? "", supplierSku: hit?.id === line.productId ? line.supplierSku : null, ...(hit && hit.id !== line.productId ? { taxRate: hit.defaultTaxRate ?? "0" } : {}) }
           : line
       )
     );
@@ -399,7 +400,7 @@ export function PoDrawer({
                         </div>
                       </div>
                       {lines.length > 1 ? (
-                        <Button type="button" variant="ghost" size="sm" onClick={() => { setLines((ls) => ls.filter((l) => l.key !== line.key)); fields.clear("lines"); }}>
+                        <Button type="button" variant="ghost" className="min-h-11" onClick={() => { setLines((ls) => ls.filter((l) => l.key !== line.key)); fields.clear("lines"); }}>
                           {tCommon("remove")}
                         </Button>
                       ) : null}
@@ -498,7 +499,7 @@ export function PoDrawer({
                       {p.voidedAt ? ` (${t("voided")})` : null}
                     </span>
                     {canVoidPayment && !p.voidedAt ? (
-                      <Button type="button" size="sm" variant="outline" onClick={() => onVoidPayment(p.id)}>
+                      <Button type="button" variant="outline" className="min-h-11" onClick={() => onVoidPayment(p.id)}>
                         {t("voidPayment")}
                       </Button>
                     ) : null}

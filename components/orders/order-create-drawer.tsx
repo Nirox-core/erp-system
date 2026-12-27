@@ -10,20 +10,15 @@ import type { ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
 import { createOrderAction, previewDocumentAction, type PreviewDocumentResult } from "@/app/(dashboard)/orders/actions";
 import { AddressFields, readAddress } from "@/components/commerce/address-fields";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
-import {
-  LineTax,
-  LineTaxOverride,
-  NO_TAX_CHOICE,
-  taxChoiceIncomplete,
-  taxChoicePayload,
-  type TaxChoice,
-} from "@/components/commerce/line-tax";
+import { LineTax, LineTaxSelect, NO_TAX_CHOICE, SetUpRates, taxChoicePayload, taxChoicePreview, type TaxChoice } from "@/components/commerce/line-tax";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
+import { clearAmount, isCharged, newTransport, TransportSection, useOwnTaxLabel, type TransportDraft } from "@/components/commerce/transport-charge";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useClearOnRowChange } from "@/components/ui/field-slot";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
@@ -34,6 +29,7 @@ import { formatUnits, isPlainDecimal, parseUnits } from "@/lib/money/decimal";
 import type { B2bAccountDto } from "@/lib/orders/dto";
 import { MANUAL_ORDER_CHANNELS, orderCreateSchema, PAYMENT_TYPES } from "@/lib/orders/schemas";
 import type { TaxCodeTable } from "@/lib/tax/rates";
+import type { TransportSettingsDTO } from "@/lib/tax/transport-schemas";
 
 type DraftLine = {
   key: string;
@@ -45,6 +41,8 @@ type DraftLine = {
   discount: string;
   /** null: nothing is counted for this line (a service). */
   available: string | null;
+  /** Only services have one. */
+  serviceTaxMode: string | null;
 } & TaxChoice;
 
 type TaxOption = { id: string; name: string; countryCode: string; taxRegime: string; isDefault: boolean; taxCodes: TaxCodeTable };
@@ -57,6 +55,8 @@ export function OrderCreateDrawer({
   accounts,
   taxProfiles,
   stores,
+  transport: transportSettings,
+  canSaveTaxOnItem,
   presetAccountId,
   baseCurrency,
   onClose,
@@ -66,12 +66,14 @@ export function OrderCreateDrawer({
   taxProfiles: TaxOption[];
   /** Active My stores. */
   stores: { id: string; name: string }[];
+  transport: TransportSettingsDTO | null;
+  canSaveTaxOnItem: boolean;
   presetAccountId: string | null;
   baseCurrency: string | null;
   onClose: () => void;
 }) {
   const t = useTranslations("orders");
-  const tTax = useTranslations("lineTax");
+  const ownTaxLabel = useOwnTaxLabel();
   const tCommon = useTranslations("common");
   const message = useActionMessage();
   const locale = useLocale();
@@ -80,6 +82,7 @@ export function OrderCreateDrawer({
   const [pending, startTransition] = useTransition();
   const [previewing, startPreview] = useTransition();
   const [lines, setLines] = useState<DraftLine[]>([]);
+  const [transport, setTransport] = useState<TransportDraft>(() => newTransport(transportSettings));
   const [warehouseId, setWarehouseId] = useState(warehouses[0]?.id ?? "");
   const [channel, setChannel] = useState<(typeof MANUAL_ORDER_CHANNELS)[number]>(presetAccountId ? "b2b_wholesale" : "manual");
   const [accountId, setAccountId] = useState(presetAccountId ?? "");
@@ -115,18 +118,29 @@ export function OrderCreateDrawer({
 
   // Creating an order needs orders.manage, the same two roles that may change a line's tax.
   const taxCodes = taxProfiles.find((p) => (taxProfileId ? p.id === taxProfileId : p.isDefault))?.taxCodes;
-  const taxIncomplete = lines.some(taxChoiceIncomplete);
+  const hasTransport = isCharged(transport.amount);
+  /** Transport is the last line of the bill. */
+  const transportPath = `lines.${lines.length}`;
+  useClearOnRowChange(fields.clear, "lines", [...lines.map((line) => line.key), hasTransport ? "transport" : ""].join(" "));
+  // Lines were added or removed since these figures: by position they would belong to others.
+  const figures = preview?.lines.length === lines.length + (hasTransport ? 1 : 0) ? preview.lines : undefined;
   const documentCurrency = currencyCode || accounts.find((account) => account.id === accountId)?.currency || baseCurrency;
 
   // A price means nothing in another currency: drop them all when the document currency changes.
   // Blank re-resolves to the catalog price in base currency and must be typed otherwise.
   useEffect(() => {
     setLines((current) => current.map((line) => ({ ...line, unitPrice: "" })));
+    setTransport(clearAmount);
   }, [documentCurrency]);
 
   useEffect(() => {
     const seq = ++previewSeq.current;
-    if (lines.length === 0 || lines.some((line) => taxChoiceIncomplete(line) || !VALID_QTY.test(line.quantity.trim()))) {
+    const charged = isCharged(transport.amount);
+    if (
+      (lines.length === 0 && !charged) ||
+      lines.some((line) => !VALID_QTY.test(line.quantity.trim())) ||
+      (charged && (!transport.productId || !isPlainDecimal(transport.amount.trim())))
+    ) {
       setPreview(null);
       return;
     }
@@ -140,15 +154,7 @@ export function OrderCreateDrawer({
           b2bAccountId: accountId || null,
           placeOfSupply: placeOfSupply || null,
           reverseCharge,
-          lines: lines.map((line) => ({
-            productId: line.productId,
-            quantity: line.quantity,
-            unitPrice: line.unitPrice || undefined,
-            discount: line.discount || undefined,
-            description: null,
-            hsnSac: null,
-            ...taxChoicePayload(line),
-          })),
+          lines: billLines(lines, transport, taxChoicePreview),
         });
         if (seq !== previewSeq.current) return;
         if (!result.ok) {
@@ -163,7 +169,9 @@ export function OrderCreateDrawer({
       });
     }, 300);
     return () => clearTimeout(timer);
-  }, [lines, accountId, currencyCode, placeOfSupply, taxProfileId, reverseCharge, message]);
+  }, [lines, transport, accountId, currencyCode, placeOfSupply, taxProfileId, reverseCharge, message]);
+
+  const transportTax = hasTransport ? figures?.[lines.length] : undefined;
 
   function addHit(hit: ProductSearchHit) {
     setLines((current) => {
@@ -185,6 +193,7 @@ export function OrderCreateDrawer({
           unitPrice: documentCurrency !== baseCurrency ? "" : (hit.sellingPrice ?? ""),
           discount: "0",
           available: countsStock(hit) ? hit.available : null,
+          serviceTaxMode: hit.itemKind === "service" ? hit.serviceTaxMode : null,
           ...NO_TAX_CHOICE,
         },
       ];
@@ -195,7 +204,7 @@ export function OrderCreateDrawer({
     e.preventDefault();
     const form = e.currentTarget;
     const fd = new FormData(form);
-    if (lines.length === 0) {
+    if (lines.length === 0 && !hasTransport) {
       setError(t("lineRequired"));
       setFailedSubmits((n) => n + 1);
       setNeedsTaxRate(false);
@@ -227,17 +236,10 @@ export function OrderCreateDrawer({
       reverseCharge,
       notes: String(fd.get("notes") ?? "") || null,
       confirm: fd.get("confirm") === "on",
-      lines: lines.map((line) => ({
-        productId: line.productId,
-        quantity: line.quantity,
-        unitPrice: line.unitPrice || undefined,
-        discount: line.discount || undefined,
-        description: null,
-        hsnSac: null,
-        ...taxChoicePayload(line),
-      })),
+      lines: billLines(lines, transport, taxChoicePayload),
       idempotencyKey: idempotencyKey.current,
     };
+    if (hasTransport && !transport.productId) return fields.show({ [`${transportPath}.productId`]: "required" });
     if (!fields.validate(orderCreateSchema, input)) return;
     startTransition(async () => {
       const result = await createOrderAction(input);
@@ -346,7 +348,7 @@ export function OrderCreateDrawer({
             <SkuCombobox label={t("addSku")} warehouseId={warehouseId} onPick={addHit} />
             <ul className="divide-y rounded-md border text-sm">
               {lines.map((line, index) => {
-                const tax = preview?.lines.length === lines.length ? preview.lines[index] : undefined;
+                const tax = figures?.[index];
                 return (
                   <li key={line.key} className="space-y-2 px-3 py-2">
                     <div className="flex items-center justify-between gap-2">
@@ -359,24 +361,37 @@ export function OrderCreateDrawer({
                       <div className="space-y-1"><Input data-field={`lines.${index}.discount`} aria-label={t("discount")} value={line.discount} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => update(setLines, line.key, { discount: e.target.value })} /></div>
                     </div>
                     {tax ? <LineTax code={tax.taxCode} rate={tax.taxRate} fallback={tax.taxFallback} /> : null}
-                    {taxCodes?.usesCodes && taxCodes.codes.length > 0 ? (
-                      <LineTaxOverride
-                        id={`ord-tax-${line.key}`}
-                        field={`lines.${index}`}
-                        table={taxCodes}
-                        value={line}
-                        ownLabel={tTax("ownProduct")}
-                        onChange={(next) => update(setLines, line.key, { taxCode: next.taxCode, taxReason: next.taxReason })}
-                      />
-                    ) : null}
+                    <LineTaxSelect
+                      id={`ord-tax-${line.key}`}
+                      name={line.name}
+                      field={`lines.${index}`}
+                      table={taxCodes}
+                      value={line}
+                      ownLabel={ownTaxLabel(line.serviceTaxMode)}
+                      canSaveOnItem={canSaveTaxOnItem && line.serviceTaxMode !== "same_as_goods"}
+                      onChange={({ taxCode, taxReason, saveTaxOnItem }) => update(setLines, line.key, { taxCode, taxReason, saveTaxOnItem })}
+                    />
                     <Button type="button" variant="outline" className="min-h-11" onClick={() => { setLines((current) => current.filter((item) => item.key !== line.key)); fields.clear("lines"); }}>
                       {tCommon("remove")}
                     </Button>
                   </li>
                 );
               })}
-              {lines.length === 0 ? <li className="px-3 py-4 text-muted-foreground">{t("emptyCart")}</li> : null}
+              {lines.length === 0 && !hasTransport ? <li className="px-3 py-4 text-muted-foreground">{t("emptyCart")}</li> : null}
             </ul>
+            <SetUpRates table={taxCodes} />
+            <TransportSection
+              id="ord-transport"
+              settings={transportSettings}
+              canSetUp
+              names={hasTransport ? { productId: `${transportPath}.productId`, amount: `${transportPath}.unitPrice`, tax: transportPath } : {}}
+              value={transport}
+              onChange={setTransport}
+              tax={transportTax ? { code: transportTax.taxCode, rate: transportTax.taxRate, fallback: transportTax.taxFallback } : null}
+              table={taxCodes}
+              canOverrideTax
+              canSaveOnItem={canSaveTaxOnItem}
+            />
             {preview ? (
               <div className="space-y-1 rounded-md border p-3 text-sm" aria-live="polite">
                 <p className="flex justify-between tabular-nums"><span>{t("subtotal")}</span><span>{formatMoney(preview.subtotal, preview.currency, locale)}</span></p>
@@ -416,6 +431,7 @@ export function OrderCreateDrawer({
                   setTaxProfileId(e.target.value);
                   // Codes belong to one tax profile.
                   setLines((current) => current.map((line) => ({ ...line, ...NO_TAX_CHOICE })));
+                  setTransport((current) => ({ ...current, ...NO_TAX_CHOICE }));
                 }}>
                   <option value="">{t("taxProfileDefault")}</option>
                   {taxProfiles.map((profile) => (
@@ -442,7 +458,7 @@ export function OrderCreateDrawer({
               <input type="checkbox" name="confirm" className="size-4" />
               {t("confirmNow")}
             </label>
-            <Button type="submit" className="min-h-11 w-full" disabled={pending || lines.length === 0 || taxIncomplete}>
+            <Button type="submit" className="min-h-11 w-full" disabled={pending || (lines.length === 0 && !hasTransport)}>
               {pending ? tCommon("saving") : t("submitOrder")}
             </Button>
           </fieldset>
@@ -450,6 +466,24 @@ export function OrderCreateDrawer({
       </SheetContent>
     </Sheet>
   );
+}
+
+/** The lines as sent: transport last, and only when something is charged for it. */
+function billLines<T>(lines: readonly DraftLine[], transport: TransportDraft, tax: (choice: TaxChoice) => T) {
+  const base = { description: null, hsnSac: null };
+  return [
+    ...lines.map((line) => ({
+      ...base,
+      productId: line.productId,
+      quantity: line.quantity,
+      unitPrice: line.unitPrice || undefined,
+      discount: line.discount || undefined,
+      ...tax(line),
+    })),
+    ...(isCharged(transport.amount)
+      ? [{ ...base, productId: transport.productId, quantity: "1", unitPrice: transport.amount.trim(), discount: undefined, ...tax(transport) }]
+      : []),
+  ];
 }
 
 function increment(quantity: string): string {

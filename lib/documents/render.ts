@@ -698,6 +698,7 @@ export function renderThermal(model: DocumentModel): Uint8Array {
     wrapped(row.item ?? row.sku ?? "", { font: "bold" });
     const qty = row.qty ?? "";
     const rate = row.rate ? ` x ${row.rate}` : "";
+    if (row.hsn) wrapped(`  HSN/SAC ${row.hsn}`);
     lines.push({ text: `  ${qty}${rate}${row.taxRate ? `  (${row.taxRate})` : ""}`, right: row.total ?? "" });
   }
   lines.push({ text: "", rule: true });

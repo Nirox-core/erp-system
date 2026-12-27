@@ -376,7 +376,14 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
       `)
     : [];
   // Ordered oldest first, so the newest note of a line wins.
-  const noteByLine = new Map(notes.map((n) => [n.line_no, n]));
+  // Transport can be set back to "Same as goods", or removed and its number used again: an override that is not what the line
+  // is charged now says nothing about it.
+  const saved = new Map(items.map((i) => [i.line_no, i]));
+  const current = (n: (typeof notes)[number]) => {
+    const line = saved.get(n.line_no);
+    return n.kind === "fallback" || (!!line && normalizeTaxCode(line.tax_code ?? "") === normalizeTaxCode(n.tax_code) && Number(line.tax_rate) === Number(n.rate_used));
+  };
+  const noteByLine = new Map(notes.filter(current).map((n) => [n.line_no, n]));
   const componentRows = await tx.execute<{
     id: string;
     order_item_id: string;

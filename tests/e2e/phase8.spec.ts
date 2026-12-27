@@ -124,6 +124,9 @@ test("supplier and foreign-currency purchase order; combo SKUs cannot be ordered
   await expect(drawer.getByText(`Phase 8 part ${tag}`)).toBeVisible();
   await drawer.getByLabel("Quantity").fill("10");
   await drawer.getByLabel("Unit price").fill(PRICE);
+  // Starts with the item's own rate; this supplier charges no tax.
+  await expect(drawer.getByLabel("Tax %")).not.toHaveValue("0");
+  await drawer.getByLabel("Tax %").fill("0");
   await screenCheck(page);
   await drawer.getByRole("button", { name: "Save changes" }).click();
   await page.waitForURL(/poId=/);

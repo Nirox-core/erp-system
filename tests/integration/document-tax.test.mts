@@ -233,7 +233,7 @@ describe("tax on orders, quotations and POS (real sessions, real DB)", () => {
   it("an override on a new order takes a code and maybe a reason, never a rate, and only from admin / operations", async () => {
     as("ops");
     const table = (await listTaxProfileOptions()).find((p) => p.isDefault)!.taxCodes;
-    assert.deepEqual(table, { usesCodes: true, defaultRate: "18", codes: [{ code: "GST5", rate: "5" }, { code: "GST12", rate: "12" }] });
+    assert.deepEqual(table, { usesCodes: true, isGst: true, defaultRate: "18", codes: [{ code: "GST5", rate: "5" }, { code: "GST12", rate: "12" }] });
     const o = await makeOrder([line("FIVE", { ...change("gst12"), taxRate: "0" }), line("OLD", change("GST5"))]);
     assert.deepEqual(o.items.map((i) => [i.taxCode, Number(i.taxRate), i.taxNote?.reason]), [["GST12", 12, "Agreed with buyer"], ["GST5", 5, "Agreed with buyer"]]);
     assert.deepEqual([o.taxToCheck, o.uncheckedTaxNoteIds], [false, []], "a deliberate change needs no check");

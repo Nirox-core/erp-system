@@ -1,7 +1,7 @@
 /** Spreads the POS cart discount over the lines. Pure, node-testable; the server prices and re-checks every line. */
 import { formatUnits, isPlainDecimal, lineGross, parseUnits, shareOf, sumUnits } from "../money/decimal.ts";
 
-export type CartDiscountLine = { quantity: string; unitPrice: string; discount: string; isTransportService?: boolean };
+export type CartDiscountLine = { quantity: string; unitPrice: string; discount: string; isTransportService: boolean };
 
 const ZERO = BigInt(0);
 const units = (value: string) => (isPlainDecimal(value) ? parseUnits(value) : ZERO);

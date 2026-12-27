@@ -26,5 +26,8 @@ export type TransportSettingsDTO = {
   defaultService: TransportServiceDTO | null;
   /** Every live Service item, transport services first. */
   services: TransportServiceDTO[];
+  /** The tax profile works with codes but has none yet. */
+  ratesMissing: boolean;
+  isGst: boolean;
   updatedAt: string;
 };

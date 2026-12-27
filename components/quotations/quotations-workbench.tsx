@@ -31,6 +31,7 @@ import type { QuoteDetail, QuoteListItem, QuoteSettingsDto } from "@/lib/crm/dto
 import { QUOTE_STATUSES } from "@/lib/crm/schemas";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import type { TaxCodeTable } from "@/lib/tax/rates";
+import type { TransportSettingsDTO } from "@/lib/tax/transport-schemas";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import type { B2bAccountDto } from "@/lib/orders/dto";
 
@@ -83,6 +84,9 @@ export function QuotationsWorkbench({
   canConvert,
   canAssign,
   canOverrideTax,
+  canSaveTaxOnItem,
+  canSetUpTax,
+  transport,
   canSettings,
   historySlot,
 }: {
@@ -111,6 +115,9 @@ export function QuotationsWorkbench({
   canConvert: boolean;
   canAssign: boolean;
   canOverrideTax: boolean;
+  canSaveTaxOnItem: boolean;
+  canSetUpTax: boolean;
+  transport: TransportSettingsDTO | null;
   canSettings: boolean;
   historySlot: React.ReactNode;
 }) {
@@ -298,6 +305,9 @@ export function QuotationsWorkbench({
           canConvert={canConvert}
           canAssign={canAssign}
           canOverrideTax={canOverrideTax}
+          canSaveTaxOnItem={canSaveTaxOnItem}
+          canSetUpTax={canSetUpTax}
+          transport={transport}
           issuedLink={issuedLink}
           onIssued={(path) => { if (quote) setIssued({ id: quote.id, revision: quote.revision, path }); }}
           onBanner={setBanner}

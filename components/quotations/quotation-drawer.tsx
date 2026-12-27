@@ -20,15 +20,20 @@ import { AddressFields, readAddress } from "@/components/commerce/address-fields
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import {
   LineTax,
-  LineTaxOverride,
+  LineTaxSelect,
   NO_TAX_CHOICE,
-  taxChoiceIncomplete,
+  RatesMissingNotice,
+  SetUpRates,
   taxChoicePayload,
+  taxChoicePreview,
+  useChangedText,
   type TaxChoice,
 } from "@/components/commerce/line-tax";
+import { clearAmount, isCharged, newTransport, TransportSection, useOwnTaxLabel, type TransportDraft } from "@/components/commerce/transport-charge";
 import { countsStock } from "@/lib/catalog/stock-counted";
 import { SkuCombobox } from "@/components/commerce/sku-combobox";
 import { useActionMessage } from "@/components/settings/use-action-message";
+import { useClearOnRowChange } from "@/components/ui/field-slot";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -46,7 +51,9 @@ import type { ActionFailure } from "@/lib/db/errors";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
 import type { AddressDto, B2bAccountDto } from "@/lib/orders/dto";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
+import { formatUnits, isPlainDecimal, parseUnits } from "@/lib/money/decimal";
 import type { TaxCodeTable } from "@/lib/tax/rates";
+import type { TransportSettingsDTO } from "@/lib/tax/transport-schemas";
 
 type DraftLine = {
   key: string;
@@ -67,9 +74,24 @@ type Assignee = { userId: string; name: string };
 
 const emptyAddress: AddressDto = { line1: null, line2: null, city: null, region: null, postalCode: null, countryCode: null };
 
-function linesFrom(quote: QuoteDetail | null): DraftLine[] {
+type SavedLine = QuoteDetail["lines"][number];
+
+const savedTax = (line: SavedLine): TaxChoice =>
+  line.taxNote?.kind === "override" ? { taxCode: line.taxCode ?? "", taxReason: line.taxNote.reason ?? "", saveTaxOnItem: false } : NO_TAX_CHOICE;
+
+/** The saved line the Transport charge fields stand for. Anything they cannot show (a list price, 0, a quantity, a discount) stays a normal line. */
+function savedTransport(quote: QuoteDetail | null, settings: TransportSettingsDTO | null): SavedLine | undefined {
+  return quote?.lines.find(
+    (line) =>
+      settings?.services.some((s) => s.id === line.productId && (s.isTransportService || s.id === settings.defaultService?.id)) &&
+      line.priceSource === "override" &&
+      isCharged(line.unitPrice) && /^1(\.0+)?$/.test(line.quantity) && /^0+(\.0+)?$/.test(line.discount)
+  );
+}
+
+function linesFrom(quote: QuoteDetail | null, transport: SavedLine | undefined): DraftLine[] {
   if (!quote) return [];
-  return quote.lines.map((line) => ({
+  return quote.lines.filter((line) => line !== transport).map((line) => ({
     key: line.id,
     productId: line.productId,
     sku: line.sku,
@@ -80,7 +102,7 @@ function linesFrom(quote: QuoteDetail | null): DraftLine[] {
     discount: /^0+(\.0+)?$/.test(line.discount) ? "" : line.discount,
     available: null,
     uom: line.uom,
-    ...(line.taxNote?.kind === "override" ? { taxCode: line.taxCode ?? "", taxReason: line.taxNote.reason ?? "" } : NO_TAX_CHOICE),
+    ...savedTax(line),
   }));
 }
 
@@ -110,6 +132,9 @@ export function QuotationDrawer({
   canConvert,
   canAssign,
   canOverrideTax,
+  canSaveTaxOnItem,
+  canSetUpTax,
+  transport: transportSettings,
   issuedLink,
   onIssued,
   onBanner,
@@ -134,6 +159,9 @@ export function QuotationDrawer({
   canConvert: boolean;
   canAssign: boolean;
   canOverrideTax: boolean;
+  canSaveTaxOnItem: boolean;
+  canSetUpTax: boolean;
+  transport: TransportSettingsDTO | null;
   issuedLink: string | null;
   onIssued: (path: string) => void;
   onBanner: (message: string) => void;
@@ -144,6 +172,8 @@ export function QuotationDrawer({
 }) {
   const t = useTranslations("quotations");
   const tTax = useTranslations("lineTax");
+  const changedText = useChangedText();
+  const ownTaxLabel = useOwnTaxLabel();
   const tCommon = useTranslations("common");
   const locale = useLocale();
   const router = useRouter();
@@ -151,7 +181,13 @@ export function QuotationDrawer({
   const reportError = useActionErrorToast();
   const presetAccount = accounts.find((account) => account.id === preset?.accountId);
   const presetLead = leads.find((lead) => lead.id === preset?.leadId);
-  const [lines, setLines] = useState<DraftLine[]>(() => linesFrom(quote));
+  const locked = !canManage || quote?.status === "converted" || quote?.status === "cancelled";
+  // A read-only quotation simply lists its transport with the other lines.
+  const [savedCharge] = useState(() => (locked ? undefined : savedTransport(quote, transportSettings)));
+  const [lines, setLines] = useState<DraftLine[]>(() => linesFrom(quote, savedCharge));
+  const [transport, setTransport] = useState<TransportDraft>(() =>
+    savedCharge ? { productId: savedCharge.productId ?? "", amount: formatUnits(parseUnits(savedCharge.unitPrice)), ...savedTax(savedCharge) } : newTransport(transportSettings)
+  );
   const [leadId, setLeadId] = useState(quote?.leadId ?? preset?.leadId ?? "");
   const [accountId, setAccountId] = useState(quote?.b2bAccountId ?? preset?.accountId ?? "");
   const [dealId] = useState(quote?.dealId ?? preset?.dealId ?? "");
@@ -202,9 +238,11 @@ export function QuotationDrawer({
   const currencyCode = /^[A-Za-z]{3}$/.test(currency) ? currency.toUpperCase() : "";
   const account = accounts.find((item) => item.id === accountId);
   const taxCodes = taxProfiles.find((p) => (taxProfileId ? p.id === taxProfileId : p.isDefault))?.taxCodes;
-  const taxIncomplete = lines.some(taxChoiceIncomplete);
+  const hasTransport = isCharged(transport.amount);
+  /** Transport is the last line of the quotation. */
+  const transportPath = `lines.${lines.length}`;
+  useClearOnRowChange(fields.clear, "lines", [...lines.map((line) => line.key), hasTransport ? "transport" : ""].join(" "));
   const documentCurrency = currencyCode || account?.currency || baseCurrency || "";
-  const locked = !canManage || quote?.status === "converted" || quote?.status === "cancelled";
   const needsRevise = quote != null && ["sent", "revision_requested", "accepted"].includes(quote.status);
 
   useEffect(() => {
@@ -216,6 +254,7 @@ export function QuotationDrawer({
       currencyRef.current = documentCurrency;
       // Amounts typed in the old currency are meaningless in the new one.
       setLines((current) => current.map((line) => ({ ...line, unitPrice: "", discount: "" })));
+      setTransport(clearAmount);
       setDiscountValue("");
     }
   }, [documentCurrency]);
@@ -234,7 +273,8 @@ export function QuotationDrawer({
     return { billingAddress: readAddress(fd, "billingAddress"), shippingAddress: readAddress(fd, "shippingAddress") };
   }
 
-  function payload() {
+  // Whoever cannot change GST sends a manager's choice back unchanged, reason included: anything else is refused.
+  function payload<T>(tax: (choice: TaxChoice) => T) {
     const addr = addresses();
     return {
       dealId: dealId || null,
@@ -272,20 +312,24 @@ export function QuotationDrawer({
       showImages,
       showMrp,
       reserveOnAccept: warehouseId ? reserveOnAccept : false,
-      lines: lines.map((line) => ({
+      lines: [
+        ...lines.map((line) => ({
         productId: line.productId,
         description: line.description.trim() || null,
         quantity: line.quantity,
         ...(line.unitPrice.trim() ? { unitPrice: line.unitPrice.trim() } : {}),
         ...(line.discount.trim() && !/^0+(\.0+)?$/.test(line.discount.trim()) ? { discount: line.discount.trim() } : {}),
         uom: line.uom || undefined,
-        ...taxChoicePayload(line),
-      })),
+        ...tax(line),
+        })),
+        ...(hasTransport ? [{ productId: transport.productId, description: null, quantity: "1", unitPrice: transport.amount.trim(), ...tax(transport) }] : []),
+      ],
     };
   }
 
   const previewKey = JSON.stringify({
     lines,
+    transport,
     currency,
     warehouseId,
     accountId,
@@ -308,7 +352,12 @@ export function QuotationDrawer({
 
   useEffect(() => {
     // A read-only quote shows its saved figures: re-pricing it would use today's rates and tax.
-    if (locked || lines.length === 0 || taxIncomplete || lines.some((line) => !qtyOk(line.quantity) || (!line.productId && !line.unitPrice.trim()))) {
+    if (
+      locked ||
+      (lines.length === 0 && !hasTransport) ||
+      (hasTransport && (!transport.productId || !isPlainDecimal(transport.amount.trim()))) ||
+      lines.some((line) => !qtyOk(line.quantity) || (!line.productId && !line.unitPrice.trim()))
+    ) {
       previewSeq.current += 1;
       setPreview(null);
       return;
@@ -316,7 +365,7 @@ export function QuotationDrawer({
     const seq = ++previewSeq.current;
     const timer = setTimeout(() => {
       startPreview(async () => {
-        const result = await previewQuotationAction({ ...payload(), quotationId: quote?.id });
+        const result = await previewQuotationAction({ ...(canOverrideTax ? payload(taxChoicePreview) : payload(taxChoicePayload)), quotationId: quote?.id });
         if (seq !== previewSeq.current) return;
         if (!result.ok) {
           setError(message(result));
@@ -372,6 +421,9 @@ export function QuotationDrawer({
   const liveMargin = live?.margin ?? null;
   const savedStaff = quote?.view === "staff" ? quote : null;
   const totals = live ?? (quote && !dirty ? quote : null);
+  const figures = (index: number, saved: SavedLine | undefined) => (live ? (live.lines.length === lines.length + (hasTransport ? 1 : 0) ? live.lines[index] : undefined) : quote && !dirty ? saved : undefined);
+  const isFallback = (line: ReturnType<typeof figures>) => (line ? ("taxNote" in line ? line.taxNote?.kind === "fallback" : line.taxFallback) : false);
+  const transportLine = hasTransport ? figures(lines.length, savedCharge) : undefined;
 
   async function afterSave(quotationId: string, text: string) {
     idempotencyKey.current = newIdempotencyKey();
@@ -499,6 +551,7 @@ export function QuotationDrawer({
                   setTaxProfileId(event.target.value);
                   // Codes belong to one tax profile.
                   setLines((current) => current.map((line) => ({ ...line, ...NO_TAX_CHOICE })));
+                  setTransport((current) => ({ ...current, ...NO_TAX_CHOICE }));
                 }}>
                   <option value="">{t("none")}</option>
                   {taxProfiles.map((profile) => (
@@ -559,10 +612,10 @@ export function QuotationDrawer({
             ) : null}
             <ul className="space-y-3">
               {lines.map((line, index) => {
-                const resolved = live ? live.lines[index] : quote && !dirty ? quote.lines[index] : undefined;
-                const taxFallback = resolved ? ("taxNote" in resolved ? resolved.taxNote?.kind === "fallback" : resolved.taxFallback) : false;
+                const resolved = figures(index, quote?.lines.find((saved) => saved.id === line.key));
+                const taxFallback = isFallback(resolved);
                 const available = preview?.lines[index] ? preview.lines[index]!.available : line.available;
-                const savedLine = savedStaff && lines.length === savedStaff.lines.length ? savedStaff.lines[index] : undefined;
+                const savedLine = savedStaff?.lines.find((saved) => saved.id === line.key);
                 const cost = liveMargin ? (liveMargin.lines[index] ?? null) : savedLine ? { costPrice: savedLine.costPrice, marginPct: savedLine.marginPct } : null;
                 return (
                   <li key={line.key} className="space-y-2 rounded-md border p-3">
@@ -606,19 +659,21 @@ export function QuotationDrawer({
                     {resolved ? (
                       <LineTax code={resolved.taxCode} rate={resolved.taxRate} fallback={taxFallback}>
                         {/* Managers see the reason in the field below. */}
-                        {line.taxCode && (locked || !canOverrideTax) ? <span className="block text-xs">{tTax("changed", { reason: line.taxReason })}</span> : null}
+                        {line.taxCode && (locked || !canOverrideTax) ? <span className="block text-xs">{changedText(line.taxReason)}</span> : null}
                       </LineTax>
                     ) : null}
-                    {!locked && canOverrideTax && taxCodes?.usesCodes && taxCodes.codes.length > 0 ? (
-                      <LineTaxOverride
+                    {!locked && canOverrideTax ? (
+                      <LineTaxSelect
                         id={`tax-${line.key}`}
+                        name={line.description || t("customLine")}
                         field={`lines.${index}`}
                         table={taxCodes}
                         value={line}
-                        ownLabel={line.productId ? tTax("ownProduct") : tTax("ownDefault")}
-                        onChange={(next) => {
+                        ownLabel={line.productId ? ownTaxLabel(transportSettings?.services.find((s) => s.id === line.productId)?.serviceTaxMode) : tTax("ownDefault")}
+                        canSaveOnItem={canSaveTaxOnItem && line.productId !== null && transportSettings?.services.find((s) => s.id === line.productId)?.serviceTaxMode !== "same_as_goods"}
+                        onChange={({ taxCode, taxReason, saveTaxOnItem }) => {
                           setDirty(true);
-                          setLines((current) => current.map((item) => (item.key === line.key ? { ...item, taxCode: next.taxCode, taxReason: next.taxReason } : item)));
+                          setLines((current) => current.map((item) => (item.key === line.key ? { ...item, taxCode, taxReason, saveTaxOnItem } : item)));
                         }}
                       />
                     ) : null}
@@ -636,8 +691,27 @@ export function QuotationDrawer({
                 );
               })}
             </ul>
-            {lines.length === 0 ? <p className="text-sm text-muted-foreground">{t("noLines")}</p> : null}
+            {lines.length === 0 && !hasTransport ? <p className="text-sm text-muted-foreground">{t("noLines")}</p> : null}
             <FormFieldError form={fields} name="lines" />
+            {!locked && canOverrideTax ? <SetUpRates table={taxCodes} /> : null}
+            {locked ? null : (
+              <TransportSection
+                id="q-transport"
+                settings={transportSettings}
+                canSetUp={canSetUpTax}
+                names={hasTransport ? { productId: `${transportPath}.productId`, amount: `${transportPath}.unitPrice`, tax: transportPath } : {}}
+                value={transport}
+                onChange={(next) => {
+                  setDirty(true);
+                  setTransport(next);
+                }}
+                tax={transportLine ? { code: transportLine.taxCode, rate: transportLine.taxRate, fallback: isFallback(transportLine) ?? false } : null}
+                table={taxCodes}
+                canOverrideTax={canOverrideTax}
+                canSaveOnItem={canSaveTaxOnItem}
+              />
+            )}
+            {!locked && !canOverrideTax && transportSettings?.ratesMissing ? <RatesMissingNotice gst={transportSettings.isGst} /> : null}
             {liveMargin || savedStaff ? <p className="text-xs text-muted-foreground">{t("costCaption")}</p> : null}
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
@@ -721,16 +795,17 @@ export function QuotationDrawer({
                 type="button"
                 data-form-actions
                 className="min-h-11 cursor-pointer"
-                disabled={pending || lines.length === 0 || taxIncomplete}
+                disabled={pending || (lines.length === 0 && !hasTransport)}
                 onClick={() => {
                   const input = {
-                    ...payload(),
+                    ...payload(taxChoicePayload),
                     quotationId: quote?.id,
                     expectedUpdatedAt: quote?.updatedAt,
                     revise: needsRevise,
                     changeSummary: needsRevise ? changeSummary : null,
                     idempotencyKey: idempotencyKey.current,
                   };
+                  if (hasTransport && !transport.productId) return fields.show({ [`${transportPath}.productId`]: "required" });
                   if (!fields.validate(quoteSaveSchema, input)) return;
                   startTransition(async () => {
                     const result = await saveQuotationAction(input);

@@ -19,6 +19,7 @@ import { OrdersForbiddenError, getInvoice, getOrder, listCashRefundRegisters, li
 import type { OrderDetail } from "@/lib/orders/dto";
 import { orderListFiltersSchema } from "@/lib/orders/schemas";
 import { listInvoiceRefunds } from "@/lib/returns/queries";
+import { getTransportSettings } from "@/lib/tax/queries";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
@@ -80,7 +81,7 @@ export default async function OrdersPage({
   const detail = orderId ? await getOrder(orderId) : null;
   if (orderId && !detail) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
-  const [warehouses, accounts, taxProfiles, connections, stores, storeSales, shell, ewayBills, batchAllocations, orderRefunds] = await Promise.all([
+  const [warehouses, accounts, taxProfiles, connections, stores, storeSales, shell, ewayBills, batchAllocations, orderRefunds, transport] = await Promise.all([
     listWarehouses().catch((err: unknown) => {
       if (err instanceof CatalogForbiddenError) return [];
       throw err;
@@ -108,6 +109,7 @@ export default async function OrdersPage({
     detail && can(session.role, "invoices.eway") ? listOrderEwayBills(detail.id) : Promise.resolve([]),
     detail && can(session.role, "inventory.ledger") ? listOrderBatchAllocations(detail.id) : Promise.resolve([]),
     detail && can(session.role, "invoices.view") ? loadOrderRefunds(detail, can(session.role, "refunds.manage")) : null,
+    canManage ? getTransportSettings() : null,
   ]);
 
   const historySlot = detail ? (
@@ -128,6 +130,8 @@ export default async function OrdersPage({
         canDocuments={can(session.role, "orders.documents")}
         canViewMoney={can(session.role, "orders.view_money")}
         canOverrideTax={can(session.role, "tax.override")}
+        canSaveTaxOnItem={can(session.role, "catalog.manage")}
+        transport={transport}
         canLogisticsView={canLogisticsView}
         canLogisticsDispatch={canLogisticsDispatch}
         canManageShippingMode={canManageShippingMode}

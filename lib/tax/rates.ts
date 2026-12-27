@@ -111,7 +111,8 @@ export function mergeRateCategories(before: readonly TaxCodeRate[], after: reado
 }
 
 /** What product screens need to show a code with its rate. */
-export type TaxCodeTable = { usesCodes: boolean; defaultRate: string | null; codes: TaxCodeRate[] };
+/** `isGst`: the codes are India GST, which the screens call by its name. */
+export type TaxCodeTable = { usesCodes: boolean; isGst: boolean; defaultRate: string | null; codes: TaxCodeRate[] };
 
 /** none = default rate applies; unknown = the code has no rate; plain = this regime does not use codes. */
 export type TaxCodeState = { kind: "none" } | { kind: "known"; code: string; rate: string } | { kind: "unknown" | "plain"; code: string };

@@ -62,7 +62,7 @@ async function drawerFits(page: Page) {
 
 async function searchPicker(scope: Locator, label: string, sku: string, found: boolean) {
   await scope.getByLabel(label).fill(sku);
-  if (found) await expect(scope.getByRole("option").filter({ hasText: sku })).toBeVisible({ timeout: 30_000 });
+  if (found) await expect(scope.getByRole("listbox").getByRole("option").filter({ hasText: sku })).toBeVisible({ timeout: 30_000 });
   else await expect(scope.getByText("No matching SKUs")).toBeVisible({ timeout: 30_000 });
 }
 
@@ -216,7 +216,7 @@ test("transport as a service: no stock, size, expiry or Channels; its own settin
   await drawer.getByLabel("Selling price").fill("60");
   await drawer.getByLabel("Transport / freight service").check();
   await drawer.getByLabel("Service GST mode").selectOption("same_as_goods");
-  await expect(drawer.getByText(/isn't switched on yet/)).toBeVisible();
+  await expect(drawer.getByText(/highest GST rate among the goods/)).toBeVisible();
   await removeExtras(drawer);
   await drawerFits(page);
   const id = await saveNew(page);
@@ -339,7 +339,7 @@ test("order search offers the service and the Product, never the box; purchase o
   const drawer = drawerOf(page);
   await searchPicker(drawer, "Add SKU", box, false);
   await searchPicker(drawer, "Add SKU", service, true);
-  await expect(drawer.getByRole("option").filter({ hasText: service })).toContainText("Service");
+  await expect(drawer.getByRole("listbox").getByRole("option").filter({ hasText: service })).toContainText("Service");
   await searchPicker(drawer, "Add SKU", set, true);
   await drawer.getByLabel("Add SKU").press("Enter");
   await expect(drawer.getByText(new RegExp(`${set} · `))).toBeVisible();
@@ -375,7 +375,8 @@ test("POS does not sell the box", async ({ page }) => {
   await expect(page.getByLabel("Quantity", { exact: true })).toHaveCount(0);
   await scan.fill(service);
   await scan.press("Enter");
-  await expect(page.getByLabel("Quantity", { exact: true })).toHaveCount(1, { timeout: 30_000 });
+  // Transport is charged once, by its amount.
+  await expect(page.getByLabel("Transport amount")).toHaveValue(/^60/, { timeout: 30_000 });
   await screenCheck(page);
 });
 

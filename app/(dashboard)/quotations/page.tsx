@@ -15,6 +15,7 @@ import type { QuoteDetail } from "@/lib/crm/dto";
 import { getQuotation, getQuoteSettings, listAssignees, listLeads, listPriceLists, listQuotations } from "@/lib/crm/queries";
 import { OrdersForbiddenError, listB2bAccounts } from "@/lib/orders/queries";
 import { QUOTE_STATUSES } from "@/lib/crm/schemas";
+import { getTransportSettings } from "@/lib/tax/queries";
 import { getShellData } from "@/lib/tenant/queries";
 
 export const dynamic = "force-dynamic";
@@ -66,7 +67,7 @@ export default async function QuotationsPage({
   if (quotationId && !quote) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
   const canAssign = can(session.role, "crm.assign");
-  const [leads, accounts, priceLists, warehouses, taxProfiles, assignees, settings, shell] = await Promise.all([
+  const [leads, accounts, priceLists, warehouses, taxProfiles, assignees, settings, shell, transport] = await Promise.all([
     listLeads({ page: 1, pageSize: 100 }),
     listB2bAccounts().catch((err: unknown) => {
       if (err instanceof OrdersForbiddenError) return [];
@@ -92,6 +93,7 @@ export default async function QuotationsPage({
       : Promise.resolve([]),
     getQuoteSettings(),
     getShellData(),
+    can(session.role, "quotes.manage") ? getTransportSettings() : null,
   ]);
 
   const leadId = optional(raw.leadId);
@@ -138,6 +140,9 @@ export default async function QuotationsPage({
         canConvert={can(session.role, "quotes.convert")}
         canAssign={canAssign}
         canOverrideTax={can(session.role, "tax.override")}
+        canSaveTaxOnItem={can(session.role, "catalog.manage")}
+        canSetUpTax={can(session.role, "settings.view")}
+        transport={transport}
         canSettings={can(session.role, "quotes.settings")}
         historySlot={history}
       />

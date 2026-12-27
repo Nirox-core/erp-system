@@ -25,6 +25,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useActionErrorToast } from "@/components/ui/toaster";
+import type { TransportSettingsDTO } from "@/lib/tax/transport-schemas";
 import type { WarehouseDTO } from "@/lib/catalog/dto";
 import type { OrderBatchAllocationDTO } from "@/lib/inventory/dto";
 import { formatDateTime, formatMoney } from "@/lib/format";
@@ -52,6 +53,8 @@ export function OrdersWorkbench({
   canDocuments,
   canViewMoney,
   canOverrideTax,
+  canSaveTaxOnItem,
+  transport,
   canLogisticsView,
   canLogisticsDispatch,
   canManageShippingMode,
@@ -83,6 +86,8 @@ export function OrdersWorkbench({
   canDocuments: boolean;
   canViewMoney: boolean;
   canOverrideTax: boolean;
+  canSaveTaxOnItem: boolean;
+  transport: TransportSettingsDTO | null;
   canLogisticsView: boolean;
   canLogisticsDispatch: boolean;
   canManageShippingMode: boolean;
@@ -443,6 +448,8 @@ export function OrdersWorkbench({
           accounts={accounts}
           taxProfiles={taxProfiles}
           stores={stores.filter((s) => !s.archived)}
+          transport={transport}
+          canSaveTaxOnItem={canSaveTaxOnItem}
           presetAccountId={presetAccountId}
           baseCurrency={baseCurrency}
           onClose={() => pushFilters({ new: undefined })}
@@ -458,6 +465,8 @@ export function OrdersWorkbench({
           canDocuments={canDocuments}
           canViewMoney={canViewMoney}
           canOverrideTax={canOverrideTax}
+          canSaveTaxOnItem={canSaveTaxOnItem}
+          transport={transport}
           taxProfiles={taxProfiles}
           canLogisticsView={canLogisticsView}
           canLogisticsDispatch={canLogisticsDispatch}

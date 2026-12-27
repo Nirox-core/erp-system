@@ -15,7 +15,9 @@ import {
   updatePosRegisterAction,
 } from "@/app/(dashboard)/pos/actions";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
-import { LineTax } from "@/components/commerce/line-tax";
+import { LineTax, LineTaxSelect, NO_TAX_CHOICE, RatesMissingNotice, SetUpRates, taxChoicePayload, taxChoicePreview, type TaxChoice } from "@/components/commerce/line-tax";
+import { isCharged, NoTransportItem, useOwnTaxLabel } from "@/components/commerce/transport-charge";
+import { useFocusNext } from "@/components/forms/use-focus-next";
 import { useActionMessage } from "@/components/settings/use-action-message";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -32,6 +34,8 @@ import { currencyMinorUnits, formatUnits, isPlainDecimal, parseUnits, sumUnits }
 import { spreadCartDiscount } from "@/lib/orders/cart-discount";
 import type { PosRegisterDto } from "@/lib/orders/dto";
 import { POS_PAYMENT_METHODS, posCheckoutSchema, posRegisterCreateSchema, posRegisterUpdateSchema, posSessionCloseSchema, posSessionOpenSchema } from "@/lib/orders/schemas";
+import type { TaxCodeTable } from "@/lib/tax/rates";
+import type { TransportSettingsDTO } from "@/lib/tax/transport-schemas";
 
 type CartLine = {
   productId: string;
@@ -43,8 +47,10 @@ type CartLine = {
   /** null: nothing is counted for this line (a service). */
   available: string | null;
   isService: boolean;
+  /** Charged once, by amount: no quantity, and nothing on the bill while the amount is empty or 0. */
   isTransportService: boolean;
-};
+  serviceTaxMode: string | null;
+} & TaxChoice;
 
 type Tender = { method: (typeof POS_PAYMENT_METHODS)[number]; amount: string; tendered: string; reference: string };
 
@@ -62,14 +68,26 @@ export function PosScreen({
   registers,
   warehouses,
   canOverridePrice,
+  canOverrideTax,
+  canSaveTaxOnItem,
+  canSetUpTax,
+  taxCodes,
+  transport,
   canRegisters,
 }: {
   registers: PosRegisterDto[];
   warehouses: WarehouseDTO[];
   canOverridePrice: boolean;
+  canOverrideTax: boolean;
+  canSaveTaxOnItem: boolean;
+  canSetUpTax: boolean;
+  taxCodes: TaxCodeTable | undefined;
+  transport: TransportSettingsDTO | null;
   canRegisters: boolean;
 }) {
   const t = useTranslations("pos");
+  const tTransport = useTranslations("transport");
+  const ownTaxLabel = useOwnTaxLabel();
   const tCommon = useTranslations("common");
   const message = useActionMessage();
   const reportError = useActionErrorToast();
@@ -86,6 +104,9 @@ export function PosScreen({
   const register = registers.find((item) => item.id === registerId) ?? null;
   const session = register?.openSession ?? null;
   const [lines, setLines] = useState<CartLine[]>([]);
+  const sent = lines.filter(isSent);
+  const [askTransport, setAskTransport] = useState(false);
+  const focusNext = useFocusNext();
   const [cartDiscount, setCartDiscount] = useState("0");
   const [placeOfSupply, setPlaceOfSupply] = useState("");
   const [payments, setPayments] = useState<Tender[]>([emptyTender()]);
@@ -125,13 +146,14 @@ export function PosScreen({
     // Every change invalidates older in-flight previews.
     const seq = ++previewSeq.current;
     setRefusal(null);
-    if (!session || lines.length === 0) {
+    const billed = lines.filter(isSent);
+    if (!session || billed.length === 0) {
       setPreview(null);
       setStale(false);
       return;
     }
     setStale(true);
-    const payload = documentLines(lines, cartDiscount, canOverridePrice, minorUnits);
+    const payload = documentLines(billed, cartDiscount, canOverridePrice, minorUnits, taxChoicePreview);
     const timer = setTimeout(() => {
       startPreview(async () => {
         const result = await previewDocumentAction({
@@ -192,7 +214,7 @@ export function PosScreen({
         const found = current.find((line) => line.productId === hit.id);
         if (found) {
           return current.map((line) =>
-            line.productId === hit.id && isPlainDecimal(line.quantity)
+            line.productId === hit.id && !line.isTransportService && isPlainDecimal(line.quantity)
               ? { ...line, quantity: formatUnits(parseUnits(line.quantity) + parseUnits("1")) }
               : line
           );
@@ -208,12 +230,47 @@ export function PosScreen({
             discount: "0",
             available: countsStock(hit) ? hit.available : null,
             isService: hit.itemKind === "service",
-            isTransportService: hit.isTransportService,
+            isTransportService: hit.isTransportService || hit.id === transport?.defaultService?.id,
+            serviceTaxMode: hit.itemKind === "service" ? hit.serviceTaxMode : null,
+            ...NO_TAX_CHOICE,
           },
         ];
       });
-      scanRef.current?.focus();
+      // The cashier may be typing in another field by now.
+      if (!(document.activeElement instanceof HTMLInputElement)) scanRef.current?.focus();
     });
+  }
+
+  function addTransport() {
+    const service = transport?.defaultService;
+    if (!service) {
+      setAskTransport(true);
+      // It may have been set up in another tab since this page was opened.
+      router.refresh();
+      return;
+    }
+    setAskTransport(false);
+    focusNext(`pos-amount-${service.id}`);
+    setLines((current) =>
+      current.some((line) => line.productId === service.id)
+        ? [...current]
+        : [
+            ...current,
+            {
+              productId: service.id,
+              sku: service.sku,
+              name: service.name,
+              quantity: "1",
+              unitPrice: service.sellingPrice && isCharged(service.sellingPrice) ? formatUnits(parseUnits(service.sellingPrice)) : "",
+              discount: "0",
+              available: null,
+              isService: true,
+              isTransportService: true,
+              serviceTaxMode: service.serviceTaxMode,
+              ...NO_TAX_CHOICE,
+            },
+          ]
+    );
   }
 
   function changeRegister(next: string) {
@@ -228,11 +285,12 @@ export function PosScreen({
     sessionFields.clear();
   }
 
+  useClearOnRowChange(checkoutFields.clear, "lines", sent.map((line) => line.productId).join(" "));
   useClearOnRowChange(checkoutFields.clear, "payments", payments.map((p) => (p.amount.trim() ? "x" : "-")).join(""));
 
   function checkout(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!session || lines.length === 0 || stale || scanning > 0) return;
+    if (!session || sent.length === 0 || stale || scanning > 0) return;
     if (!preview) {
       // The totals were refused: Checkout says which line is wrong.
       if (refusal) setError(checkoutFields.report(refusal));
@@ -247,14 +305,14 @@ export function PosScreen({
     setError(null);
     // The cart leaves out what is not a number, so these must be caught before they are read as 0.
     const wrong = Object.fromEntries([
-      ...lines.flatMap((line, index) => (canOverridePrice && line.discount.trim() && !isPlainDecimal(line.discount) ? [[`lines.${index}.discount`, "invalid_decimal"]] : [])),
+      ...sent.flatMap((line, index) => (canOverridePrice && line.discount.trim() && !isPlainDecimal(line.discount) ? [[`lines.${index}.discount`, "invalid_decimal"]] : [])),
       ...(canOverridePrice && cartDiscount.trim() && !isPlainDecimal(cartDiscount) ? [["cartDiscount", "invalid_decimal"]] : []),
     ]);
     if (Object.keys(wrong).length > 0) return checkoutFields.show(wrong);
-    const snapshot = lines.map((line) => ({ ...line }));
+    const snapshot = sent.map((line) => ({ ...line }));
     const input = {
       registerId,
-      lines: documentLines(lines, cartDiscount, canOverridePrice, minorUnits),
+      lines: documentLines(sent, cartDiscount, canOverridePrice, minorUnits, taxChoicePayload),
       payments: tenders
         .filter((payment) => payment.amount.trim())
         .map((payment) => ({
@@ -412,33 +470,67 @@ export function PosScreen({
         onSubmit={checkout}
         onKeyDown={(event) => {
           // Enter (every barcode scanner sends one) must never complete a sale; use the button or F8.
-          if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) event.preventDefault();
+          if (event.key !== "Enter" || event.target instanceof HTMLButtonElement) return;
+          event.preventDefault();
+          // After the transport amount the next thing is a scan, not more digits.
+          if (event.target instanceof HTMLInputElement && event.target.id.startsWith("pos-amount-")) scanRef.current?.focus();
         }}
         className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]"
       >
         <fieldset disabled={pending || !session} className="space-y-3">
           <ul className="divide-y rounded-md border">
-            {lines.map((line, index) => {
+            {lines.map((line) => {
+              const index = sent.indexOf(line);
+              // An unbilled transport line has no place in what is validated.
+              const path = (name: string) => (index < 0 ? undefined : `lines.${index}.${name}`);
               // Hidden while a newer total is on its way: the shown lines may no longer match.
-              const tax = !stale && preview?.lines.length === lines.length ? preview.lines[index] : undefined;
+              const tax = !stale && index >= 0 && preview?.lines.length === sent.length ? preview.lines[index] : undefined;
               return (
                 <li key={line.productId} className="space-y-2 px-3 py-2 text-sm">
                   <div className="flex justify-between gap-2">
                     <span className="min-w-0 break-all"><span className="font-mono tabular-nums">{line.sku}</span> · {line.name}</span>
                     {line.available !== null ? <span className="tabular-nums text-muted-foreground">{t("available")} {formatNumber(line.available, locale)}</span> : null}
                   </div>
+                  {line.isTransportService ? (
+                    <div className="max-w-xs space-y-1.5">
+                      <Label htmlFor={`pos-amount-${line.productId}`}>{tTransport("amount")}</Label>
+                      <Input id={`pos-amount-${line.productId}`} data-field={path("unitPrice")} value={line.unitPrice} inputMode="decimal" autoComplete="off" className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { unitPrice: e.target.value })} />
+                      {index < 0 ? <p className="text-xs text-muted-foreground">{tTransport("notCharged")}</p> : null}
+                    </div>
+                  ) : (
                   <div className="grid grid-cols-3 gap-2">
-                    <div className="space-y-1"><Input data-field={`lines.${index}.quantity`} aria-label={t("qty")} value={line.quantity} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { quantity: e.target.value })} /></div>
-                    <div className="space-y-1"><Input data-field={`lines.${index}.unitPrice`} aria-label={t("price")} value={line.unitPrice} inputMode="decimal" readOnly={!canOverridePrice} className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { unitPrice: e.target.value })} /></div>
-                    <div className="space-y-1"><Input data-field={`lines.${index}.discount`} aria-label={t("discount")} value={line.discount} inputMode="decimal" readOnly={!canOverridePrice} className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { discount: e.target.value })} /></div>
+                    <div className="space-y-1"><Input data-field={path("quantity")} aria-label={t("qty")} value={line.quantity} inputMode="decimal" className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { quantity: e.target.value })} /></div>
+                    <div className="space-y-1"><Input data-field={path("unitPrice")} aria-label={t("price")} value={line.unitPrice} inputMode="decimal" readOnly={!canOverridePrice && !line.isService} className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { unitPrice: e.target.value })} /></div>
+                    <div className="space-y-1"><Input data-field={path("discount")} aria-label={t("discount")} value={line.discount} inputMode="decimal" readOnly={!canOverridePrice} className="min-h-11 tabular-nums" onChange={(e) => patchLine(setLines, line.productId, { discount: e.target.value })} /></div>
                   </div>
+                  )}
                   {tax ? <LineTax code={tax.taxCode} rate={tax.taxRate} fallback={tax.taxFallback} /> : null}
+                  {canOverrideTax ? (
+                    <LineTaxSelect
+                      id={`pos-tax-${line.productId}`}
+                      name={line.name}
+                      field={index < 0 ? undefined : `lines.${index}`}
+                      table={taxCodes}
+                      value={line}
+                      ownLabel={ownTaxLabel(line.serviceTaxMode)}
+                      canSaveOnItem={canSaveTaxOnItem && line.serviceTaxMode !== "same_as_goods"}
+                      onChange={({ taxCode, taxReason, saveTaxOnItem }) => patchLine(setLines, line.productId, { taxCode, taxReason, saveTaxOnItem })}
+                    />
+                  ) : null}
                   <Button type="button" variant="outline" className="min-h-11" onClick={() => { setLines((current) => current.filter((item) => item.productId !== line.productId)); checkoutFields.clear("lines"); }}>{tCommon("remove")}</Button>
                 </li>
               );
             })}
             {lines.length === 0 ? <li className="px-3 py-6 text-sm text-muted-foreground">{t("emptyCart")}</li> : null}
           </ul>
+          {canOverrideTax ? <SetUpRates table={taxCodes} /> : null}
+          {!canOverrideTax && transport?.ratesMissing ? <RatesMissingNotice gst={transport.isGst} /> : null}
+          <Button type="button" variant="outline" className="min-h-11" onClick={addTransport}>{tTransport("title")}</Button>
+          {askTransport && !transport?.defaultService ? (
+            <div role="status" className="rounded-md border p-3">
+              <NoTransportItem canSetUp={canSetUpTax} />
+            </div>
+          ) : null}
           {canOverridePrice ? (
             <div className="space-y-1.5">
               <Label htmlFor="pos-cart-discount">{t("cartDiscount")}</Label>
@@ -501,7 +593,7 @@ export function PosScreen({
             <Label htmlFor="pos-supply">{t("placeOfSupply")}</Label>
             <Input id="pos-supply" data-field="placeOfSupply" value={placeOfSupply} onChange={(e) => setPlaceOfSupply(e.target.value)} readOnly={!canOverridePrice} className="min-h-11 font-mono uppercase" />
           </div>
-          <Button id="pos-checkout" type="submit" className="min-h-11 w-full" disabled={!session || lines.length === 0 || stale || scanning > 0 || (!preview && !refusal)}>{t("checkout")}</Button>
+          <Button id="pos-checkout" type="submit" className="min-h-11 w-full" disabled={!session || sent.length === 0 || stale || scanning > 0 || (!preview && !refusal)}>{t("checkout")}</Button>
         </fieldset>
       </ErrorForm>
 
@@ -634,7 +726,9 @@ function emptyTender(method: Tender["method"] = "cash"): Tender {
   return { method, amount: "", tendered: "", reference: "" };
 }
 
-function documentLines(lines: CartLine[], cartDiscount: string, allowOverride: boolean, minorUnits: number) {
+const isSent = (line: CartLine) => !line.isTransportService || isCharged(line.unitPrice);
+
+function documentLines<T>(lines: CartLine[], cartDiscount: string, allowOverride: boolean, minorUnits: number, tax: (choice: TaxChoice) => T) {
   const discounts = spreadCartDiscount(lines, allowOverride ? cartDiscount : "0", minorUnits);
   return lines.map((line, index) => ({
     productId: line.productId,
@@ -643,7 +737,7 @@ function documentLines(lines: CartLine[], cartDiscount: string, allowOverride: b
     discount: allowOverride ? discounts[index] : undefined,
     description: null,
     hsnSac: null,
-    taxCode: null,
+    ...tax(line),
   }));
 }
 

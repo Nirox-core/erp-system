@@ -28,7 +28,7 @@ export async function loadTaxCodes(tx: DbTx): Promise<TaxCodeTable | null> {
   `);
   const profile = rows[0];
   if (!profile) return null;
-  return { usesCodes: regimeUsesTaxCodes(profile.tax_regime), ...readTaxRates(profile.config) };
+  return { usesCodes: regimeUsesTaxCodes(profile.tax_regime), isGst: profile.tax_regime === "IN_GST", ...readTaxRates(profile.config) };
 }
 
 /** A newly assigned code has no rate in this workspace; nothing is written. */
