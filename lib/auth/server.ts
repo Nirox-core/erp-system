@@ -60,6 +60,10 @@ export type SessionContext = {
   impersonationHash: string | null;
   /** Two-step login of this session, decided by Postgres. While `state` is not "ok" there is no tenant and no role. */
   mfa: { state: MfaState; enrolled: boolean; roleRequired: boolean };
+  /** Emailed reset link opened before a password exists on this session. */
+  passwordRecoveryOnly: boolean;
+  /** auth.sessions.id from the verified access token; server-only. */
+  authSessionId: string | null;
   /** Workspace whose log gets this person's own sign-in events. Also set while the second step is pending. */
   homeTenantId: string | null;
   /** Not signed in any more: this request found the session idle and ended it. */
@@ -82,6 +86,8 @@ const ANONYMOUS: SessionContext = {
   workspaceSuspended: false,
   impersonationHash: null,
   mfa: { state: "ok", enrolled: false, roleRequired: false },
+  passwordRecoveryOnly: false,
+  authSessionId: null,
   homeTenantId: null,
   endedByInactivity: false,
   uncertain: false,
@@ -131,7 +137,13 @@ export function membershipsFromRows(rows: BootstrapRow[]): Membership[] {
 
 /** Anything but a known answer counts as pending. */
 export function mfaStateFromRow(row: BootstrapRow): MfaState {
-  return row.mfa_state === "ok" || row.mfa_state === "setup" ? row.mfa_state : "challenge";
+  return row.mfa_state === "ok" ? "ok" : row.mfa_state === "setup" ? "setup" : "challenge";
+}
+
+export function authSessionIdFromToken(accessToken: string): string | null {
+  const payload = decodeJwtPayload(accessToken);
+  const id = payload?.session_id;
+  return typeof id === "string" ? id : null;
 }
 
 /** Preferred tenant if the user is still a member, else the first membership. */
@@ -197,6 +209,8 @@ export const getServerSessionContext = cache(async (): Promise<SessionContext> =
     isPlatformAdmin,
     accessToken,
     mfa: { state: mfaStateFromRow(first), enrolled: first.mfa_enrolled === true, roleRequired: first.mfa_role_required === true },
+    passwordRecoveryOnly: first.password_recovery_only === true,
+    authSessionId: authSessionIdFromToken(accessToken),
     homeTenantId: active?.tenantId ?? null,
   };
   // Second step missing: signed in, but in no workspace and with no role, so every guard refuses.

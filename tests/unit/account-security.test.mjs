@@ -97,6 +97,7 @@ test("password rules", () => {
 
 test("the way to the second step keeps the way back and never loops", () => {
   assert.equal(mfaUrl("challenge", "/orders?tab=open"), "/mfa-challenge?next=%2Forders%3Ftab%3Dopen");
+  assert.equal(mfaUrl("challenge", "/admin"), "/mfa-challenge?next=%2Fadmin");
   assert.equal(mfaUrl("setup", "/admin"), "/mfa-setup?next=%2Fadmin");
   assert.equal(mfaUrl("challenge", "/reset-password"), "/mfa-challenge?next=%2Freset-password");
   for (const none of [null, "/", "//evil.test", "https://evil.test", "/mfa-setup", "/mfa-challenge?next=/x", "/sign-in"]) assert.equal(mfaUrl("setup", none), "/mfa-setup", String(none));

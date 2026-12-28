@@ -1,5 +1,26 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
 import { totp } from "../../scripts/totp";
 import { test as base, expect, type Page, type Request } from "@playwright/test";
+
+const DEV_EMAIL_CODE_PATH = path.join(process.cwd(), "tmp", "email-otp-dev.json");
+
+export async function readDevEmailCode(): Promise<string> {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const raw = await readFile(DEV_EMAIL_CODE_PATH, "utf8");
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && "code" in parsed && typeof (parsed as { code: string }).code === "string") {
+        return (parsed as { code: string }).code;
+      }
+    } catch {
+      // wait for auto-send on /mfa-challenge
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`No dev email code in ${DEV_EMAIL_CODE_PATH}; sign in once or run npm run dev:email-code`);
+}
 
 export type UserKey = "admin" | "ops" | "sales" | "viewer" | "warehouse" | "newbie";
 
@@ -78,6 +99,21 @@ export const test = base.extend<{ consoleGuard: ConsoleGuard }>({
 
 export { expect };
 
+/** Finish `/mfa-challenge` with a dev email code or optional TOTP for seeded dev users. */
+export async function finishMfaChallenge(page: Page, key?: UserKey): Promise<void> {
+  if (new URL(page.url()).pathname !== "/mfa-challenge") return;
+  const totpSecret = key ? credentials(key).totpSecret : null;
+  if (totpSecret) {
+    await page.getByRole("button", { name: /authenticator app/i }).click();
+    await page.locator('input[name="code"]').fill(authenticatorCode(key!));
+    await page.getByRole("button", { name: /^Continue$/ }).click();
+  } else {
+    await page.locator('input[name="code"]').fill(await readDevEmailCode());
+    await page.getByRole("button", { name: /Verify code/i }).click();
+  }
+  await page.waitForURL((url) => url.pathname !== "/mfa-challenge", { timeout: 60_000 });
+}
+
 export async function signIn(page: Page, key: UserKey, next?: string): Promise<void> {
   const { email, password } = credentials(key);
   await page.goto(next ? `/sign-in?next=${encodeURIComponent(next)}` : "/sign-in");
@@ -85,10 +121,7 @@ export async function signIn(page: Page, key: UserKey, next?: string): Promise<v
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL((url) => !url.pathname.startsWith("/sign-in"), { timeout: 60_000 });
-  if (new URL(page.url()).pathname !== "/mfa-challenge") return;
-  await page.locator('input[name="code"]').fill(authenticatorCode(key));
-  await page.locator('input[name="code"]').press("Enter");
-  await page.waitForURL((url) => url.pathname !== "/mfa-challenge", { timeout: 60_000 });
+  await finishMfaChallenge(page, key);
 }
 
 /** No horizontal page overflow at the current viewport. */
@@ -139,6 +172,14 @@ export async function shownCodes(page: Page): Promise<string[]> {
 
 /** A new owner arrives here before anything else opens. */
 export async function setUpTwoStep(page: Page, password: string): Promise<void> {
+  const url = page.url();
+  if (url.includes("/mfa-challenge")) {
+    const code = await readDevEmailCode();
+    await page.locator('input[name="code"]').fill(code);
+    await page.getByRole("button", { name: /Verify code/i }).click();
+    await page.waitForURL((u) => !u.pathname.includes("/mfa-challenge"), { timeout: 60_000 });
+    return;
+  }
   await expect(page).toHaveURL(/\/mfa-setup/, { timeout: 60_000 });
   await startSetup(page, password);
   await connectApp(page);

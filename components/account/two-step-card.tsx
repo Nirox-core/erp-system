@@ -116,11 +116,9 @@ export function TwoStepCard({ view, email }: { view: TwoStepView | null; email: 
             <Button type="button" variant="outline" className="min-h-11 cursor-pointer" onClick={() => open("codes")}>
               {t("regenerate")}
             </Button>
-            {view.roleRequired ? null : (
-              <Button type="button" variant="outline" className="min-h-11 cursor-pointer text-destructive" onClick={() => open("disable")}>
-                {t("disable")}
-              </Button>
-            )}
+            <Button type="button" variant="outline" className="min-h-11 cursor-pointer text-destructive" onClick={() => open("disable")}>
+              {t("disable")}
+            </Button>
           </div>
           {view.roleRequired ? <p className="text-sm text-muted-foreground">{t("enforced")}</p> : null}
         </>

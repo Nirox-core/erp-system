@@ -14,6 +14,7 @@ export type EmailMessage = {
   to: string;
   subject: string;
   text: string;
+  html?: string;
   /** Same key = same email: Resend drops repeats. */
   idempotencyKey: string;
 };
@@ -27,6 +28,21 @@ export type EmailResult =
 
 /** What may be logged or kept: never the body, the subject, the address or the key. */
 export type EmailDelivery = { at: string; kind: string; toRef: string; status: EmailResult["status"]; reason: string | null; httpStatus: number | null };
+
+const DELIVERY_KEEP = 50;
+const deliveryLog: EmailDelivery[] = [];
+
+/** The last attempts of this process, without addresses or content. For local work and tests. */
+export function recentEmailDeliveries(): readonly EmailDelivery[] {
+  return deliveryLog;
+}
+
+export function appendEmailDelivery(message: EmailMessage, result: EmailResult, now = new Date()): EmailDelivery {
+  const record = deliveryRecord(message, result, now);
+  deliveryLog.push(record);
+  if (deliveryLog.length > DELIVERY_KEEP) deliveryLog.shift();
+  return record;
+}
 
 export function emailConfig(env: Record<string, string | undefined>): EmailConfig {
   return {
@@ -70,7 +86,13 @@ export async function sendViaResend(message: EmailMessage, config: EmailConfig, 
         "content-type": "application/json",
         "idempotency-key": message.idempotencyKey,
       },
-      body: JSON.stringify({ from: config.from, to: [message.to], subject: message.subject, text: message.text }),
+      body: JSON.stringify({
+        from: config.from,
+        to: [message.to],
+        subject: message.subject,
+        text: message.text,
+        ...(message.html ? { html: message.html } : {}),
+      }),
     });
     body = await response.text();
   } catch (err) {

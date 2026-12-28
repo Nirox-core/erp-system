@@ -38,6 +38,7 @@ const TENANT_ONE = "b0000000-0000-4000-8000-000000000001";
 process.env.NEXT_PUBLIC_APP_URL = "http://127.0.0.1:3000";
 // Security notices must stay on this machine whatever the shell has set.
 process.env.EMAIL_LIVE_ENABLED = "false";
+process.env.EMAIL_OTP_SECRET = "integration-test-email-otp-secret-32";
 
 const { getClient, withPlatformTransaction, withVerifiedTenant } = await import("@/lib/db/pool");
 const { closeAnonymousPools, withTenant } = await import("@/lib/db");
@@ -75,8 +76,18 @@ async function person(role: string | null): Promise<Person> {
     select ${tenantId}, id, ${role}::public.tenant_membership_role from public.users where email = ${email}`;
   return { email, password, tenantId };
 }
-const login = async (p: Person, secondStep = false) => (requestState.jar = await signInJar(p.email, p.password, { secondStep }));
+const login = async (p: Person, secondStep = true) => (requestState.jar = await signInJar(p.email, p.password, { secondStep }));
 const state = async () => (await getServerSessionContext()).mfa.state;
+
+async function passEmailOtp(): Promise<void> {
+  const { readDevEmailOtpCapture } = await import("@/lib/auth/email-otp");
+  const sent = await mfa.sendEmailOtpAction();
+  if (!sent.ok && sent.error !== "resend_cooldown") refused(sent, sent.error);
+  const cap = await readDevEmailOtpCapture();
+  assert.ok(cap?.code, "dev email code capture missing (tmp/email-otp-dev.json)");
+  refused(await mfa.verifyEmailOtpAction(cap.code.slice(0, 5) + "0"), "invalid_code");
+  assert.equal((await mfa.verifyEmailOtpAction(cap.code)).ok, true);
+}
 
 type Failure = { ok: false; error: string; detail?: string | null; fieldErrors?: Record<string, string[] | undefined> };
 function refused(result: { ok: boolean }, error: string): Failure {
@@ -153,32 +164,32 @@ describe("account security", () => {
     await db.end();
   });
 
-  it("an owner without an authenticator reaches nothing but the setup, then connects one", async () => {
+  it("an owner finishes email verification, then may connect an optional authenticator", async () => {
     const owner = await person("tenant_admin");
     const form = new FormData();
     form.set("email", owner.email);
     form.set("password", owner.password);
     form.set("next", "/orders");
-    assert.equal(await expectRedirect(auth.signInAction({}, form)), "/mfa-setup?next=%2Forders");
+    assert.equal(await expectRedirect(auth.signInAction({}, form)), "/mfa-challenge?next=%2Forders");
     const session = await getServerSessionContext();
     assert.deepEqual([session.tenantId, session.role, session.homeTenantId], [null, null, owner.tenantId]);
     assert.equal((await audit("auth.login", owner.email))[0]?.tenant_id, owner.tenantId, "the sign-in is logged in the owner's workspace");
 
-    assert.equal(await expectRedirect(guards.requirePagePermission("orders.view", "/orders")), "/mfa-setup?next=%2Forders%3Ftab%3Dopen");
-    assert.equal(refused(await settings.addLocationAction({ code: "X-01", name: "Nope", type: "store" }), "mfa_required").detail, "setup");
+    assert.equal(await expectRedirect(guards.requirePagePermission("orders.view", "/orders")), "/mfa-challenge?next=%2Forders%3Ftab%3Dopen");
+    assert.equal(refused(await settings.addLocationAction({ code: "X-01", name: "Nope", type: "store" }), "mfa_required").detail, "challenge");
     refused(await onboarding.acceptInvitationAction({ invitationId: randomUUID() }), "mfa_required");
     assert.equal((await statusRoute.GET()).status, 403);
     await assert.rejects(withTenant(async () => null), (err: unknown) => mapDbError(err) === "mfa_required");
     // Postgres on its own, without the checks in Node.
-    await assert.rejects(withVerifiedTenant(session.accessToken!, owner.tenantId!, async () => null), (err: unknown) => mapDbError(err) === "mfa_required" && dbErrorDetail(err) === "setup");
+    await assert.rejects(withVerifiedTenant(session.accessToken!, owner.tenantId!, async () => null), (err: unknown) => mapDbError(err) === "mfa_required" && dbErrorDetail(err) === "challenge");
     refused(await mfa.regenerateRecoveryCodesAction("123456"), "mfa_required");
     refused(await mfa.recoverMfaWithCodeAction("0000-0000-0000-0000"), "mfa_required");
 
-    refused(await mfa.startMfaEnrollAction(), "invalid_input");
+    await passEmailOtp();
+    assert.equal(await state(), "ok");
     refused(await mfa.startMfaEnrollAction({ currentPassword: "wrong" }), "invalid_password");
     const started = data(await mfa.startMfaEnrollAction({ currentPassword: owner.password }));
     refused(await mfa.verifyMfaEnrollAction(started.factorId, String((Number(totp(started.secret)) + 500_000) % 1_000_000).padStart(6, "0")), "invalid_code");
-    assert.equal(await state(), "setup");
     refused(await mfa.verifyMfaEnrollAction(randomUUID(), totp(started.secret)), "mfa_state_changed");
     const { recoveryCodes } = data(await mfa.verifyMfaEnrollAction(started.factorId, totp(started.secret)));
     assert.equal(new Set(recoveryCodes).size, 10);
@@ -194,13 +205,13 @@ describe("account security", () => {
     assert.deepEqual([wrongTry?.status, wrongTry?.tenant_id], ["failed", owner.tenantId]);
     assert.deepEqual([row?.status, row?.tenant_id, row?.actor_user_id], ["success", owner.tenantId, ready.userId]);
     assert.equal(row?.summary, "Two-step login turned on");
-    refused(await mfa.disableMfaAction(owner.password, totp(started.secret)), "mfa_enforced");
+    data(await mfa.disableMfaAction(owner.password, totp(started.secret)));
   });
 
   it("the platform admin needs the code for /admin, in Node and in Postgres", async () => {
     const admin = (await devUsers.seedDevUsers()).find((u) => u.key === "admin")!;
     const p = { ...admin, tenantId: TENANT_ONE };
-    await login(p);
+    await login(p, false);
     assert.equal(await state(), "challenge");
     assert.equal(await expectRedirect(guards.requirePlatformAdmin("/admin")), "/mfa-challenge?next=%2Forders%3Ftab%3Dopen");
     assert.equal(refused(await adminActions.startImpersonationAction(TENANT_ONE, "a valid reason"), "mfa_required").detail, "challenge");
@@ -225,7 +236,7 @@ describe("account security", () => {
     const codes = await enrol(owner);
     const oldSecret = totpSecrets.get(owner.email)!;
 
-    await login(owner);
+    await login(owner, false);
     assert.equal(await state(), "challenge");
     for (const bad of ["", "nope", "0000-0000-0000-0000"]) refused(await mfa.recoverMfaWithCodeAction(bad), "recovery_code_invalid");
     const sent = emails("recoveryCodeUsed");
@@ -234,8 +245,9 @@ describe("account security", () => {
     assert.equal((await audit("auth.mfa_recovery_used", owner.email)).filter((r) => r.status === "success").length, 1);
     assert.equal(emails("recoveryCodeUsed"), sent + 1);
 
-    assert.equal(await state(), "setup", "the code does not open the workspace");
-    assert.equal(await expectRedirect(guards.requirePagePermission("orders.view", "/orders")), "/mfa-setup?next=%2Forders%3Ftab%3Dopen");
+    assert.equal(await state(), "challenge", "the code does not open the workspace");
+    assert.equal(await expectRedirect(guards.requirePagePermission("orders.view", "/orders")), "/mfa-challenge?next=%2Forders%3Ftab%3Dopen");
+    await passEmailOtp();
     const lost = requestState.jar;
     requestState.jar = phone;
     assert.notEqual(await state(), "ok", "the session on the lost phone is back at the first step");

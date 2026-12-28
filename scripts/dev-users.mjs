@@ -15,6 +15,7 @@ import postgres from "postgres";
 
 import { localStatus, assertLoopback } from "./local-stack.mjs";
 import { base32Encode, totp } from "./totp.ts";
+import { captureDevEmailOtp, generateEmailOtpCode, hashEmailOtpCode } from "../lib/auth/email-otp.ts";
 
 export const TENANT_ONE = "b0000000-0000-4000-8000-000000000001";
 
@@ -38,16 +39,44 @@ export function devTotpSecret(status, key) {
 /** email -> base32 secret of every authenticator the scripts and tests connected. */
 export const totpSecrets = new Map();
 
-/** Second step for a client that is signed in with a password. Does nothing for accounts without an authenticator. */
-export async function passSecondStep(client, email) {
+async function passEmailSecondStep(status, client, email) {
+  const { data } = await client.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error(`no session for ${email}`);
+  const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
+  const sessionId = payload.session_id;
+  const sql = postgres(status.DB_URL, { max: 1, prepare: false, onnotice: () => {} });
+  try {
+    const [row] = await sql`select pu.id from public.users pu join auth.users au on au.id = pu.auth_user_id where au.email = ${email}`;
+    if (!row) throw new Error(`public.users missing for ${email}`);
+    const code = generateEmailOtpCode();
+    await captureDevEmailOtp(row.id, sessionId, code);
+    const hash = hashEmailOtpCode(row.id, sessionId, code);
+    await sql`set role app_login`;
+    await sql`select app.email_otp_issue(${token}, ${hash})`;
+    const [{ result }] = await sql`select app.email_otp_verify(${token}, ${hash}) as result`;
+    if (result !== "ok") throw new Error(`email second step ${email}: ${result}`);
+    await sql`reset role`;
+  } finally {
+    await sql.end();
+  }
+}
+
+/** Second step after password sign-in: TOTP when seeded, otherwise the dev email code path. */
+export async function passSecondStep(client, email, { preferTotp = true } = {}) {
   const secret = totpSecrets.get(email);
-  if (!secret) return;
-  const { data, error } = await client.auth.mfa.listFactors();
-  if (error) throw new Error(`listFactors ${email}: ${error.message}`);
-  const factor = data.totp[0];
-  if (!factor) throw new Error(`no authenticator for ${email}`);
-  const verified = await client.auth.mfa.challengeAndVerify({ factorId: factor.id, code: totp(secret) });
-  if (verified.error) throw new Error(`second step ${email}: ${verified.error.message}`);
+  if (preferTotp && secret) {
+    const { data, error } = await client.auth.mfa.listFactors();
+    if (error) throw new Error(`listFactors ${email}: ${error.message}`);
+    const factor = data.totp[0];
+    if (factor) {
+      const verified = await client.auth.mfa.challengeAndVerify({ factorId: factor.id, code: totp(secret) });
+      if (verified.error) throw new Error(`second step ${email}: ${verified.error.message}`);
+      return;
+    }
+  }
+  const status = localStatus();
+  await passEmailSecondStep(status, client, email);
 }
 
 /** Replaces the user's authenticators with the deterministic one. The id is derived too, so running this again changes nothing. */

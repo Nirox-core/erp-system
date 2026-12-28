@@ -101,7 +101,8 @@ export type AccountSession = SessionContext & { userId: string; accessToken: str
  */
 export async function guardAccountAction(
   target: string,
-  allowed: readonly MfaState[]
+  allowed: readonly MfaState[],
+  options?: { allowPasswordRecoveryChallenge?: boolean }
 ): Promise<{ ok: true; session: AccountSession } | { ok: false; failure: ActionFailure }> {
   const session = await getServerSessionContext();
   if (authUnanswered(session, target)) return { ok: false, failure: { ok: false, error: "auth_unavailable" } };
@@ -110,7 +111,10 @@ export async function guardAccountAction(
     return { ok: false, failure: { ok: false, error: "session_invalid" } };
   }
   if (session.impersonation || session.impersonationEnded) return { ok: false, failure: { ok: false, error: "impersonation_restricted" } };
-  if (!allowed.includes(session.mfa.state)) {
+  if (
+    !allowed.includes(session.mfa.state) &&
+    !(options?.allowPasswordRecoveryChallenge && session.passwordRecoveryOnly && session.mfa.state === "challenge")
+  ) {
     const failure = (await mfaPending(session, target)) ?? { ok: false as const, error: "mfa_state_changed" as const };
     return { ok: false, failure };
   }

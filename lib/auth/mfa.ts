@@ -44,11 +44,10 @@ export async function getMfaOverview(): Promise<MfaOverview | null> {
   const { accessToken } = session;
   if (!accessToken) return null;
   const { state, enrolled, roleRequired } = session.mfa;
-  if (!enrolled) return { state, enrolled, roleRequired, factors: [], recoveryCodesLeft: null };
   const factors = await listTotpFactors(await createSupabaseServerClient());
   if ("ok" in factors) throw new Error(`Two-step login could not be read: ${factors.error}`);
   const recoveryCodesLeft =
-    state !== "ok"
+    state !== "ok" || !enrolled
       ? null
       : await withLoginTransaction(async (tx) => {
           const rows = await tx.execute<{ n: number }>(sql`select app.mfa_recovery_remaining(${accessToken}) as n`);

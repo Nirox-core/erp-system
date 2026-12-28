@@ -6,7 +6,18 @@ import { request, type Page } from "@playwright/test";
 import postgres from "postgres";
 
 import { totp } from "../../scripts/totp";
-import { authenticatorCode, connectApp, credentials, expect, screenCheck, shownCodes, startSetup, test } from "./fixtures";
+import {
+  authenticatorCode,
+  connectApp,
+  credentials,
+  expect,
+  readDevEmailCode,
+  screenCheck,
+  shownCodes,
+  signIn,
+  startSetup,
+  test,
+} from "./fixtures";
 
 /**
  * Stage 1C: forgotten and changed passwords, two-step login and recovery codes, with real emails (local mailbox) and real
@@ -53,6 +64,11 @@ async function logIn(page: Page, { email, password }: Person, next?: string): Pr
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL((url) => url.pathname !== "/sign-in", { timeout: 60_000 });
+  if (page.url().includes("/mfa-challenge")) {
+    await page.locator('input[name="code"]').fill(await readDevEmailCode());
+    await page.getByRole("button", { name: /Verify code/i }).click();
+    await page.waitForURL((url) => !url.pathname.includes("/mfa-challenge"), { timeout: 60_000 });
+  }
 }
 
 async function resetLink(email: string): Promise<string> {
@@ -188,16 +204,26 @@ test("warehouse staff change their password and other devices are signed out", a
   await expect(page).toHaveURL(/\/dashboard$/);
 });
 
-test("owner: forced setup, recovery codes shown once, then lost phone", async ({ page }) => {
+test("owner: email verification, optional authenticator, recovery codes, lost phone", async ({ page }) => {
   test.setTimeout(150_000);
   const p = await person("tenant_admin");
-  await logIn(page, p, "/settings/security");
-  await expect(page).toHaveURL(/\/mfa-setup\?next=%2Fsettings%2Fsecurity$/);
-  await page.goto("/dashboard");
-  await expect(page).toHaveURL(/\/mfa-setup\?next=%2Fdashboard$/);
-  await page.goto("/mfa-setup?next=https%3A%2F%2Fevil.example");
+  await page.goto(`/sign-in?next=${encodeURIComponent("/settings/security")}`);
+  await page.getByLabel("Email").fill(p.email);
+  await page.getByLabel("Password").fill(p.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/mfa-challenge\?next=%2Fsettings%2Fsecurity/);
+  await page.goto("/mfa-challenge?next=https%3A%2F%2Fevil.example");
   await screenCheck(page);
+  await page.locator('input[name="code"]').fill(await readDevEmailCode());
+  await page.getByRole("button", { name: /Verify code/i }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goto("/settings/security");
+  await expect(page).toHaveURL(/\/settings\/security$/);
+  await page.goto("/dashboard");
+  await expect(page).toHaveURL(/\/dashboard$/);
 
+  await page.goto("/settings/security");
+  await page.getByRole("button", { name: "Set up authenticator" }).click();
   await startSetup(page, p.password);
   await page.getByLabel("6-digit code").fill("12");
   await page.getByLabel("6-digit code").press("Enter");
@@ -221,11 +247,9 @@ test("owner: forced setup, recovery codes shown once, then lost phone", async ({
   await forward.click();
   await expect(page).toHaveURL(/\/dashboard$/);
 
-  // The role needs it, so there is no way to turn it off; new codes replace the old ones.
   await page.goto("/settings/security");
-  await expect(page.getByText("Required for your role")).toBeVisible();
-  await expect(page.getByText("so it can't be turned off")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Turn off two-step login" })).toHaveCount(0);
+  await expect(page.getByText("Required — Active on every sign-in")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Turn off two-step login" })).toBeVisible();
   await expect(page.getByText("10 of 10")).toBeVisible();
   expect(await page.content()).not.toContain(codes[0]!);
   await page.getByRole("button", { name: "New recovery codes" }).click();
@@ -255,22 +279,22 @@ test("owner: forced setup, recovery codes shown once, then lost phone", async ({
   }
   await page.getByLabel("Recovery code").fill(fresh[0]!.toLowerCase());
   await page.getByRole("button", { name: "Use this code" }).click();
-  await expect(page).toHaveURL(/\/mfa-setup\?next=%2Forders$/);
-  await page.goto("/orders");
-  await expect(page, "a recovery code alone opens nothing").toHaveURL(/\/mfa-setup\?next=%2Forders$/);
-  await startSetup(page, p.password);
-  expect((await connectApp(page)).secret).not.toBe(secret);
-  await page.getByLabel("I have saved these recovery codes").check();
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page).toHaveURL(/\/mfa-challenge\?next=%2Forders$/);
+  await page.locator('input[name="code"]').fill(await readDevEmailCode());
+  await page.getByRole("button", { name: /Verify code/i }).click();
   await expect(page).toHaveURL(/\/orders$/);
 });
 
 test("the platform admin signs in with a code and can sign out instead", async ({ page }) => {
   const { email, password } = credentials("admin");
-  await logIn(page, { email, password }, "/orders?tab=all");
+  await page.goto("/sign-in?next=%2Forders%3Ftab%3Dall");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/mfa-challenge\?next=/);
   await expect(page.locator('input[name="code"]')).toHaveAttribute("autocomplete", "one-time-code");
   await screenCheck(page);
+  await page.getByRole("button", { name: /authenticator app/i }).click();
   await page.locator('input[name="code"]').fill(String((Number(authenticatorCode("admin")) + 500_000) % 1_000_000).padStart(6, "0"));
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByText("That code isn't right.")).toBeVisible();
@@ -278,8 +302,9 @@ test("the platform admin signs in with a code and can sign out instead", async (
   await expect(page.locator('input[name="code"]')).toHaveValue("");
   await page.goto("/admin");
   await expect(page).toHaveURL(/\/mfa-challenge\?next=%2Fadmin$/);
+  await page.getByRole("button", { name: /authenticator app/i }).click();
   await page.locator('input[name="code"]').fill(authenticatorCode("admin"));
-  await page.locator('input[name="code"]').press("Enter");
+  await page.getByRole("button", { name: "Continue" }).click();
   await expect(page).toHaveURL(/\/admin$/);
   await page.goto("/mfa-setup?next=%2Forders");
   await expect(page.getByLabel("Current password")).toBeVisible();
@@ -290,7 +315,7 @@ test("the platform admin signs in with a code and can sign out instead", async (
 
   await page.goto("about:blank"); // no alert poll without cookies
   await page.context().clearCookies();
-  await logIn(page, { email, password });
+  await signIn(page, "admin");
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
   await page.goto("/mfa-challenge");

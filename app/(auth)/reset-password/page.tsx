@@ -20,6 +20,6 @@ export default async function ResetPasswordPage() {
   // Not "your link is used up": it may be fine. The error page offers another try.
   if (session.uncertain && !session.endedByInactivity) throw new Error("Supabase Auth did not answer");
   if (!session.userId) redirect(RESET_LINK_FAILED_PATH);
-  if (session.mfa.state === "challenge") redirect(mfaUrl("challenge", "/reset-password"));
+  if (session.mfa.state === "challenge" && !session.passwordRecoveryOnly) redirect(mfaUrl("challenge", "/reset-password"));
   return <ResetPassword email={session.email ?? ""} />;
 }

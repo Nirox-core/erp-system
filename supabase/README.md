@@ -155,11 +155,16 @@ domain: otherwise Auth marks every new address as confirmed without checking it,
 refuse. The rule itself is the same in both places: `app.rpc_onboard_tenant` (OM095) and `app.rpc_accept_invitation`
 read `auth.users.email_confirmed_at` in Postgres, never the token's own `email_verified` claim.
 
-**Passwords and two-step login** (migration 032): owners (`tenant_admin`) and platform admins must use an authenticator
-app; anyone else may turn it on and then needs it as well. Postgres decides (`app.session_mfa_state`: `ok`, `challenge`,
-`setup`) and refuses every workspace, `/admin` and support transaction until the live session **and** its token are at
-`aal2` (OM096), so a direct Server Action call gets no further than a page does. A membership created in the running
-transaction is let through once, so onboarding can finish; the new owner then goes to `/mfa-setup`.
+**Passwords and two-step login** (migrations 032 + 044): after every password sign-in, Postgres requires either a
+six-digit **email verification code** (`user_email_otp_*`, migration 044) **or** an authenticator app at `aal2` before any
+workspace, `/admin`, or support transaction (`app.session_mfa_state`: `ok` or `challenge`). `/mfa-challenge` is the
+default second step; `/mfa-setup` is optional (Account Security). Emailed reset links may set a new password without
+email OTP until that session also has a password (`app.session_password_recovery_only`).
+
+**Going live with email codes (044 order):** set `EMAIL_OTP_SECRET` (32+ characters, server-only) in Vercel, then
+`RESEND_API_KEY`, `EMAIL_FROM`, and `EMAIL_LIVE_ENABLED=true`, then apply migration 044 and deploy. Login codes are not
+subject to the security-notice send path; they use Postgres cooldowns only (60 s resend, 10 sends / 15 min / user). In
+local dev and tests, codes are written to `tmp/email-otp-dev.json` (loopback only); read them with `npm run dev:email-code`.
 
 Ten recovery codes are shown once and stored as SHA-256 hashes. A code works once and does not open the workspace: it
 removes the lost authenticator, and the owner must connect a new one. Connecting an app
@@ -171,8 +176,9 @@ App settings; the last three are server only (never `NEXT_PUBLIC_`):
 | Variable | Purpose |
 | --- | --- |
 | `NEXT_PUBLIC_APP_URL`, else `APP_PUBLIC_URL` | origin of the link in the reset email (existing settings); without one no reset email is sent |
-| `RESEND_API_KEY`, `EMAIL_FROM` | security notices (password changed, two-step login on/off, recovery code used) |
-| `EMAIL_LIVE_ENABLED` | `true` sends; anything else only logs the attempt, without address or content |
+| `EMAIL_OTP_SECRET` | HMAC key for login verification codes (32+ chars; required in production) |
+| `RESEND_API_KEY`, `EMAIL_FROM` | security notices and login verification codes |
+| `EMAIL_LIVE_ENABLED` | `true` sends live mail; anything else only logs security notices, and login codes fail closed in production |
 
 **Email on the live project.** The app sends the notices itself; Supabase Auth sends the confirmation and reset emails and
 needs its own mail server. In the Supabase dashboard:
