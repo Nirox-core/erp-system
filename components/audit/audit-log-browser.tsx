@@ -151,7 +151,7 @@ export function AuditLogBrowser({
           <span>Status</span>
           <select
             name="status"
-            className="flex min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm"
+            className="flex min-h-11 w-full rounded-md border border-input bg-background px-3 text-field text-foreground"
             defaultValue={filters.status ?? ""}
           >
             <option value="">Any</option>

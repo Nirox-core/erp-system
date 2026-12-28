@@ -57,7 +57,7 @@ export function QuickSearch({ label, placeholder = label, value, onSearch }: { l
       <Search aria-hidden="true" className="mx-3 size-4 shrink-0 text-muted-foreground" />
       <input
         type="text" inputMode="search" enterKeyHint="search" autoComplete="off" spellCheck={false} maxLength={200} aria-label={label} placeholder={placeholder}
-        className="h-full min-w-0 flex-1 bg-transparent pr-3 text-base outline-none placeholder:text-muted-foreground md:text-sm"
+        className="h-full min-w-0 flex-1 bg-transparent pr-3 text-field text-foreground outline-none placeholder:text-muted-foreground"
         value={draft ?? sent ?? value} onChange={(e) => setDraft(e.target.value)}
         onBlur={() => {
           if (waiting && draft !== null) send(draft.trim());

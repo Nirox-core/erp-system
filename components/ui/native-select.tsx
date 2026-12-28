@@ -14,7 +14,7 @@ const NativeSelect = React.forwardRef<HTMLSelectElement, React.ComponentProps<"s
     <select
       ref={ref}
       className={cn(
-        "flex h-control min-h-control w-full cursor-pointer rounded-md border border-input bg-background px-3 py-1 text-input shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring aria-[invalid=true]:border-destructive aria-[invalid=true]:ring-1 aria-[invalid=true]:ring-destructive disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-control min-h-control w-full cursor-pointer rounded-md border border-input bg-background px-3 py-1 text-field text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring aria-[invalid=true]:border-destructive aria-[invalid=true]:ring-1 aria-[invalid=true]:ring-destructive disabled:cursor-not-allowed disabled:opacity-50",
         className
       )}
       {...props}

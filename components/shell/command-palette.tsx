@@ -159,7 +159,7 @@ export function CommandPalette({
               <Command.Input
                 autoFocus
                 placeholder={t("searchPlaceholder")}
-                className="h-12 w-full bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm"
+                className="h-12 w-full bg-transparent text-field text-foreground outline-none placeholder:text-muted-foreground"
               />
             </div>
             <Command.List className="max-h-80 overflow-y-auto p-2">

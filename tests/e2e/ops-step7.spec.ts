@@ -126,3 +126,84 @@ test.describe("phone density", () => {
     await screenCheck(page);
   });
 });
+
+const CONTRAST_ROUTES: { path: string; open?: string; textarea?: boolean }[] = [
+  { path: "/catalog?section=items&all=1", open: "Add item", textarea: true },
+  { path: "/orders", open: "New order", textarea: true },
+  { path: "/inventory", open: "Add location" },
+  { path: "/quotations", open: "New quotation", textarea: true },
+  { path: "/procurement", open: "New purchase order", textarea: true },
+  { path: "/settings", textarea: true },
+];
+
+async function applyTheme(page: Page, theme: "light" | "dark") {
+  await page.evaluate((value) => localStorage.setItem("theme", value), theme);
+  await page.reload();
+  if (theme === "dark") await expect(page.locator("html")).toHaveClass(/dark/);
+  else await expect(page.locator("html")).not.toHaveClass(/dark/);
+}
+
+async function assertFormContrast(page: Page, compact: boolean, need: { input?: boolean; textarea?: boolean; select?: boolean }) {
+  const report = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.className = "text-foreground";
+    document.body.appendChild(probe);
+    const foreground = getComputedStyle(probe).color;
+    probe.className = "";
+    probe.style.color = "hsl(var(--input))";
+    const border = getComputedStyle(probe).color;
+    probe.remove();
+    const skip = new Set(["checkbox", "radio", "hidden", "file", "color", "range", "button", "submit", "reset", "image"]);
+    const fields = [...document.querySelectorAll("input, textarea, select")].flatMap((el) => {
+      if (!(el instanceof HTMLElement)) return [];
+      if (el instanceof HTMLInputElement && skip.has(el.type)) return [];
+      const box = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      if (box.width < 2 || box.height < 2 || style.visibility === "hidden" || style.display === "none") return [];
+      return [{ tag: el.tagName.toLowerCase(), color: style.color, fontSize: parseFloat(style.fontSize) }];
+    });
+    return { foreground, border, fields };
+  });
+  expect(report.foreground, "foreground and input border must differ").not.toBe(report.border);
+  expect(report.fields.length).toBeGreaterThan(0);
+  if (need.input) expect(report.fields.some((f) => f.tag === "input")).toBe(true);
+  if (need.textarea) expect(report.fields.some((f) => f.tag === "textarea")).toBe(true);
+  if (need.select) expect(report.fields.some((f) => f.tag === "select")).toBe(true);
+  for (const field of report.fields) {
+    expect(field.color, `${field.tag} uses foreground`).toBe(report.foreground);
+    expect(field.color, `${field.tag} is not the input border`).not.toBe(report.border);
+    if (compact) {
+      expect(field.fontSize).toBeGreaterThanOrEqual(12.5);
+      expect(field.fontSize).toBeLessThanOrEqual(13.5);
+    } else {
+      expect(field.fontSize).toBeGreaterThanOrEqual(16);
+    }
+  }
+}
+
+test.describe("form control contrast", () => {
+  for (const theme of ["light", "dark"] as const) {
+    test(`inputs, selects and textareas keep foreground contrast in ${theme} mode`, async ({ page, isMobile }) => {
+      await signIn(page, "admin", "/catalog?section=items&all=1");
+      await applyTheme(page, theme);
+      for (const route of CONTRAST_ROUTES) {
+        await page.goto(route.path);
+        await expect(page.locator("input, textarea, select").first()).toBeVisible();
+        if (route.open) {
+          const opener = page.getByRole("button", { name: route.open }).first();
+          if (await opener.count()) {
+            await opener.click();
+            await expect(page.getByRole("dialog").first()).toBeVisible();
+          }
+        }
+        await assertFormContrast(page, !isMobile, {
+          input: true,
+          textarea: Boolean(route.textarea),
+          select: true,
+        });
+        await screenCheck(page);
+        if (route.open) await page.keyboard.press("Escape");
+      }
+    });
+  }
+});

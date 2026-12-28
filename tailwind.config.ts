@@ -72,7 +72,8 @@ const config: Config = {
       },
       fontSize: {
         body: ["var(--text-body)", { lineHeight: "1.25rem" }],
-        input: ["var(--text-input)", { lineHeight: "1.25rem" }],
+        // Named `field` so `text-field` is a font-size. `input` would collide with colors.input.
+        field: ["var(--text-input)", { lineHeight: "1.25rem" }],
         "page-title": ["var(--text-page-title)", { lineHeight: "1.75rem" }],
         kpi: ["var(--text-kpi)", { lineHeight: "1.75rem" }],
       },

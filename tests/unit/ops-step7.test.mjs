@@ -40,6 +40,16 @@ describe("density tokens", () => {
     const packing = readFileSync(new URL("../../components/logistics/packing-station.tsx", import.meta.url), "utf8");
     assert.match(packing, /DialogContent data-density="touch"/);
     const select = readFileSync(new URL("../../components/ui/select.tsx", import.meta.url), "utf8");
-    assert.match(select, /text-input/);
+    assert.match(select, /text-field/);
+    assert.doesNotMatch(select, /text-input/);
+  });
+
+  it("keeps custom font-size keys from colliding with color names", () => {
+    assert.match(tw, /field:\s*\["var\(--text-input\)"/);
+    assert.doesNotMatch(tw, /fontSize:\s*\{[^}]*\binput:/);
+    assert.match(css, /color-scheme:\s*light/);
+    assert.match(css, /\.dark\s*\{[^}]*color-scheme:\s*dark/);
+    const utils = readFileSync(new URL("../../lib/utils.ts", import.meta.url), "utf8");
+    assert.match(utils, /"font-size":\s*\["text-body", "text-field", "text-page-title", "text-kpi"\]/);
   });
 });

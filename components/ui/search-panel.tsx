@@ -208,7 +208,7 @@ export function SearchPanel({ search, options = NO_OPTIONS, label, placeholder =
               maxLength={200}
               aria-label={label}
               placeholder={placeholder}
-              className="h-full min-w-20 flex-1 bg-transparent px-2 text-base outline-none placeholder:text-muted-foreground md:text-sm"
+              className="h-full min-w-20 flex-1 bg-transparent px-2 text-field text-foreground outline-none placeholder:text-muted-foreground"
               value={text}
               onClick={(e) => !phone && !open && show(e.currentTarget, false)}
               onChange={(e) => {
@@ -253,13 +253,13 @@ export function SearchPanel({ search, options = NO_OPTIONS, label, placeholder =
           ref={panel}
           align="start"
           aria-label={t("panel")}
-          className="grid max-h-[min(36rem,var(--radix-popover-content-available-height))] w-[min(60rem,var(--radix-popover-trigger-width))] max-w-none grid-cols-3 divide-x overflow-hidden [&>*]:overflow-y-auto"
+          className="grid max-h-[min(75vh,calc(100vh-12rem),var(--radix-popover-content-available-height))] w-[min(60rem,var(--radix-popover-trigger-width))] max-w-none grid-cols-3 grid-rows-[minmax(0,1fr)] divide-x overflow-hidden"
           onOpenAutoFocus={enter}
           onCloseAutoFocus={returnFocus}
           onInteractOutside={(e) => bar.current?.contains(e.target as Node) && e.preventDefault()}
           onKeyDown={moveKeys}
         >
-          {TABS.map((name) => <div key={name}>{columns[name]}</div>)}
+          {TABS.map((name) => <div key={name} className="min-h-0 overflow-y-auto overscroll-contain">{columns[name]}</div>)}
         </PopoverContent>
       </Popover>
 
@@ -286,7 +286,7 @@ export function SearchPanel({ search, options = NO_OPTIONS, label, placeholder =
               </button>
             ))}
           </div>
-          <div ref={panel} role="tabpanel" id="search-tab-panel" aria-labelledby={`search-tab-${tab}`} className="min-h-0 flex-1 overflow-y-auto" onKeyDown={moveKeys}>
+          <div ref={panel} role="tabpanel" id="search-tab-panel" aria-labelledby={`search-tab-${tab}`} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-8" onKeyDown={moveKeys}>
             {columns[tab]}
           </div>
           <div className="shrink-0 border-t p-3">

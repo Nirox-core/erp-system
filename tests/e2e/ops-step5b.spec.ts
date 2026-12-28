@@ -459,6 +459,64 @@ test("no answer from the server: the form says so and unlocks", async ({ page, c
   await seen(page, 1, 2);
 });
 
+async function assertUnclipped(panel: ReturnType<typeof searchPanel>, locator: ReturnType<Page["getByLabel"]>) {
+  await expect(locator).toBeVisible();
+  await expect
+    .poll(async () =>
+      locator.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        let node: HTMLElement | null = el.parentElement;
+        while (node) {
+          const style = getComputedStyle(node);
+          const clips = /(auto|scroll|hidden)/.test(`${style.overflow}${style.overflowY}${style.overflowX}`);
+          if (clips) {
+            const parent = node.getBoundingClientRect();
+            if (box.bottom > parent.bottom + 1 || box.top < parent.top - 1 || box.right > parent.right + 1 || box.left < parent.left - 1) {
+              return `${el.tagName} clipped by ${node.getAttribute("aria-label") ?? node.className}`;
+            }
+          }
+          node = node.parentElement;
+        }
+        return box.width > 0 && box.height > 0 ? null : "empty box";
+      })
+    )
+    .toBeNull();
+  const panelBox = (await panel.boundingBox())!;
+  const box = (await locator.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(panelBox.y - 1);
+  expect(box.y + box.height).toBeLessThanOrEqual(panelBox.y + panelBox.height + 1);
+}
+
+for (const path of ["/catalog", "/orders"] as const) {
+  test(`${path}: custom filter Field, Condition, Value and Add stay visible`, async ({ page }) => {
+    await signIn(page, "admin", path);
+    const filters = await part(page, "Filters");
+    const extra = filters.getByRole("button", { name: path === "/orders" ? /^Channel/ : /^Brand/ });
+    if (await extra.count() && (await extra.getAttribute("aria-expanded")) === "false") await extra.click();
+    await filters.getByRole("button", { name: "Add custom filter" }).click();
+    const form = filters.getByRole("form", { name: "Add custom filter" });
+    const panel = searchPanel(page);
+    await expect(form).toBeVisible();
+    await assertUnclipped(panel, form.getByLabel("Field"));
+    await assertUnclipped(panel, form.getByLabel("Condition"));
+    await assertUnclipped(panel, form.getByLabel("Value"));
+    await assertUnclipped(panel, form.getByRole("button", { name: "Add filter" }));
+    if (path === "/orders") {
+      await form.getByLabel("Field").selectOption({ label: "Customer" });
+      await form.getByLabel("Condition").selectOption({ index: 0 });
+    } else {
+      await form.getByLabel("Field").selectOption({ label: "SKU" });
+      await form.getByLabel("Condition").selectOption({ index: 0 });
+    }
+    await form.getByLabel("Value").fill("contrast-check");
+    await form.getByRole("button", { name: "Add filter" }).click();
+    // The phone sheet covers the search line, so the new chip is only visible after Show results / Escape.
+    if (isPhone()) await closeSearchPanel(page);
+    await expect(page.getByRole("button", { name: /contrast-check/ })).toBeVisible();
+    await screenCheck(page);
+  });
+}
+
 test("deals: a default that only groups still lets the board open", async ({ page }) => {
   await signIn(page, "admin", "/crm/deals?groupBy=stage");
   await (await part(page, "Favourites")).getByRole("button", { name: "Save current search" }).click();

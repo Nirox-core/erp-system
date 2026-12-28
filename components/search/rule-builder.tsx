@@ -2,7 +2,7 @@
 
 import { ChevronRight, Plus } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,7 @@ export function RuleBuilder({ search, labels, state, onChange }: { search: ListS
   const id = useId();
   const fields = offeredFields(search.def, search.role);
   const [open, setOpen] = useState(false);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const [field, setField] = useState(fields[0]?.[0] ?? "");
   const [op, setOp] = useState<RuleOp>(OPS_BY_TYPE[fields[0]?.[1].type ?? "text"][0]!);
   const [ends, setEnds] = useState<[string, string]>(["", ""]);
@@ -34,6 +35,15 @@ export function RuleBuilder({ search, labels, state, onChange }: { search: ListS
   const ops = OPS_BY_TYPE[type];
   const full = state.rules.length >= MAX_RULES;
   const inputType = type === "date" ? "date" : "text";
+
+  useEffect(() => {
+    if (!open) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const frame = requestAnimationFrame(() => {
+      formRef.current?.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
 
   function chooseField(next: string) {
     const nextType = search.def.fields[next]?.type ?? "text";
@@ -66,7 +76,7 @@ export function RuleBuilder({ search, labels, state, onChange }: { search: ListS
         {t("custom")}
       </button>
       {open ? (
-        <ErrorForm form={form} onSubmit={add} aria-label={t("custom")} className="px-2 pb-2">
+        <ErrorForm form={form} onSubmit={add} onAttach={(el) => { formRef.current = el; }} aria-label={t("custom")} className="px-2 pb-6">
           <fieldset disabled={full} className="grid gap-2">
             {full ? <p className="text-xs text-muted-foreground">{t("rulesFull", { max: MAX_RULES })}</p> : null}
             <div className="space-y-1">

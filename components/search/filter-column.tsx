@@ -44,7 +44,7 @@ export function FilterColumn({ search, labels, options, hidden, typed, state, on
   });
 
   return (
-    <PanelColumn title={t("filters")} icon={<Filter aria-hidden="true" />}>
+    <PanelColumn title={t("filters")} icon={<Filter aria-hidden="true" />} className="pb-8">
       {flags.map(([key]) => (
         <CheckRow key={key} checked={Boolean(state.filters[key])} onClick={() => onChange(toggleFilter(state, key, "true"))}>
           {labels.field(key)}
