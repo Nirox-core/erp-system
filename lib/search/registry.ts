@@ -78,8 +78,7 @@ const ORDERS = {
     paymentType: { kind: "enum", values: PAYMENT_TYPES },
     paymentStatus: { kind: "enum", values: ["unpaid", "partially_paid", "paid", "refunded"] },
     warehouse: uuid,
-    // Ops Step 3 fills in the values, removes `inactive` and adds the SQL in lib/orders/queries.ts.
-    labelStatus: { kind: "enum", values: [], inactive: true },
+    labelStatus: { kind: "enum", values: ["missing", "ready", "printed"] },
   },
   fields: {
     total: { type: "number", needs: "orders.view_money" },

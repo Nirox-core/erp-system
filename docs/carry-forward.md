@@ -326,7 +326,9 @@
 - [Due: Launch] [From: Ops Step 5A] CRM and reconciliation keep several tables under one favourites key, so leads, customers and deals share one default and one limit of 50.
 - [Due: Launch] [From: Ops Step 5A] Favourites store fixed dates. Add relative ones (this month, last 7 days) if people ask for them.
 - [Due: Launch] [From: Ops Step 5A] A register filtered on the invoice list holds a marketplace invoice beside the ERP invoice of the same order, as the list does; the unfiltered register leaves the marketplace one out. Confirm this with the accountant.
-- [Due: Ops Step 3] [From: Ops Step 5A] `labelStatus` is declared in `lib/search/registry.ts` but inactive: fill in its values, remove `inactive` and add its SQL to `ORDER_LIST`.
+- [Due: Ops Step 3B] [From: Ops Step 3A] Build the packing upload, crop, item-sheet and bulk-print screens on top of the Step 3A actions and routes; do not stamp extra text on cropped labels.
+- [Due: Ops Step 3B] [From: Ops Step 3A] `runMarketplaceLabel` still stores the shipment PDF only; call `attachOrderLabelBytes` with `source: "marketplace"` once the courier job context includes `order_id`.
+- [Due: Launch] [From: Ops Step 3A] Migration 043 lowers the existing `shipping-labels` bucket from 10 MB + PNG to 4 MB PDF-only, as specified; confirm courier labels and manifests stay under 4 MB in production.
 - [Due: Launch] [From: Ops Step 5B] The walk-in and direct tab of CRM is still built in memory from the latest 100 orders and has only a search box and a kind. Give those buyers a list in the search engine if people work from it.
 - [Due: Launch] [From: Ops Step 5B] The ungrouped stock ledger keeps its keyset pages (newest first, "Back to the start"), so it shows no total and no page numbers.
 - [Due: Launch] [From: Ops Step 5B] Favourites can be saved, set as default and deleted, but not renamed, overwritten or unshared on screen; `updateSavedSearchAction` already does it on the server.

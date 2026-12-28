@@ -1,6 +1,6 @@
 /**
  * Phase 7 event catalog (pure). Mirrors the SQL helpers in
- * supabase/migrations/20251225000023_phase7_realtime_alerts.sql and 20251226000025 (risk.*), 20251227000026 (ai.*), 20260102000033 (security.*), 20260105000036 (inventory.expir*) (app.notify_event_roles,
+ * supabase/migrations/20251225000023_phase7_realtime_alerts.sql and 20251226000025 (risk.*), 20251227000026 (ai.*), 20260102000033 (security.*), 20260105000036 (inventory.expir*), 20260112000043 (order.label_ready) (app.notify_event_roles,
  * app.notify_event_severity, app.notify_list_link). The database is the source of truth for who
  * sees a row (RLS on audience_roles / audience_user_ids); these helpers keep UI and tests in step.
  */
@@ -10,6 +10,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "order.created",
   "order.cancelled",
   "order.sla_warning",
+  "order.label_ready",
   "return.created",
   "inventory.low_stock",
   "inventory.expiring_soon",
@@ -63,6 +64,7 @@ export function eventRoles(event: NotificationEventType): readonly MembershipRol
     case "order.cancelled":
     case "order.sla_warning":
       return ["tenant_admin", "operations_manager", "warehouse_staff", "viewer"];
+    case "order.label_ready":
     case "return.created":
     case "inventory.low_stock":
     case "inventory.expiring_soon":
@@ -89,7 +91,7 @@ export function eventRoles(event: NotificationEventType): readonly MembershipRol
 
 export function eventSeverity(event: NotificationEventType): NotificationSeverity {
   if (event === "order.cancelled" || event === "ndr.action_needed") return "critical";
-  if (event === "order.created" || event === "quote.accepted" || event === "ai.digest_ready") return "info";
+  if (event === "order.created" || event === "order.label_ready" || event === "quote.accepted" || event === "ai.digest_ready") return "info";
   return "warning";
 }
 
@@ -128,6 +130,8 @@ export function listLink(event: NotificationEventType, channel?: string | null):
       return "/orders?status=cancelled";
     case "order.sla_warning":
       return "/orders?sla=due_soon";
+    case "order.label_ready":
+      return "/logistics/packing";
     case "return.created":
       return "/orders?status=return_rto";
     case "inventory.low_stock":

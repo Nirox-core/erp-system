@@ -101,7 +101,7 @@ describe("what is refused", () => {
       [rules({ field: "orderDate", op: "eq", value: "2026-02-30" }), "invalid_value@rules.0"],
       [rules({ field: "customerName", op: "contains", value: "  " }), "invalid_value@rules.0"],
       [{ filters: { toString: ["1"] } }, "unknown_field@filters.toString"],
-      [{ filters: { labelStatus: ["printed"] } }, "unknown_field@filters.labelStatus"],
+      [{ filters: { labelStatus: ["nope"] } }, "invalid_value@filters.labelStatus"],
       [{ filters: { orderDate: ["2026-01-01..2026-01-02", "2026-02-01..2026-02-02"] } }, "invalid_value@filters.orderDate"],
       [{ filters: { store: ["x' or 1=1"] } }, "invalid_value@filters.store"],
       [{ groupBy: ["status", "status"] }, "duplicate_group@groupBy.1"],

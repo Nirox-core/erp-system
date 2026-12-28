@@ -251,6 +251,37 @@ export const pickListOrders = pgTable(
   (t) => [primaryKey({ columns: [t.tenantId, t.pickListId, t.orderId] })]
 );
 
+export const orderLabels = pgTable("order_labels", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  orderId: uuid("order_id").notNull(),
+  originalPath: text("original_path").notNull(),
+  croppedPath: text("cropped_path").notNull(),
+  preset: text("preset").notNull(),
+  cropBox: jsonb("crop_box").notNull(),
+  pageCount: integer("page_count").notNull(),
+  fileSizeBytes: integer("file_size_bytes").notNull(),
+  source: text("source").notNull(),
+  uploadedBy: uuid("uploaded_by"),
+  uploadedAt: ts("uploaded_at").notNull(),
+  printedAt: ts("printed_at"),
+  printedBy: uuid("printed_by"),
+  printCount: integer("print_count").notNull(),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+});
+
+export const storeLabelCropPrefs = pgTable("store_label_crop_prefs", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  storeKey: text("store_key").notNull(),
+  preset: text("preset").notNull(),
+  cropBox: jsonb("crop_box").notNull(),
+  updatedBy: uuid("updated_by"),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+});
+
 export const orderPackVerifications = pgTable("order_pack_verifications", {
   id: uuid("id").primaryKey(),
   seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),

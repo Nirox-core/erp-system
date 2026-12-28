@@ -12,6 +12,7 @@ import { loadOversoldStores } from "@/lib/marketplace/store-queries";
 import { parseUnits } from "@/lib/money/decimal";
 import { normalizeTaxCode, regimeUsesTaxCodes } from "@/lib/tax/engine";
 import { TRANSPORT_MODES, VEHICLE_TYPES } from "@/lib/tax/eway-bill";
+import { labelStatusSql } from "@/lib/logistics/label-status";
 import { anyOf, flagIs, oneOf, oneOfIds, textKey } from "@/lib/search/compile";
 import { defineList, requestFromParams, searchCondition, searchForAudit, searchRows, type SearchPage } from "@/lib/search/engine";
 import { searchFromParams } from "@/lib/search/state";
@@ -182,6 +183,7 @@ export const ORDER_LIST = defineList("orders", "main", {
       paymentType: oneOf(sql`o.payment_type`),
       paymentStatus: oneOf(sql`o.payment_status`),
       warehouse: oneOfIds(sql`o.warehouse_id`),
+      labelStatus: (values) => labelStatusSql(values),
     },
     fields: {
       total: sql`o.grand_total`,

@@ -183,8 +183,9 @@ export async function downloadMarketplaceDocument(tenantId: string, path: string
 //   {tenantId}/labels/{shipmentId}/{file}.pdf   {tenantId}/manifests/{manifestId}.pdf
 // ---------------------------------------------------------------------------
 export const SHIPPING_LABELS_BUCKET = "shipping-labels";
-const SHIPPING_PATH = /^[0-9a-f-]{36}\/(labels\/[0-9a-f-]{36}\/[A-Za-z0-9_-]{1,80}|manifests\/[0-9a-f-]{36})\.pdf$/;
-const MAX_SHIPPING_PDF_BYTES = 10 * 1024 * 1024;
+const SHIPPING_PATH =
+  /^[0-9a-f-]{36}\/(?:labels\/[0-9a-f-]{36}\/[A-Za-z0-9_-]{1,80}|manifests\/[0-9a-f-]{36}|[0-9a-f-]{36}\/(?:original|cropped)-[0-9a-f-]{36})\.pdf$/;
+const MAX_SHIPPING_PDF_BYTES = 4 * 1024 * 1024;
 
 function assertShippingPath(tenantId: string, path: string): void {
   assertTenantPath(tenantId, path);
@@ -210,4 +211,26 @@ export async function signShippingDocumentUrl(tenantId: string, path: string): P
     return null;
   }
   return data.signedUrl;
+}
+
+/** Server-side read of one stored shipping PDF. Null + logged when it cannot be read. */
+export async function downloadShippingDocument(tenantId: string, path: string): Promise<Uint8Array | null> {
+  assertShippingPath(tenantId, path);
+  const { data, error } = await getStorage().storage.from(SHIPPING_LABELS_BUCKET).download(path);
+  if (error || !data) {
+    console.error("[storage] shipping document download failed", { bucket: SHIPPING_LABELS_BUCKET, message: error?.message ?? "empty" });
+    return null;
+  }
+  return new Uint8Array(await data.arrayBuffer());
+}
+
+export async function removeShippingDocuments(tenantId: string, paths: string[]): Promise<void> {
+  if (paths.length === 0) return;
+  for (const path of paths) assertShippingPath(tenantId, path);
+  const { error } = await getStorage().storage.from(SHIPPING_LABELS_BUCKET).remove(paths);
+  if (error) throw new Error(`Shipping document cleanup failed: ${error.message}`);
+}
+
+export function orderLabelObjectPath(tenantId: string, orderId: string, kind: "original" | "cropped", objectId: string): string {
+  return `${tenantId}/${orderId}/${kind}-${objectId}.pdf`;
 }

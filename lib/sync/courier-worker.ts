@@ -197,6 +197,10 @@ async function runMarketplaceLabel(job: ClaimedCourierJob, s: ShipmentContext): 
   const res = await adapter.fetchShippingLabel({ externalOrderId: s.order.external_order_id, format: s.label_format });
   if (!res.ok) return fromResult(res, log, () => ({}));
   const path = await storeLabel(job, s, res.data.pdf);
+  // Packing labels (order_labels + 4x6 crop) go through attachOrderLabelBytes in lib/logistics/order-labels.ts.
+  // This worker still stores the shipment PDF at {tenant}/labels/{shipmentId}/; a later sync pass
+  // can call attachOrderLabelBytes with source "marketplace" once the job context includes order_id,
+  // then cleanupSupersededLabelObjects after that write commits.
   return { ok: true, http_status: res.httpStatus, result: { awb: res.data.awb, carrier: res.data.carrier, label_path: path }, log_payload: log };
 }
 

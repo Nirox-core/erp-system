@@ -74,7 +74,7 @@ describe("what a role is offered", () => {
       }
     }
   });
-  it("a filter of a later step is not offered", () => assert.ok(!keys(offeredFilters(orders, "tenant_admin")).includes("labelStatus")));
+  it("label status is offered on orders", () => assert.ok(keys(offeredFilters(orders, "tenant_admin")).includes("labelStatus")));
   it("every grouping is either quick or custom, once", () => {
     for (const { def } of views) {
       const { quick, custom } = offeredGroups(def, "tenant_admin");

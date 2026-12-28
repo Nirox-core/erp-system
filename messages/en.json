@@ -3337,6 +3337,28 @@
     "tabShipments": "Shipments & dispatch",
     "tabPickLists": "Pick lists",
     "tabPacking": "Packing scan",
+    "labels": {
+      "upload": "Upload label",
+      "replace": "Replace label",
+      "recrop": "Adjust crop",
+      "print": "Print label",
+      "printOriginal": "Print original",
+      "printItemSheet": "Print item sheet",
+      "bulkPrint": "Print selected",
+      "labelsOnly": "Labels only",
+      "labelsAndSheets": "Labels and item sheets",
+      "missing": "No label",
+      "ready": "Label ready",
+      "printed": "Printed",
+      "presetFlipkart": "Flipkart",
+      "presetMeesho": "Meesho",
+      "presetAmazon": "Amazon",
+      "presetCustom": "Custom",
+      "rememberStore": "Remember crop for this store",
+      "skipped": "Skipped orders without a label",
+      "tooMany": "Select at most 50 orders",
+      "nonePrintable": "None of the selected orders has a label"
+    },
     "tabCouriers": "Couriers",
     "tabRules": "Shipping rules",
     "tabManifests": "Manifests",
@@ -3640,7 +3662,8 @@
       "order": {
         "created": "New order",
         "cancelled": "Order cancelled",
-        "sla_warning": "SLA due soon"
+        "sla_warning": "SLA due soon",
+        "label_ready": "Label ready to pack"
       },
       "return": {
         "created": "Return / RTO"
@@ -5882,6 +5905,11 @@
         "partially_paid": "Partially paid",
         "paid": "Paid",
         "refunded": "Refunded"
+      },
+      "labelStatus": {
+        "missing": "Missing",
+        "ready": "Ready",
+        "printed": "Printed"
       },
       "kind": {
         "simple": "Without variants",

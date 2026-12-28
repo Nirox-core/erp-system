@@ -126,6 +126,7 @@ const VALUE_MESSAGES: Record<string, string> = {
   "orders.channel": "channels",
   "orders.paymentType": "orders.pay",
   "orders.paymentStatus": "search.value.paymentStatus",
+  "orders.labelStatus": "search.value.labelStatus",
   "catalog.itemKind": "catalog.itemType",
   "catalog.type": "catalog.itemType",
   "catalog.kind": "search.value.kind",
