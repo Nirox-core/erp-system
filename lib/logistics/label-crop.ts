@@ -84,8 +84,21 @@ export function validateCropBox(box: CropBox, pageCount = LABEL_MAX_PAGES): Crop
   return { pageIndex, x, y, width, height };
 }
 
+function sameCropBox(a: CropBox, b: CropBox): boolean {
+  return (
+    a.pageIndex === b.pageIndex &&
+    Math.abs(a.x - b.x) < 1e-6 &&
+    Math.abs(a.y - b.y) < 1e-6 &&
+    Math.abs(a.width - b.width) < 1e-6 &&
+    Math.abs(a.height - b.height) < 1e-6
+  );
+}
+
 export function presetCropBox(preset: LabelPreset, pageCount: number, override?: CropBox | null): CropBox {
-  if (override) return validateCropBox(override, pageCount);
+  // A named preset's default box is not a user override: Amazon two-page labels still take the whole first page.
+  if (override && (preset === "custom" || !sameCropBox(override, PRESET_CROP_BOXES[preset]))) {
+    return validateCropBox(override, pageCount);
+  }
   if (preset === "amazon" && pageCount >= 2) return validateCropBox({ pageIndex: 0, x: 0, y: 0, width: 1, height: 1 }, pageCount);
   return validateCropBox(PRESET_CROP_BOXES[preset], pageCount);
 }

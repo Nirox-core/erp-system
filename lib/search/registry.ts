@@ -78,7 +78,7 @@ const ORDERS = {
     paymentType: { kind: "enum", values: PAYMENT_TYPES },
     paymentStatus: { kind: "enum", values: ["unpaid", "partially_paid", "paid", "refunded"] },
     warehouse: uuid,
-    labelStatus: { kind: "enum", values: ["missing", "ready", "printed"] },
+    labelStatus: { kind: "enum", values: ["missing", "ready", "printed"], needs: "logistics.dispatch" },
   },
   fields: {
     total: { type: "number", needs: "orders.view_money" },

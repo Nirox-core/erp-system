@@ -60,7 +60,15 @@ function useScannerKeys(field: React.RefObject<HTMLInputElement | null>) {
  * One order at a time: find it, scan every item (and the batch, where expiry dates are tracked), complete. A refused scan
  * never changes what was scanned before. The server compares everything again when packing is completed.
  */
-export function PackingStation({ initialCode, initial }: { initialCode: string; initial: PackingLookup | null }) {
+export function PackingStation({
+  initialCode,
+  initial,
+  heading = "h1",
+}: {
+  initialCode: string;
+  initial: PackingLookup | null;
+  heading?: "h1" | "h2";
+}) {
   const t = useTranslations("packingScan.ui");
   const tOrders = useTranslations("orders");
   const tChannels = useTranslations("channels");
@@ -138,7 +146,7 @@ export function PackingStation({ initialCode, initial }: { initialCode: string; 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <header className="space-y-1">
-        <h1 className="text-base font-semibold">{t("title")}</h1>
+        {heading === "h2" ? <h2 className="text-base font-semibold">{t("title")}</h2> : <h1 className="text-base font-semibold">{t("title")}</h1>}
         <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
       </header>
 

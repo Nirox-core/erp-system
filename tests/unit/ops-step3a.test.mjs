@@ -19,7 +19,7 @@ import {
 import { renderItemSheet } from "../../lib/logistics/item-sheet.ts";
 import { labelStatusSql } from "../../lib/logistics/label-status.ts";
 import { listDef } from "../../lib/search/registry.ts";
-import { checkSearch, searchFromParams, rawParams } from "../../lib/search/state.ts";
+import { checkSearch, SearchForbiddenError, searchFromParams, rawParams } from "../../lib/search/state.ts";
 
 const dialect = new PgDialect();
 const messages = JSON.parse(readFileSync(new URL("../../messages/en.json", import.meta.url), "utf8"));
@@ -87,6 +87,9 @@ describe("crop presets", () => {
     const two = await cropLabelPdf(amazon2, "amazon");
     assert.equal(two.cropBox.width, 1);
     assert.equal(two.cropBox.height, 1);
+    const twoFromUiDefault = await cropLabelPdf(amazon2, "amazon", PRESET_CROP_BOXES.amazon);
+    assert.equal(twoFromUiDefault.cropBox.width, 1);
+    assert.equal(twoFromUiDefault.cropBox.height, 1);
     assert.deepEqual(PRESET_CROP_BOXES.amazon, { pageIndex: 0, x: 0, y: 0, width: 0.521, height: 1 });
   });
 });
@@ -189,6 +192,14 @@ describe("labelStatus search", () => {
     assert.equal(def.filters.labelStatus.inactive, undefined);
     const state = checkSearch("orders", "main", searchFromParams("orders", "main", rawParams(new URLSearchParams("labelStatus=ready"))), "tenant_admin");
     assert.deepEqual(state.filters.labelStatus, ["ready"]);
+    assert.throws(
+      () => checkSearch("orders", "main", searchFromParams("orders", "main", rawParams(new URLSearchParams("labelStatus=ready"))), "sales_rep"),
+      SearchForbiddenError
+    );
+    assert.throws(
+      () => checkSearch("orders", "main", searchFromParams("orders", "main", rawParams(new URLSearchParams("labelStatus=ready"))), "viewer"),
+      SearchForbiddenError
+    );
     const sql = dialect.sqlToQuery(labelStatusSql(["missing", "printed"]));
     assert.match(sql.sql, /order_labels/);
     assert.match(sql.sql, /printed_at is null|printed_at is not null/);

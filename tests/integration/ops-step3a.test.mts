@@ -207,6 +207,6 @@ describe("Ops Step 3A packing labels", { concurrency: false }, () => {
 
     await as("warehouse");
     const queue = await listPackingQueue();
-    assert.ok(queue.every((row) => !("grandTotal" in row) && !("costPrice" in row)));
+    assert.ok(queue.items.every((row) => !("grandTotal" in row) && !("costPrice" in row)));
   });
 });

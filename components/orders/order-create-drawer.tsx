@@ -8,6 +8,8 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { ErrorForm, useFormErrors } from "@/components/forms/use-form-errors";
 import type { ProductSearchHit } from "@/app/(dashboard)/catalog/actions";
 import { createOrderAction, previewDocumentAction, type PreviewDocumentResult } from "@/app/(dashboard)/orders/actions";
+import { uploadOrderLabelAction } from "@/app/(dashboard)/logistics/label-actions";
+import { buildLabelFormData, initialLabelDraft, OrderLabelCropFields, type LabelDraft } from "@/components/logistics/order-label-panel";
 import { AddressFields, readAddress } from "@/components/commerce/address-fields";
 import { newIdempotencyKey } from "@/components/commerce/idempotency";
 import { LineTax, LineTaxSelect, NO_TAX_CHOICE, SetUpRates, taxChoicePayload, taxChoicePreview, type TaxChoice } from "@/components/commerce/line-tax";
@@ -29,6 +31,8 @@ import { formatUnits, isPlainDecimal, parseUnits } from "@/lib/money/decimal";
 import type { B2bAccountDto } from "@/lib/orders/dto";
 import { MANUAL_ORDER_CHANNELS, orderCreateSchema, PAYMENT_TYPES } from "@/lib/orders/schemas";
 import type { TaxCodeTable } from "@/lib/tax/rates";
+import { clientLabelFileError, storeKeyForUi } from "@/lib/logistics/crop-ui";
+import type { StoreCropPrefView } from "@/lib/logistics/label-dto";
 import type { TransportSettingsDTO } from "@/lib/tax/transport-schemas";
 
 type DraftLine = {
@@ -57,6 +61,8 @@ export function OrderCreateDrawer({
   stores,
   transport: transportSettings,
   canSaveTaxOnItem,
+  canDispatch,
+  storeCropPrefs,
   presetAccountId,
   baseCurrency,
   onClose,
@@ -68,6 +74,8 @@ export function OrderCreateDrawer({
   stores: { id: string; name: string }[];
   transport: TransportSettingsDTO | null;
   canSaveTaxOnItem: boolean;
+  canDispatch: boolean;
+  storeCropPrefs: StoreCropPrefView[];
   presetAccountId: string | null;
   baseCurrency: string | null;
   onClose: () => void;
@@ -102,6 +110,17 @@ export function OrderCreateDrawer({
   }, [failedSubmits]);
   const [storeId, setStoreId] = useState("");
   const [storeRef, setStoreRef] = useState("");
+  const prefFor = (nextStoreId: string, nextChannel: string) =>
+    storeCropPrefs.find((pref) => pref.storeKey === storeKeyForUi({ channel: nextChannel, manualStoreId: nextStoreId || null })) ?? null;
+  const [labelDraft, setLabelDraft] = useState<LabelDraft>(() => initialLabelDraft(presetAccountId ? "b2b_wholesale" : "manual", null));
+  const [savedOrderId, setSavedOrderId] = useState<string | null>(null);
+  const [labelError, setLabelError] = useState<string | null>(null);
+  const tLabels = useTranslations("logistics.labels");
+  useEffect(() => {
+    setLabelDraft((current) => (current.file ? current : initialLabelDraft(channel, prefFor(storeId, channel))));
+    // Store prefs arrive with the page; apply them until a file is chosen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeCropPrefs]);
   /** The order that already has this website number. */
   const [existing, setExisting] = useState<{ id: string; number: string } | null>(null);
   const [needsTaxRate, setNeedsTaxRate] = useState(false);
@@ -242,23 +261,60 @@ export function OrderCreateDrawer({
     if (hasTransport && !transport.productId) return fields.show({ [`${transportPath}.productId`]: "required" });
     if (!fields.validate(orderCreateSchema, input)) return;
     startTransition(async () => {
-      const result = await createOrderAction(input);
-      if (!result.ok) {
-        setFailedSubmits((n) => n + 1);
-        setNeedsTaxRate(result.error === "tax_config");
-        if (result.existingOrder) {
-          setExisting(result.existingOrder);
-          setError(t("storeRefTaken", { number: result.existingOrder.number }));
+      let orderId = savedOrderId;
+      if (!orderId) {
+        const result = await createOrderAction(input);
+        if (!result.ok) {
+          setFailedSubmits((n) => n + 1);
+          setNeedsTaxRate(result.error === "tax_config");
+          if (result.existingOrder) {
+            setExisting(result.existingOrder);
+            setError(t("storeRefTaken", { number: result.existingOrder.number }));
+            return;
+          }
+          // Without a link (the other order was cancelled or removed meanwhile) the number field says it.
+          setError(fields.report(result));
           return;
         }
-        // Without a link (the other order was cancelled or removed meanwhile) the number field says it.
-        setError(fields.report(result));
+        orderId = result.data.orderId;
+        setSavedOrderId(orderId);
+        fields.saved();
+        setNotice(result.data.replayed ? t("replayed") : result.data.stockShort ? t("createdShort") : t("created"));
+        idempotencyKey.current = newIdempotencyKey();
+      }
+      if (canDispatch && labelDraft.file) {
+        const fileError = clientLabelFileError(labelDraft.file);
+        if (fileError) {
+          setLabelError(tLabels(`error.${fileError}`));
+          return;
+        }
+        const uploaded = await uploadOrderLabelAction(buildLabelFormData(orderId, labelDraft));
+        if (!uploaded.ok) {
+          setLabelError(message(uploaded));
+          return;
+        }
+        setLabelError(null);
+      }
+      router.push(`/orders?orderId=${orderId}`);
+      router.refresh();
+    });
+  }
+
+  function retryLabelUpload() {
+    if (!savedOrderId || !labelDraft.file || pending) return;
+    const fileError = clientLabelFileError(labelDraft.file);
+    if (fileError) {
+      setLabelError(tLabels(`error.${fileError}`));
+      return;
+    }
+    setLabelError(null);
+    startTransition(async () => {
+      const uploaded = await uploadOrderLabelAction(buildLabelFormData(savedOrderId, labelDraft));
+      if (!uploaded.ok) {
+        setLabelError(message(uploaded));
         return;
       }
-      fields.saved();
-      setNotice(result.data.replayed ? t("replayed") : result.data.stockShort ? t("createdShort") : t("created"));
-      idempotencyKey.current = newIdempotencyKey();
-      router.push(`/orders?orderId=${result.data.orderId}`);
+      router.push(`/orders?orderId=${savedOrderId}`);
       router.refresh();
     });
   }
@@ -294,7 +350,11 @@ export function OrderCreateDrawer({
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="ord-channel">{t("channel")}</Label>
-                <NativeSelect id="ord-channel" data-field="channel" className="min-h-11" value={channel} onChange={(e) => setChannel(e.target.value as typeof channel)}>
+                <NativeSelect id="ord-channel" data-field="channel" className="min-h-11" value={channel} onChange={(e) => {
+                  const next = e.target.value as typeof channel;
+                  setChannel(next);
+                  setLabelDraft(initialLabelDraft(next, prefFor(storeId, next)));
+                }}>
                   {MANUAL_ORDER_CHANNELS.map((item) => (
                     <option key={item} value={item}>{t(`channelOption.${item}`)}</option>
                   ))}
@@ -329,7 +389,12 @@ export function OrderCreateDrawer({
                 <>
                   <div className="space-y-1.5">
                     <Label htmlFor="ord-store">{t("soldOn")}</Label>
-                    <NativeSelect id="ord-store" data-field="manualStoreId" className="min-h-11" value={storeId} onChange={(e) => { setStoreId(e.target.value); setExisting(null); }}>
+                    <NativeSelect id="ord-store" data-field="manualStoreId" className="min-h-11" value={storeId} onChange={(e) => {
+                      const next = e.target.value;
+                      setStoreId(next);
+                      setExisting(null);
+                      setLabelDraft(initialLabelDraft(channel, prefFor(next, channel)));
+                    }}>
                       <option value="">{t("noStore")}</option>
                       {stores.map((store) => (
                         <option key={store.id} value={store.id}>{store.name}</option>
@@ -458,7 +523,24 @@ export function OrderCreateDrawer({
               <input type="checkbox" name="confirm" className="size-4" />
               {t("confirmNow")}
             </label>
-            <Button type="submit" className="min-h-11 w-full" disabled={pending || (lines.length === 0 && !hasTransport)}>
+            {canDispatch ? (
+              <section aria-labelledby="ord-label" className="space-y-3 rounded-md border p-3">
+                <h3 id="ord-label" className="text-sm font-medium">{tLabels("optionalUpload")}</h3>
+                <OrderLabelCropFields draft={labelDraft} onChange={setLabelDraft} />
+                {labelError ? (
+                  <Alert variant="destructive" className="space-y-2">
+                    <p>{tLabels("uploadFailedKeepOrder")}</p>
+                    <p>{labelError}</p>
+                    {savedOrderId ? (
+                      <Button type="button" variant="outline" className="min-h-11" disabled={pending} onClick={() => retryLabelUpload()}>
+                        {pending ? tCommon("saving") : tLabels("retryUpload")}
+                      </Button>
+                    ) : null}
+                  </Alert>
+                ) : null}
+              </section>
+            ) : null}
+            <Button type="submit" className="min-h-11 w-full" disabled={pending || Boolean(savedOrderId) || (lines.length === 0 && !hasTransport)}>
               {pending ? tCommon("saving") : t("submitOrder")}
             </Button>
           </fieldset>

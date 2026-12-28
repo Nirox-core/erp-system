@@ -15,6 +15,7 @@ import { CatalogForbiddenError, listTaxProfileOptions, listWarehouses } from "@/
 import { listOrderBatchAllocations } from "@/lib/inventory/queries";
 import { MarketplaceForbiddenError, listChannelConnections } from "@/lib/marketplace/queries";
 import { listManualStores } from "@/lib/marketplace/store-queries";
+import { listStoreCropPrefs } from "@/lib/logistics/label-queries";
 import { listB2bAccounts } from "@/lib/orders/queries";
 import { OrdersForbiddenError, getInvoice, getOrder, listCashRefundRegisters, listOrderEwayBills, listStoreSales, ORDER_LIST } from "@/lib/orders/queries";
 import type { OrderDetail } from "@/lib/orders/dto";
@@ -64,7 +65,7 @@ export default async function OrdersPage({
   const detail = orderId ? await getOrder(orderId) : null;
   if (orderId && !detail) return <Alert variant="destructive">{t("notFound")}</Alert>;
 
-  const [warehouses, accounts, taxProfiles, connections, stores, storeSales, shell, ewayBills, batchAllocations, orderRefunds, transport] = await Promise.all([
+  const [warehouses, accounts, taxProfiles, connections, stores, storeSales, shell, ewayBills, batchAllocations, orderRefunds, transport, storeCropPrefs] = await Promise.all([
     listWarehouses().catch((err: unknown) => {
       if (err instanceof CatalogForbiddenError) return [];
       throw err;
@@ -93,6 +94,12 @@ export default async function OrdersPage({
     detail && can(session.role, "inventory.ledger") ? listOrderBatchAllocations(detail.id) : Promise.resolve([]),
     detail && can(session.role, "invoices.view") ? loadOrderRefunds(detail, can(session.role, "refunds.manage")) : null,
     canManage ? getTransportSettings() : null,
+    canLogisticsDispatch
+      ? listStoreCropPrefs().catch((err: unknown) => {
+          console.error("[orders] store crop prefs failed", err);
+          return [];
+        })
+      : Promise.resolve([]),
   ]);
 
   const historySlot = detail ? (
@@ -128,6 +135,7 @@ export default async function OrdersPage({
         taxProfiles={taxProfiles}
         connections={connections}
         stores={stores}
+        storeCropPrefs={storeCropPrefs}
         storeSales={storeSales}
         canExport={can(session.role, "orders.export")}
         sandbox={shell.tenant.sandboxMode}

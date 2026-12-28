@@ -1,3 +1,4 @@
+import type { OrderLabelView } from "@/lib/logistics/label-dto";
 import type { EwayNeed } from "@/lib/tax/eway-bill";
 
 /**
@@ -171,6 +172,8 @@ export type OrderDetail = OrderListItem & {
   items: OrderItemDto[];
   invoices: InvoiceListItem[];
   canViewMoney: boolean;
+  /** Null when the role cannot read labels (sales_rep / viewer). */
+  label: OrderLabelView | null;
 };
 
 export type InvoiceListItem = {

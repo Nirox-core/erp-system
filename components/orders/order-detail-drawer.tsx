@@ -25,6 +25,7 @@ import { LineTax, LineTaxSelect, NO_TAX_CHOICE, SetUpRates, taxChoicePayload, us
 import { OrderBatches } from "@/components/orders/order-batches";
 import { hasTaxInvoice, OrderTransport } from "@/components/orders/order-transport";
 import { EwayBillCard } from "@/components/invoices/eway-bill-card";
+import { OrderLabelPanel } from "@/components/logistics/order-label-panel";
 import { ScanPackLink, solvedByPackScan } from "@/components/logistics/scan-pack-link";
 import { ShippingModeBadge } from "@/components/logistics/logistics-badges";
 import { RecordRefundForm, RefundList } from "@/components/returns/refund-form";
@@ -332,6 +333,15 @@ export function OrderDetailDrawer({
           ) : null}
           <ShippingModeBadge mode={shippingMode} />
         </div>
+        {order.label ? (
+          <OrderLabelPanel
+            orderId={order.id}
+            channel={order.channel}
+            label={order.label}
+            canDispatch={canLogisticsDispatch}
+            timeZone={timeZone}
+          />
+        ) : null}
         {showShippingToggle ? (
           <form
             className="mt-3 space-y-2 rounded-md border p-3"

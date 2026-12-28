@@ -67,6 +67,7 @@ export function OrdersWorkbench({
   taxProfiles,
   connections,
   stores,
+  storeCropPrefs,
   storeSales,
   canExport,
   sandbox,
@@ -98,6 +99,7 @@ export function OrdersWorkbench({
   taxProfiles: TaxOption[];
   connections: ConnectionDTO[];
   stores: ManualStoreDTO[];
+  storeCropPrefs: import("@/lib/logistics/label-dto").StoreCropPrefView[];
   storeSales: StoreSalesDto[];
   canExport: boolean;
   sandbox: boolean;
@@ -347,6 +349,8 @@ export function OrdersWorkbench({
           stores={stores.filter((s) => !s.archived)}
           transport={transport}
           canSaveTaxOnItem={canSaveTaxOnItem}
+          canDispatch={canLogisticsDispatch}
+          storeCropPrefs={storeCropPrefs}
           presetAccountId={presetAccountId}
           baseCurrency={baseCurrency}
           onClose={() => patch({ new: undefined })}

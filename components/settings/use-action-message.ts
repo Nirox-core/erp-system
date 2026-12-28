@@ -82,6 +82,16 @@ export const KNOWN_DETAILS = [
   "variance_exceeds_available",
   "warehouse_mismatch",
   "wrong_batch",
+  "empty",
+  "not_pdf",
+  "too_large",
+  "encrypted",
+  "corrupted",
+  "too_many_pages",
+  "page_too_large",
+  "crop_out_of_bounds",
+  "none_printable",
+  "too_many",
 ] as const;
 /** What stops a type change (OM023). Kept apart: a word like "stock" means something else in other refusals. */
 const TYPE_LOCKS = ["open_orders", "open_returns", "open_quotations", "live_listings", "stock", "open_purchase_orders", "bundle_component", "component_untracked"] as const;

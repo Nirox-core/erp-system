@@ -12,6 +12,7 @@ import { loadOversoldStores } from "@/lib/marketplace/store-queries";
 import { parseUnits } from "@/lib/money/decimal";
 import { normalizeTaxCode, regimeUsesTaxCodes } from "@/lib/tax/engine";
 import { TRANSPORT_MODES, VEHICLE_TYPES } from "@/lib/tax/eway-bill";
+import { loadOrderLabelView } from "@/lib/logistics/label-queries";
 import { labelStatusSql } from "@/lib/logistics/label-status";
 import { anyOf, flagIs, oneOf, oneOfIds, textKey } from "@/lib/search/compile";
 import { defineList, requestFromParams, searchCondition, searchForAudit, searchRows, type SearchPage } from "@/lib/search/engine";
@@ -514,6 +515,7 @@ export async function loadOrderDetail(tx: DbTx, orderId: string, ctx: OrdersRead
     }),
     invoices,
     canViewMoney: m,
+    label: can(ctx.role, "logistics.dispatch") ? await loadOrderLabelView(tx, orderId) : null,
   };
 }
 

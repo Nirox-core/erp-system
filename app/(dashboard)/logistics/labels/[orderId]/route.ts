@@ -27,7 +27,6 @@ export async function GET(request: Request, context: { params: Promise<{ orderId
       await requireRoleLocked(tx, DISPATCHERS);
       if (kind.data === "item-sheet") {
         const pdf = await renderOrderItemSheet(tx, guard.session.tenantId, orderId, null);
-        await markLabelsPrinted(tx, [orderId], guard.session.userId);
         await logAction(tx, {
           action: AUDIT_ACTIONS.orderLabelPrinted,
           entityType: "order",
