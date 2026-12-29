@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import postgres from "postgres";
 
-import { credentials, expect, screenCheck, signIn, test, waitForNetworkQuiet } from "./fixtures";
+import { credentials, currentCaptureAt, expect, finishEmailChallenge, resetLocalEmailOtpState, screenCheck, signIn, test, waitForNetworkQuiet } from "./fixtures";
 
 /**
  * Stage 1: automatic sign-out (warning, all tabs, way back, server enforcement), sign-in cookies, the Refresh
@@ -224,7 +224,10 @@ test("the way back after signing in never leaves this site", async ({ page, base
     form.querySelector('input[name="next"]')?.remove();
     form.insertAdjacentHTML("beforeend", '<input type="hidden" name="next" value="/\\evil.example">');
   });
+  await resetLocalEmailOtpState(email);
+  const challengeSince = (await currentCaptureAt()) + 1;
   await page.getByRole("button", { name: "Sign in" }).click();
+  await finishEmailChallenge(page, email, challengeSince);
   await page.waitForURL(/\/dashboard/);
   // Signed in already: the page itself redirects.
   for (const bad of ["//evil.example", "/\\evil.example", "https://evil.example", "/%09/evil.example", "/\t/evil.example", "//evil.example/%2f..", "javascript:alert(1)", "https:evil.example", "@evil.example", "/x\r\nLocation: https://evil.example"]) {

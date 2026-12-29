@@ -255,11 +255,14 @@ export async function sendEmailOtpAction(): Promise<
     return mapped;
   }
   const host = (await headers()).get("host");
-  if (isDevEmailOtpCaptureAllowed(host)) await captureDevEmailOtp(session.userId, sessionId, code);
+  const captureAllowed = isDevEmailOtpCaptureAllowed(host);
+  if (captureAllowed) await captureDevEmailOtp(session.userId, sessionId, code);
   const sent = await sendLoginOtpEmail(session.email, code, 10);
-  const liveExpected = process.env.NODE_ENV === "production" || process.env.EMAIL_LIVE_ENABLED === "true";
-  if (liveExpected && sent.status !== "sent") return { ok: false, error: "email_delivery_unavailable" };
-  if (!liveExpected && !isDevEmailOtpCaptureAllowed(host)) return { ok: false, error: "email_delivery_unavailable" };
+  // Live email must actually leave the building. Local Playwright may use loopback capture instead.
+  if (process.env.EMAIL_LIVE_ENABLED === "true" && sent.status !== "sent") {
+    return { ok: false, error: "email_delivery_unavailable" };
+  }
+  if (sent.status !== "sent" && !captureAllowed) return { ok: false, error: "email_delivery_unavailable" };
   await logAccountEvent(session, {
     action: AUDIT_ACTIONS.authMfaEmailCodeSent,
     entityType: "auth_account",

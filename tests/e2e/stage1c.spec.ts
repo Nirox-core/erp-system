@@ -10,8 +10,10 @@ import {
   authenticatorCode,
   connectApp,
   credentials,
+  currentCaptureAt,
   expect,
-  readDevEmailCode,
+  readFreshEmailCode,
+  resetLocalEmailOtpState,
   screenCheck,
   shownCodes,
   signIn,
@@ -58,14 +60,16 @@ async function person(role: Role): Promise<Person> {
   return p;
 }
 
-async function logIn(page: Page, { email, password }: Person, next?: string): Promise<void> {
+async function logIn(page: Page, { email, password }: Person, next?: string, completeSecondStep = true): Promise<void> {
+  await resetLocalEmailOtpState(email);
+  const since = (await currentCaptureAt()) + 1;
   await page.goto(next ? `/sign-in?next=${encodeURIComponent(next)}` : "/sign-in");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL((url) => url.pathname !== "/sign-in", { timeout: 60_000 });
-  if (page.url().includes("/mfa-challenge")) {
-    await page.locator('input[name="code"]').fill(await readDevEmailCode());
+  if (completeSecondStep && page.url().includes("/mfa-challenge")) {
+    await page.locator('input[name="code"]').fill(await readFreshEmailCode(page, email, since));
     await page.getByRole("button", { name: /Verify code/i }).click();
     await page.waitForURL((url) => !url.pathname.includes("/mfa-challenge"), { timeout: 60_000 });
   }
@@ -210,11 +214,13 @@ test("owner: email verification, optional authenticator, recovery codes, lost ph
   await page.goto(`/sign-in?next=${encodeURIComponent("/settings/security")}`);
   await page.getByLabel("Email").fill(p.email);
   await page.getByLabel("Password").fill(p.password);
+  await resetLocalEmailOtpState(p.email);
+  const challengeSince = (await currentCaptureAt()) + 1;
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/mfa-challenge\?next=%2Fsettings%2Fsecurity/);
   await page.goto("/mfa-challenge?next=https%3A%2F%2Fevil.example");
   await screenCheck(page);
-  await page.locator('input[name="code"]').fill(await readDevEmailCode());
+  await page.locator('input[name="code"]').fill(await readFreshEmailCode(page, p.email, challengeSince));
   await page.getByRole("button", { name: /Verify code/i }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto("/settings/security");
@@ -234,7 +240,7 @@ test("owner: email verification, optional authenticator, recovery codes, lost ph
   const list = page.getByRole("list", { name: "Recovery codes" });
   expect(await list.evaluate((el) => [...el.children].every((li) => li.scrollWidth <= li.clientWidth))).toBe(true);
   await screenCheck(page);
-  const forward = page.getByRole("button", { name: "Continue to dashboard" });
+  const forward = page.getByRole("button", { name: "Done" });
   await expect(forward).toBeDisabled();
   const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download .txt" }).click()]);
   expect(file.suggestedFilename()).toBe("recovery-codes.txt");
@@ -245,7 +251,7 @@ test("owner: email verification, optional authenticator, recovery codes, lost ph
   expect((await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r", "").split("\n")).toEqual(codes);
   await page.getByLabel("I have saved these recovery codes").check();
   await forward.click();
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByText("10 of 10")).toBeVisible();
 
   await page.goto("/settings/security");
   await expect(page.getByText("Required — Active on every sign-in")).toBeVisible();
@@ -268,7 +274,7 @@ test("owner: email verification, optional authenticator, recovery codes, lost ph
   // Lost phone.
   await page.goto("about:blank"); // no alert poll without cookies
   await page.context().clearCookies();
-  await logIn(page, p, "/orders");
+  await logIn(page, p, "/orders", false);
   await expect(page).toHaveURL(/\/mfa-challenge\?next=%2Forders$/);
   await page.getByRole("button", { name: "Lost your phone? Use a recovery code" }).click();
   await screenCheck(page);
@@ -278,9 +284,10 @@ test("owner: email verification, optional authenticator, recovery codes, lost ph
     await expect(page.getByText("isn't right or was already used")).toBeVisible();
   }
   await page.getByLabel("Recovery code").fill(fresh[0]!.toLowerCase());
+  const afterRecovery = (await currentCaptureAt()) + 1;
   await page.getByRole("button", { name: "Use this code" }).click();
   await expect(page).toHaveURL(/\/mfa-challenge\?next=%2Forders$/);
-  await page.locator('input[name="code"]').fill(await readDevEmailCode());
+  await page.locator('input[name="code"]').fill(await readFreshEmailCode(page, p.email, afterRecovery));
   await page.getByRole("button", { name: /Verify code/i }).click();
   await expect(page).toHaveURL(/\/orders$/);
 });
@@ -316,7 +323,8 @@ test("the platform admin signs in with a code and can sign out instead", async (
   await page.goto("about:blank"); // no alert poll without cookies
   await page.context().clearCookies();
   await signIn(page, "admin");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
   await page.goto("/mfa-challenge");
   await expect(page).toHaveURL(/\/sign-in/);

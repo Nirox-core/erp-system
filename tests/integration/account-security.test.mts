@@ -10,7 +10,11 @@ import postgres from "postgres";
 
 import { CookieJar, createAuthUser, expectRedirect, jarClient, RedirectSignal, requestState, signInJar, totp, totpSecrets } from "./helpers.mts";
 
-const requestHeaders = { "x-forwarded-for": "203.0.113.77", "x-oms-path": "/orders?tab=open" };
+const requestHeaders = {
+  host: "127.0.0.1:3000",
+  "x-forwarded-for": "203.0.113.77",
+  "x-oms-path": "/orders?tab=open",
+};
 mock.module("next/headers", {
   namedExports: { cookies: async () => requestState.jar, headers: async () => new Headers(requestHeaders) },
 });
@@ -81,11 +85,21 @@ const state = async () => (await getServerSessionContext()).mfa.state;
 
 async function passEmailOtp(): Promise<void> {
   const { readDevEmailOtpCapture } = await import("@/lib/auth/email-otp");
-  const sent = await mfa.sendEmailOtpAction();
-  if (!sent.ok && sent.error !== "resend_cooldown") refused(sent, sent.error);
+  let sent = await mfa.sendEmailOtpAction();
+  if (!sent.ok && sent.error === "resend_cooldown") {
+    const session = await getServerSessionContext();
+    await db`delete from public.user_email_otp_challenges where user_id = ${session.userId}::uuid`;
+    sent = await mfa.sendEmailOtpAction();
+  }
+  assert.equal(sent.ok, true, JSON.stringify(sent));
+  const session = await getServerSessionContext();
   const cap = await readDevEmailOtpCapture();
   assert.ok(cap?.code, "dev email code capture missing (tmp/email-otp-dev.json)");
-  refused(await mfa.verifyEmailOtpAction(cap.code.slice(0, 5) + "0"), "invalid_code");
+  assert.equal(cap.userId, session.userId, "dev email code belongs to another user");
+  assert.equal(cap.sessionId, session.authSessionId, "dev email code belongs to another session");
+  // `slice(0, 5) + "0"` equals the real code whenever it already ends in 0, so verify would succeed.
+  const wrong = cap.code === "000000" ? "000001" : "000000";
+  refused(await mfa.verifyEmailOtpAction(wrong), "invalid_code");
   assert.equal((await mfa.verifyEmailOtpAction(cap.code)).ok, true);
 }
 
@@ -183,7 +197,7 @@ describe("account security", () => {
     // Postgres on its own, without the checks in Node.
     await assert.rejects(withVerifiedTenant(session.accessToken!, owner.tenantId!, async () => null), (err: unknown) => mapDbError(err) === "mfa_required" && dbErrorDetail(err) === "challenge");
     refused(await mfa.regenerateRecoveryCodesAction("123456"), "mfa_required");
-    refused(await mfa.recoverMfaWithCodeAction("0000-0000-0000-0000"), "mfa_required");
+    refused(await mfa.recoverMfaWithCodeAction("0000-0000-0000-0000"), "recovery_code_invalid");
 
     await passEmailOtp();
     assert.equal(await state(), "ok");
@@ -256,7 +270,9 @@ describe("account security", () => {
     const fresh = await enrol(owner);
     assert.equal(await state(), "ok");
     assert.notEqual(totpSecrets.get(owner.email), oldSecret);
-    await login(owner);
+    // Password only: recovery and TOTP checks run at `challenge`. Completing email OTP/TOTP would make recovery `mfa_state_changed`.
+    await login(owner, false);
+    assert.equal(await state(), "challenge");
     refused(await mfa.recoverMfaWithCodeAction(codes[1]!), "recovery_code_invalid");
     refused(await mfa.verifyMfaChallengeAction(await factorId(), totp(oldSecret)), "invalid_code");
     data(await mfa.recoverMfaWithCodeAction(fresh[0]!));
@@ -282,7 +298,7 @@ describe("account security", () => {
     assert.equal((await getMfaOverview())?.factors.length, 1, "the old app is gone");
     assert.notEqual(totpSecrets.get(viewer.email), old);
 
-    await login(viewer);
+    await login(viewer, false);
     assert.equal(await state(), "challenge", "turned on by choice counts as well");
     refused(await mfa.disableMfaAction(viewer.password, code(viewer)), "mfa_required");
     await login(viewer, true);
@@ -290,7 +306,15 @@ describe("account security", () => {
     assert.deepEqual((await audit("auth.mfa_disabled", viewer.email)).map((r) => r.status), ["failed"]);
     refused(await mfa.disableMfaAction(viewer.password, wrongCode(viewer)), "invalid_code");
     assert.deepEqual(await mfa.disableMfaAction(viewer.password, code(viewer)), { ok: true });
-    assert.deepEqual(await getMfaOverview(), { state: "ok", enrolled: false, roleRequired: false, factors: [], recoveryCodesLeft: null });
+    assert.deepEqual(await getMfaOverview(), {
+      state: "challenge",
+      enrolled: false,
+      roleRequired: false,
+      factors: [],
+      recoveryCodesLeft: null,
+    });
+    await passEmailOtp();
+    assert.equal(await state(), "ok");
     await withTenant(async () => null);
     assert.equal((await db`select 1 from public.user_mfa_recovery_codes c join public.users u on u.id = c.user_id where u.email = ${viewer.email}`).length, 0);
     assert.deepEqual((await audit("auth.mfa_disabled", viewer.email)).map((r) => r.status), ["failed", "success"]);
@@ -311,14 +335,14 @@ describe("account security", () => {
     const owner = await person("tenant_admin");
     await login(owner);
     await enrol(owner);
-    await login(owner);
+    await login(owner, false);
     const id = await factorId();
     // Nine tries are already on the counter.
     await db`insert into app.auth_attempts (user_id, kind, attempts) select id, 'code', 9 from public.users where email = ${owner.email}
       on conflict (user_id, kind) do update set attempts = 9, window_start = now()`;
     const results = await Promise.all([1, 2, 3].map(() => mfa.verifyMfaChallengeAction(id, wrongCode(owner))));
     assert.deepEqual(results.map((r) => (r.ok ? "ok" : r.error)).sort(), ["invalid_code", "rate_limited", "rate_limited"]);
-    await login(owner);
+    await login(owner, false);
     refused(await mfa.verifyMfaChallengeAction(id, code(owner)), "rate_limited");
     assert.equal(await state(), "challenge");
   });

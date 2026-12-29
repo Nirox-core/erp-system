@@ -1,6 +1,8 @@
 import { credentials, expect, screenCheck, signIn, test } from "./fixtures";
 
 test.describe("email verification on sign-in", () => {
+  test.describe.configure({ timeout: 180_000 });
+
   test("operations_manager completes emailed code", async ({ page }) => {
     await signIn(page, "ops", "/dashboard");
     await expect(page).toHaveURL(/\/dashboard/);
@@ -10,6 +12,7 @@ test.describe("email verification on sign-in", () => {
   test("warehouse_staff and viewer", async ({ page }) => {
     await signIn(page, "warehouse", "/inventory");
     await expect(page).toHaveURL(/\/inventory/);
+    await page.goto("about:blank"); // stop alert/status polls before the session cookies are gone
     await page.context().clearCookies();
     await signIn(page, "viewer", "/catalog");
     await expect(page).toHaveURL(/\/catalog/);

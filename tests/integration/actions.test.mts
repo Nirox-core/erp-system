@@ -250,7 +250,11 @@ describe("Phase 2 server actions (real sessions, real DB)", () => {
         })
       );
       assert.equal(url, "/dashboard");
-      assert.deepEqual((await getServerSessionContext()).mfa, { state: "setup", enrolled: false, roleRequired: true }, "a new owner must enrol first");
+      assert.deepEqual(
+        (await getServerSessionContext()).mfa,
+        { state: "ok", enrolled: false, roleRequired: true },
+        "email OTP already satisfied the second step; an authenticator stays optional"
+      );
       await connectAuthenticator(requestState.jar, email);
       const session = await getServerSessionContext();
       assert.equal(session.role, "tenant_admin");

@@ -285,6 +285,49 @@ BEGIN
 END;
 $$;
 
+-- Dropping the authenticator must demote every live session: TOTP AMR is cleared by mfa_drop_factors, and email
+-- verifications must not leave other devices at workspace depth without a fresh proof (044 second step).
+CREATE OR REPLACE FUNCTION app.mfa_recovery_consume(p_access_token text, p_code_hash text, p_tenant_id uuid, p_request jsonb)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+SET lock_timeout = '5s'
+AS $$
+DECLARE
+  v_t record;
+  v_id uuid;
+  v_left integer;
+BEGIN
+  SELECT vt.* INTO STRICT v_t FROM app.verify_access_token(p_access_token) vt;
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('mfa:' || v_t.user_id::text, 0));
+  IF app.session_mfa_state(p_access_token, v_t.user_id, v_t.auth_user_id, v_t.session_id) <> 'challenge'
+     OR NOT app.session_has_method(v_t.session_id, ARRAY['password'], NULL) THEN
+    RETURN 'not_applicable';
+  END IF;
+  IF NOT app.auth_attempt_count(v_t.user_id, 'recovery') THEN
+    RETURN 'locked';
+  END IF;
+
+  SELECT c.id INTO v_id FROM public.user_mfa_recovery_codes c
+  WHERE c.user_id = v_t.user_id AND c.code_hash = p_code_hash AND c.used_at IS NULL
+  FOR UPDATE;
+  IF v_id IS NULL THEN
+    PERFORM app.account_event(v_t.user_id, p_tenant_id, 'auth.mfa_recovery_used', 'Recovery code refused', 'failed', p_request, NULL);
+    RETURN 'invalid';
+  END IF;
+
+  UPDATE public.user_mfa_recovery_codes c SET used_at = pg_catalog.now() WHERE c.id = v_id;
+  PERFORM app.mfa_drop_factors(v_t.auth_user_id);
+  DELETE FROM public.user_email_otp_verifications v WHERE v.user_id = v_t.user_id;
+  DELETE FROM app.auth_attempts a WHERE a.user_id = v_t.user_id AND a.kind IN ('recovery', 'code');
+  SELECT count(*) INTO v_left FROM public.user_mfa_recovery_codes c WHERE c.user_id = v_t.user_id AND c.used_at IS NULL;
+  PERFORM app.account_event(v_t.user_id, p_tenant_id, 'auth.mfa_recovery_used', 'Recovery code used; authenticator removed', 'success',
+    p_request, pg_catalog.jsonb_build_object('codes_left', v_left));
+  RETURN 'used';
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION app.mfa_recovery_clear(p_access_token text)
 RETURNS void
 LANGUAGE plpgsql
