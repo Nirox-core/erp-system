@@ -199,6 +199,7 @@ export type BootstrapRow = {
   mfa_state: string;
   mfa_enrolled: boolean;
   mfa_role_required: boolean;
+  password_recovery_only: boolean;
 };
 
 export type ImpersonationRow = {

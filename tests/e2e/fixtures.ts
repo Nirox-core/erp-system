@@ -1,5 +1,103 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+import postgres from "postgres";
+
 import { totp } from "../../scripts/totp";
 import { test as base, expect, type Page, type Request } from "@playwright/test";
+
+const DEV_EMAIL_CODE_PATH = path.join(process.cwd(), "tmp", "email-otp-dev.json");
+
+export async function currentCaptureAt(): Promise<number> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(DEV_EMAIL_CODE_PATH, "utf8"));
+    if (parsed && typeof parsed === "object" && "at" in parsed && typeof (parsed as { at: string }).at === "string") {
+      const at = Date.parse((parsed as { at: string }).at);
+      return Number.isFinite(at) ? at : 0;
+    }
+  } catch {
+    // no capture yet
+  }
+  return 0;
+}
+
+export async function readDevEmailCode(since = Date.now() - 60_000): Promise<string> {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const raw = await readFile(DEV_EMAIL_CODE_PATH, "utf8");
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        "code" in parsed &&
+        typeof (parsed as { code: string }).code === "string" &&
+        "at" in parsed &&
+        typeof (parsed as { at: string }).at === "string" &&
+        Date.parse((parsed as { at: string }).at) >= since
+      ) {
+        return (parsed as { code: string }).code;
+      }
+    } catch {
+      // wait for auto-send on /mfa-challenge
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`No dev email code in ${DEV_EMAIL_CODE_PATH}; sign in once or run npm run dev:email-code`);
+}
+
+function localMigrationUrl(): string {
+  const url = process.env.MIGRATION_DATABASE_URL;
+  if (!url || !["127.0.0.1", "localhost"].includes(new URL(url).hostname)) {
+    throw new Error("Run through `node scripts/local-env.mjs` against the local stack.");
+  }
+  return url;
+}
+
+/** Local e2e only: previous sign-ins must not trip the 60s cooldown or 10-send window. */
+export async function resetLocalEmailOtpState(email: string): Promise<void> {
+  const sql = postgres(localMigrationUrl(), { max: 1, prepare: false, onnotice: () => {} });
+  try {
+    await sql`
+      delete from public.user_email_otp_challenges c
+      using public.users u
+      where c.user_id = u.id and u.email = ${email}`;
+    await sql`
+      delete from app.auth_attempts a
+      using public.users u
+      where a.user_id = u.id and u.email = ${email} and a.kind = 'code'`;
+  } finally {
+    await sql.end({ timeout: 1 });
+  }
+}
+
+async function waitForEmailOtpSendWindow(email: string): Promise<void> {
+  const url = localMigrationUrl();
+  const sql = postgres(url, { max: 1, prepare: false, onnotice: () => {} });
+  try {
+    const rows = await sql<{ last: Date | null }[]>`
+      select max(c.created_at) as last
+      from public.user_email_otp_challenges c
+      join public.users u on u.id = c.user_id
+      where u.email = ${email}`;
+    const last = rows[0]?.last ? new Date(rows[0].last).getTime() : 0;
+    const waitMs = last + 60_000 - Date.now() + 750;
+    if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+  } finally {
+    await sql.end({ timeout: 1 });
+  }
+}
+
+/** Read the code for this challenge, waiting out the 60s resend cooldown when auto-send is refused. */
+export async function readFreshEmailCode(page: Page, email: string, since: number): Promise<string> {
+  try {
+    return await readDevEmailCode(since);
+  } catch {
+    await waitForEmailOtpSendWindow(email);
+    const retrySince = (await currentCaptureAt()) + 1;
+    await page.getByRole("button", { name: /^Resend code$/ }).click();
+    return await readDevEmailCode(retrySince);
+  }
+}
 
 export type UserKey = "admin" | "ops" | "sales" | "viewer" | "warehouse" | "newbie";
 
@@ -78,17 +176,41 @@ export const test = base.extend<{ consoleGuard: ConsoleGuard }>({
 
 export { expect };
 
+/** Finish `/mfa-challenge` with a dev email code or optional TOTP for seeded dev users. */
+export async function finishMfaChallenge(page: Page, key?: UserKey, since = Date.now() - 60_000): Promise<void> {
+  if (new URL(page.url()).pathname !== "/mfa-challenge") return;
+  const totpSecret = key ? credentials(key).totpSecret : null;
+  if (totpSecret) {
+    await page.getByRole("button", { name: /authenticator app/i }).click();
+    await page.locator('input[name="code"]').fill(authenticatorCode(key!));
+    await page.getByRole("button", { name: /^Continue$/ }).click();
+  } else {
+    const email = key ? credentials(key).email : "";
+    if (!email) throw new Error("email OTP challenge needs the signed-in user");
+    await page.locator('input[name="code"]').fill(await readFreshEmailCode(page, email, since));
+    await page.getByRole("button", { name: /Verify code/i }).click();
+  }
+  await page.waitForURL((url) => url.pathname !== "/mfa-challenge", { timeout: 60_000 });
+}
+
+export async function finishEmailChallenge(page: Page, email: string, since: number): Promise<void> {
+  await page.waitForURL((url) => !url.pathname.startsWith("/sign-in"), { timeout: 60_000 });
+  if (!page.url().includes("/mfa-challenge")) return;
+  await page.locator('input[name="code"]').fill(await readFreshEmailCode(page, email, since));
+  await page.getByRole("button", { name: /Verify code/i }).click();
+  await page.waitForURL((url) => !url.pathname.includes("/mfa-challenge"), { timeout: 60_000 });
+}
+
 export async function signIn(page: Page, key: UserKey, next?: string): Promise<void> {
   const { email, password } = credentials(key);
+  await resetLocalEmailOtpState(email);
+  const since = (await currentCaptureAt()) + 1;
   await page.goto(next ? `/sign-in?next=${encodeURIComponent(next)}` : "/sign-in");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL((url) => !url.pathname.startsWith("/sign-in"), { timeout: 60_000 });
-  if (new URL(page.url()).pathname !== "/mfa-challenge") return;
-  await page.locator('input[name="code"]').fill(authenticatorCode(key));
-  await page.locator('input[name="code"]').press("Enter");
-  await page.waitForURL((url) => url.pathname !== "/mfa-challenge", { timeout: 60_000 });
+  await finishMfaChallenge(page, key, since);
 }
 
 /** No horizontal page overflow at the current viewport. */
@@ -139,6 +261,15 @@ export async function shownCodes(page: Page): Promise<string[]> {
 
 /** A new owner arrives here before anything else opens. */
 export async function setUpTwoStep(page: Page, password: string): Promise<void> {
+  const url = page.url();
+  if (url.includes("/mfa-challenge")) {
+    const code = await readDevEmailCode(Date.now() - 20_000);
+    await page.locator('input[name="code"]').fill(code);
+    await page.getByRole("button", { name: /Verify code/i }).click();
+    await page.waitForURL((u) => !u.pathname.includes("/mfa-challenge"), { timeout: 60_000 });
+    return;
+  }
+  if (!url.includes("/mfa-setup")) return;
   await expect(page).toHaveURL(/\/mfa-setup/, { timeout: 60_000 });
   await startSetup(page, password);
   await connectApp(page);

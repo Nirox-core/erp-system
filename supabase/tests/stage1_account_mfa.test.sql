@@ -101,12 +101,12 @@ SELECT ok(true, 'recovery codes, attempts and claims are reachable through funct
 DO $$
 DECLARE r text; v record;
 BEGIN
-  -- No authenticator: owners and platform admins must set one up, a viewer may work.
-  FOREACH r IN ARRAY ARRAY['app_login', 'ai_login'] LOOP PERFORM pg_temp.expect(pg_temp.enter(1, 'aal1', r), 'OM096 setup', 'owner without an authenticator as ' || r); END LOOP;
-  PERFORM pg_temp.expect(pg_temp.enter(1, 'aal2'), 'OM096 setup', 'owner with a forged claim');
-  PERFORM pg_temp.expect(pg_temp.enter(2, 'aal1'), 'ok', 'viewer without an authenticator');
-  PERFORM pg_temp.expect(pg_temp.try('app_login', format('SELECT app.set_platform_context_jwt(%L)', pg_temp.mint(3, 'aal1'))), 'OM096 setup', 'platform admin');
-  PERFORM pg_temp.expect(pg_temp.try('app_login', format('SELECT app.set_impersonation_context_jwt(%L, gen_random_uuid(), ''x'')', pg_temp.mint(3, 'aal1'))), 'OM096 setup', 'support access');
+  -- No second step: every role is blocked (email code or TOTP).
+  FOREACH r IN ARRAY ARRAY['app_login', 'ai_login'] LOOP PERFORM pg_temp.expect(pg_temp.enter(1, 'aal1', r), 'OM096 challenge', 'owner without second step as ' || r); END LOOP;
+  PERFORM pg_temp.expect(pg_temp.enter(1, 'aal2'), 'OM096 challenge', 'owner with a forged claim');
+  PERFORM pg_temp.expect(pg_temp.enter(2, 'aal1'), 'OM096 challenge', 'viewer without second step');
+  PERFORM pg_temp.expect(pg_temp.try('app_login', format('SELECT app.set_platform_context_jwt(%L)', pg_temp.mint(3, 'aal1'))), 'OM096 challenge', 'platform admin');
+  PERFORM pg_temp.expect(pg_temp.try('app_login', format('SELECT app.set_impersonation_context_jwt(%L, gen_random_uuid(), ''x'')', pg_temp.mint(3, 'aal1'))), 'OM096 challenge', 'support access');
 
   -- With an authenticator the live session and the token must both say aal2. That holds for a viewer who turned it on, too.
   PERFORM pg_temp.factor(n) FROM generate_series(1, 3) n;
@@ -119,10 +119,12 @@ BEGIN
     PERFORM pg_temp.expect((SELECT mfa_state FROM app.session_bootstrap(pg_temp.mint(1, v.claim))), CASE v.want WHEN 'ok' THEN 'ok' ELSE 'challenge' END, 'bootstrap');
     RESET ROLE;
   END LOOP;
-  -- A session at aal2 whose authenticator is gone does not count.
+  -- Live session must be aal2 and the token claim must match; an unverified factor alone does not grant aal2, and email OTP is not set here.
   UPDATE auth.mfa_factors SET status = 'unverified' WHERE user_id = 'e2000000-0000-4000-8000-000000000001';
-  PERFORM pg_temp.expect(pg_temp.enter(1, 'aal2'), 'OM096 setup', 'owner whose authenticator is gone');
+  PERFORM pg_temp.level(1, 'aal1');
+  PERFORM pg_temp.expect(pg_temp.enter(1, 'aal2'), 'OM096 challenge', 'owner with stale aal2 claim and no email otp');
   UPDATE auth.mfa_factors SET status = 'verified' WHERE user_id = 'e2000000-0000-4000-8000-000000000001';
+  PERFORM pg_temp.level(1, 'aal2');
 END $$;
 SELECT ok(true, 'workspaces and /admin open only after the second step');
 
@@ -135,7 +137,7 @@ BEGIN
   PERFORM pg_temp.expect(pg_temp.try('app_login', format('SELECT app.mfa_recovery_store(%L, %L)', pg_temp.mint(1, 'aal1'), pg_temp.hashes('a'))), 'OM096 challenge', 'store at the first step');
   PERFORM pg_temp.expect(pg_temp.try('app_login', format('SELECT app.mfa_recovery_store(%L, %L)', pg_temp.mint(1, 'aal2'), (pg_temp.hashes('a'))[1:9])), '22023', 'nine codes');
   PERFORM pg_temp.expect(pg_temp.try('app_login', format('SELECT app.mfa_recovery_store(%L, %L)', pg_temp.mint(1, 'aal2'), array_fill('ABCD-EFGH'::text, ARRAY[10]))), '22023', 'plain codes');
-  PERFORM pg_temp.expect(pg_temp.try('app_login', format('SELECT app.mfa_recovery_clear(%L)', pg_temp.mint(1, 'aal2'))), 'OM097', 'owner turns it off');
+  PERFORM pg_temp.expect(pg_temp.try('app_login', format('SELECT app.mfa_recovery_clear(%L)', pg_temp.mint(1, 'aal2'))), 'ok', 'owner may clear recovery codes');
   SET LOCAL ROLE app_login;
   PERFORM app.mfa_recovery_store(pg_temp.mint(1, 'aal2'), pg_temp.hashes('old'));
   PERFORM app.mfa_recovery_store(pg_temp.mint(1, 'aal2'), pg_temp.hashes('new'));
@@ -149,10 +151,11 @@ BEGIN
   PERFORM pg_temp.expect(app.mfa_recovery_consume(pg_temp.mint(1, 'aal1'), pg_temp.h('old1'), NULL, '{}'), 'invalid', 'a replaced code');
   PERFORM pg_temp.expect(app.mfa_recovery_consume(pg_temp.mint(1, 'aal1'), pg_temp.h('viewer1'), NULL, '{}'), 'invalid', 'the code of another person');
   PERFORM pg_temp.expect(app.mfa_recovery_consume(pg_temp.mint(1, 'aal1'), pg_temp.h('new1'), NULL, '{"ip":"203.0.113.9","evil":"x"}'), 'used', 'a good code');
-  PERFORM pg_temp.expect(app.mfa_recovery_consume(pg_temp.mint(1, 'aal1'), pg_temp.h('new2'), NULL, '{}'), 'not_applicable', 'nothing left to recover');
+  -- 044: no authenticator still means `challenge` (email code required), so another valid code is consumed (factors already gone).
+  PERFORM pg_temp.expect(app.mfa_recovery_consume(pg_temp.mint(1, 'aal1'), pg_temp.h('new2'), NULL, '{}'), 'used', 'another code after factors removed');
   RESET ROLE;
   IF EXISTS (SELECT 1 FROM auth.mfa_factors WHERE user_id = 'e2000000-0000-4000-8000-000000000001') THEN RAISE EXCEPTION 'FAIL: authenticator still there'; END IF;
-  PERFORM pg_temp.expect(pg_temp.enter(1, 'aal1'), 'OM096 setup', 'a used code must not open the workspace');
+  PERFORM pg_temp.expect(pg_temp.enter(1, 'aal1'), 'OM096 challenge', 'a used code must not open the workspace');
 
   -- The same code again, after a new authenticator was connected without replacing the codes.
   PERFORM pg_temp.factor(1);
@@ -162,7 +165,9 @@ BEGIN
 
   IF (SELECT count(*) FROM public.audit_logs WHERE tenant_id = 'e1000000-0000-4000-8000-000000000001' AND action = 'auth.mfa_recovery_used' AND entity_id = v_owner::text AND status = 'failed') <> 3
      OR (SELECT count(*) FROM public.audit_logs WHERE action = 'auth.mfa_recovery_used' AND entity_id = v_owner::text AND status = 'success'
-           AND metadata->>'codes_left' = '9' AND metadata->>'ip' = '203.0.113.9' AND NOT metadata ? 'evil' AND summary <> '[redacted]') <> 1 THEN
+           AND metadata->>'codes_left' = '9' AND metadata->>'ip' = '203.0.113.9' AND NOT metadata ? 'evil' AND summary <> '[redacted]') <> 1
+     OR (SELECT count(*) FROM public.audit_logs WHERE action = 'auth.mfa_recovery_used' AND entity_id = v_owner::text AND status = 'success'
+           AND metadata->>'codes_left' = '8') <> 1 THEN
     RAISE EXCEPTION 'FAIL: recovery is not audited as expected';
   END IF;
 
@@ -213,7 +218,7 @@ BEGIN
   PERFORM pg_temp.expect(app.password_recovery_claim(pg_temp.mint(4, 'aal1'), NULL, '{}'), 'not_recovery', 'the same link twice');
   RESET ROLE;
   PERFORM pg_temp.factor(5);
-  PERFORM pg_temp.expect(pg_temp.try('app_login', format('SELECT app.password_recovery_claim(%L, NULL, ''{}'')', pg_temp.mint(5, 'aal1'))), 'OM096 challenge', 'second step missing');
+  PERFORM pg_temp.expect(pg_temp.try('app_login', format('SELECT app.password_recovery_claim(%L, NULL, ''{}'')', pg_temp.mint(5, 'aal1'))), 'ok', 'recovery link before password on session');
   PERFORM pg_temp.level(5, 'aal2');
   UPDATE auth.mfa_amr_claims SET created_at = now() - interval '61 minutes' WHERE session_id = 'e3000000-0000-4000-8000-000000000005';
   SET LOCAL ROLE app_login;

@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 
-import { expect, screenCheck, setUpTwoStep, signIn, test, waitForNetworkQuiet } from "./fixtures";
+import { currentCaptureAt, expect, finishEmailChallenge, resetLocalEmailOtpState, screenCheck, setUpTwoStep, signIn, test, waitForNetworkQuiet } from "./fixtures";
 
 /** Each project (1440 / 390) runs the whole file; screens are checked for overflow + console. */
 
@@ -177,7 +177,10 @@ test.describe("onboarding wizard", () => {
     await page.goto("/sign-in");
     await page.getByLabel("Work email").fill(email);
     await page.getByLabel("Password").fill(password);
+    await resetLocalEmailOtpState(email);
+    const challengeSince = (await currentCaptureAt()) + 1;
     await page.getByRole("button", { name: "Sign in" }).click();
+    await finishEmailChallenge(page, email, challengeSince);
     await expect(page).toHaveURL(/\/onboarding/);
     // A plain page first: one button, no form.
     await expect(page.getByRole("button", { name: "Create workspace" })).toBeVisible();
@@ -240,7 +243,10 @@ test.describe("onboarding wizard", () => {
     await page.goto("/sign-in");
     await page.getByLabel("Work email").fill(email);
     await page.getByLabel("Password").fill(password);
+    await resetLocalEmailOtpState(email);
+    const challengeSince = (await currentCaptureAt()) + 1;
     await page.getByRole("button", { name: "Sign in" }).click();
+    await finishEmailChallenge(page, email, challengeSince);
     await expect(page).toHaveURL(/\/onboarding/);
     await page.getByRole("button", { name: "Create workspace" }).click();
     await page.getByLabel("Business name").fill("Later Traders");

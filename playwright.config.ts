@@ -10,7 +10,7 @@ const PORT = 3100;
 
 export default defineConfig({
   testDir: "tests/e2e",
-  timeout: 90_000,
+  timeout: 180_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
   workers: 1,
@@ -35,7 +35,12 @@ export default defineConfig({
     timeout: 120_000,
     reuseExistingServer: false,
     // Emailed links must lead to this server, and nothing may be sent for real, whatever .env.local says.
-    env: { NEXT_PUBLIC_APP_URL: `http://127.0.0.1:${PORT}`, APP_PUBLIC_URL: `http://127.0.0.1:${PORT}`, EMAIL_LIVE_ENABLED: "false" },
+    env: {
+      NEXT_PUBLIC_APP_URL: `http://127.0.0.1:${PORT}`,
+      APP_PUBLIC_URL: `http://127.0.0.1:${PORT}`,
+      EMAIL_LIVE_ENABLED: "false",
+      EMAIL_OTP_DEV_CAPTURE: "1",
+    },
     stdout: process.env.E2E_SERVER_LOG ? "pipe" : "ignore",
     stderr: process.env.E2E_SERVER_LOG ? "pipe" : "ignore",
   },

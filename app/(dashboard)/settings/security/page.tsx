@@ -60,8 +60,17 @@ export default async function AccountSecurityPage() {
       <h1 className="sr-only">{t("title")}</h1>
       <Card className="shadow-none">
         <CardHeader>
-          <CardTitle className="text-base">{t("mfaTitle")}</CardTitle>
-          <CardDescription>{t("mfaSubtitle")}</CardDescription>
+          <CardTitle className="text-base">{t("emailTitle")}</CardTitle>
+          <CardDescription>{t("emailSubtitle")}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <p className="text-sm font-medium text-emerald-700 dark:text-emerald-400">{t("emailActive")}</p>
+        </CardContent>
+      </Card>
+      <Card className="shadow-none">
+        <CardHeader>
+          <CardTitle className="text-base">{t("totpTitle")}</CardTitle>
+          <CardDescription>{t("totpSubtitle")}</CardDescription>
         </CardHeader>
         <CardContent>
           <TwoStepCard view={twoStep} email={email} />

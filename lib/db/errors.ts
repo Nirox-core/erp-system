@@ -86,7 +86,11 @@ export type AppErrorCode =
   | "recovery_code_invalid"
   | "recovery_link_invalid"
   | "recovery_needs_password"
-  | "password_unconfirmed";
+  | "password_unconfirmed"
+  | "resend_cooldown"
+  | "code_expired"
+  | "mfa_locked"
+  | "email_delivery_unavailable";
 
 const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   "42501": "forbidden",
@@ -158,6 +162,8 @@ const SQLSTATE_MAP: Record<string, AppErrorCode> = {
   OM095: "email_not_confirmed",
   OM096: "mfa_required",
   OM097: "mfa_enforced",
+  OM0A0: "resend_cooldown",
+  OM0A3: "rate_limited",
   "23505": "duplicate",
   "40001": "conflict",
   "40P01": "conflict",

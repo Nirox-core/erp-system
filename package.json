@@ -16,6 +16,7 @@
     "dev:local": "node scripts/local-env.mjs next dev --turbopack",
     "dev:users": "node scripts/dev-users.mjs",
     "dev:code": "node scripts/dev-code.mjs",
+    "dev:email-code": "node scripts/dev-code.mjs",
     "test:e2e": "next build && node scripts/local-env.mjs playwright test"
   },
   "dependencies": {

@@ -97,6 +97,7 @@ export async function prepareLocalEnv() {
     SUPABASE_PUBLISHABLE_KEY: status.PUBLISHABLE_KEY ?? status.ANON_KEY,
     SUPABASE_SECRET_KEY: status.SECRET_KEY ?? status.SERVICE_ROLE_KEY,
     BILLING_MODE: "sandbox",
+    EMAIL_OTP_SECRET: createHash("sha256").update(`local-dev:email-otp:${status.JWT_SECRET}`).digest("hex"),
   };
 }
 

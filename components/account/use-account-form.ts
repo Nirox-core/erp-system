@@ -24,7 +24,7 @@ const isProblem = (key: string): key is Problem => (PROBLEMS as readonly string[
 export type FormFailure = { message: string; fields: Record<string, string[]>; code: ActionFailure["error"] | "noReply" };
 
 /** Turns a refusal from the account actions into text: one message, and one list per field. */
-function useFailureText() {
+export function useActionFailureText() {
   const t = useTranslations("account");
   const tErrors = useTranslations("errors");
   return useCallback(
@@ -45,7 +45,7 @@ function useFailureText() {
  */
 export function useAccountForm(submit: (data: FormData, form: HTMLFormElement | null) => Promise<ActionFailure | null>) {
   const tErrors = useTranslations("errors");
-  const toText = useFailureText();
+  const toText = useActionFailureText();
   const formRef = useRef<HTMLFormElement>(null);
   const busy = useRef(false);
   const [pending, startTransition] = useTransition();

@@ -2,17 +2,27 @@
 
 import { isAuthError } from "@supabase/supabase-js";
 import { sql } from "drizzle-orm";
+import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { AUDIT_ACTIONS } from "@/lib/audit/actions";
-import { accountChange, authServiceFailure, checkCurrentPassword, requestJson } from "@/lib/auth/account";
+import { accountChange, authServiceFailure, checkCurrentPassword, clearAttempts, logAccountEvent, requestJson, takeAttempt } from "@/lib/auth/account";
 import { guardAccountAction, toActionFailure } from "@/lib/auth/guards";
 import { checkCode, issueRecoveryCodes, listTotpFactors, removeFactors } from "@/lib/auth/mfa";
 import { hashRecoveryCode, normalizeRecoveryCode } from "@/lib/auth/recovery-codes";
 import { invalidInput } from "@/lib/catalog/action-helpers";
 import { withLoginTransaction } from "@/lib/db/pool";
 import type { ActionFailure, ActionResult, ActionResultWith } from "@/lib/db/errors";
+import {
+  captureDevEmailOtp,
+  generateEmailOtpCode,
+  hashEmailOtpCode,
+  isDevEmailOtpCaptureAllowed,
+  maskEmailAddress,
+} from "@/lib/auth/email-otp";
+import { authSessionIdFromToken } from "@/lib/auth/server";
+import { sendLoginOtpEmail } from "@/lib/email/login-otp-email";
 import { sendSecurityEmail } from "@/lib/email/security-email";
 import { ACCOUNT_AUTH_TIMEOUT_MS, createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -158,7 +168,6 @@ export async function disableMfaAction(currentPassword: string, code: string): P
   const guard = await guardAccountAction("auth.mfa_disable", ["ok"]);
   if (!guard.ok) return guard.failure;
   const { session } = guard;
-  if (session.mfa.roleRequired) return { ok: false, error: "mfa_enforced" };
   const parsed = proofSchema.safeParse({ currentPassword, code });
   if (!parsed.success) return invalidInput(parsed.error);
   const supabase = await client();
@@ -220,7 +229,105 @@ export async function regenerateRecoveryCodesAction(code: string): Promise<Actio
  * Lost phone: one recovery code removes the old authenticator. It does not open the workspace: the session stays at the
  * first step, and roles that need two-step login must connect a new app next.
  */
-export async function recoverMfaWithCodeAction(recoveryCode: string): Promise<ActionResultWith<{ next: "/mfa-setup" }>> {
+export async function sendEmailOtpAction(): Promise<
+  ActionResultWith<{ maskedEmail: string; expiresAt: string; resendAvailableAt: string }>
+> {
+  const guard = await guardAccountAction("auth.mfa_email_send", ["challenge"]);
+  if (!guard.ok) return guard.failure;
+  const { session } = guard;
+  const sessionId = session.authSessionId ?? authSessionIdFromToken(session.accessToken);
+  if (!sessionId || !session.email) return { ok: false, error: "session_invalid" };
+  const code = generateEmailOtpCode();
+  const codeHash = hashEmailOtpCode(session.userId, sessionId, code);
+  let expiresAt: Date;
+  let resendAvailableAt: Date;
+  try {
+    const rows = await withLoginTransaction(async (tx) => {
+      return tx.execute<{ expires_at: Date; resend_available_at: Date }>(sql`
+        select expires_at, resend_available_at from app.email_otp_issue(${session.accessToken}, ${codeHash})`);
+    });
+    const row = rows[0];
+    if (!row) return { ok: false, error: "session_invalid" };
+    expiresAt = new Date(row.expires_at);
+    resendAvailableAt = new Date(row.resend_available_at);
+  } catch (err) {
+    const mapped = toActionFailure(err, "mfa-email-send");
+    return mapped;
+  }
+  const host = (await headers()).get("host");
+  const captureAllowed = isDevEmailOtpCaptureAllowed(host);
+  if (captureAllowed) await captureDevEmailOtp(session.userId, sessionId, code);
+  const sent = await sendLoginOtpEmail(session.email, code, 10);
+  // Live email must actually leave the building. Local Playwright may use loopback capture instead.
+  if (process.env.EMAIL_LIVE_ENABLED === "true" && sent.status !== "sent") {
+    return { ok: false, error: "email_delivery_unavailable" };
+  }
+  if (sent.status !== "sent" && !captureAllowed) return { ok: false, error: "email_delivery_unavailable" };
+  await logAccountEvent(session, {
+    action: AUDIT_ACTIONS.authMfaEmailCodeSent,
+    entityType: "auth_account",
+    entityId: session.userId,
+    summary: "Login verification code sent",
+    status: "success",
+  });
+  return {
+    ok: true,
+    data: {
+      maskedEmail: maskEmailAddress(session.email),
+      expiresAt: expiresAt.toISOString(),
+      resendAvailableAt: resendAvailableAt.toISOString(),
+    },
+  };
+}
+
+export async function verifyEmailOtpAction(codeInput: string): Promise<ActionResult> {
+  const guard = await guardAccountAction("auth.mfa_email_verify", ["challenge"]);
+  if (!guard.ok) return guard.failure;
+  const { session } = guard;
+  const sessionId = session.authSessionId ?? authSessionIdFromToken(session.accessToken);
+  if (!sessionId) return { ok: false, error: "session_invalid" };
+  const parsed = z.object({ code: codeSchema }).safeParse({ code: codeInput });
+  if (!parsed.success) return invalidInput(parsed.error);
+  if (!(await takeAttempt(session.accessToken, "code"))) return { ok: false, error: "rate_limited" };
+  const codeHash = hashEmailOtpCode(session.userId, sessionId, parsed.data.code);
+  let result: string;
+  try {
+    const rows = await withLoginTransaction(async (tx) => {
+      return tx.execute<{ result: string }>(sql`select app.email_otp_verify(${session.accessToken}, ${codeHash}) as result`);
+    });
+    result = rows[0]?.result ?? "invalid";
+  } catch (err) {
+    return mfaFailure(err, "mfa-email-verify");
+  }
+  if (result === "locked") return { ok: false, error: "mfa_locked" };
+  if (result === "expired") return { ok: false, error: "code_expired" };
+  if (result !== "ok") {
+    await logAccountEvent(session, {
+      action: AUDIT_ACTIONS.authMfaEmailFailed,
+      entityType: "auth_account",
+      entityId: session.userId,
+      summary: "Login verification code refused",
+      status: "failed",
+    });
+    return { ok: false, error: "invalid_code", fieldErrors: { code: ["code_incorrect"] } };
+  }
+  await clearAttempts(session.accessToken, "code");
+  await accountChange({
+    session,
+    accessToken: session.accessToken,
+    secondStepDone: true,
+    entry: {
+      action: AUDIT_ACTIONS.authMfaEmailVerified,
+      entityType: "auth_account",
+      entityId: session.userId,
+      summary: "Email verification code accepted",
+    },
+  });
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+export async function recoverMfaWithCodeAction(recoveryCode: string): Promise<ActionResultWith<{ next: "/mfa-challenge" }>> {
   const guard = await guardAccountAction("auth.mfa_recovery", ["challenge"]);
   if (!guard.ok) return guard.failure;
   const { session } = guard;
@@ -244,5 +351,5 @@ export async function recoverMfaWithCodeAction(recoveryCode: string): Promise<Ac
   }
   await sendSecurityEmail("recoveryCodeUsed", session.email);
   revalidatePath("/", "layout");
-  return { ok: true, data: { next: "/mfa-setup" } };
+  return { ok: true, data: { next: "/mfa-challenge" } };
 }

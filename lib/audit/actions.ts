@@ -12,6 +12,9 @@ export const AUDIT_ACTIONS = {
   authMfaDisabled: "auth.mfa_disabled",
   authMfaChallengePassed: "auth.mfa_challenge_passed",
   authMfaChallengeFailed: "auth.mfa_challenge_failed",
+  authMfaEmailCodeSent: "auth.mfa_email_code_sent",
+  authMfaEmailVerified: "auth.mfa_email_verified",
+  authMfaEmailFailed: "auth.mfa_email_failed",
   authMfaCodesRegenerated: "auth.mfa_recovery_codes_regenerated",
   // Written inside Postgres by app.mfa_recovery_consume() and app.mfa_operator_reset().
   authMfaRecoveryUsed: "auth.mfa_recovery_used",

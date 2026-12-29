@@ -16,6 +16,7 @@ import { accountChange, AccountRefusal, authServiceFailure, checkCurrentPassword
 import { guardAccountAction, toActionFailure, type AccountSession } from "@/lib/auth/guards";
 import { changePasswordSchema, resetPasswordSchema } from "@/lib/auth/password-policy";
 import { recordLogin } from "@/lib/auth/record-login";
+import { getServerSessionContext } from "@/lib/auth/server";
 import { clearResetLink, readResetLink, RESET_CONFIRM_PATH, RESET_LINK_FAILED_PATH } from "@/lib/auth/reset-link";
 import { mfaUrl } from "@/lib/auth/sign-in-url";
 import { invalidInput } from "@/lib/catalog/action-helpers";
@@ -118,8 +119,13 @@ export async function confirmResetLinkAction(): Promise<void> {
   if (cookieStore.get(IMPERSONATION_COOKIE)) cookieStore.delete(IMPERSONATION_COOKIE);
 
   const target = ("code" in link && link.next) || "/reset-password";
-  // Supabase Auth changes a password only after the second step when the account has one.
-  redirect(login.mfa === "challenge" ? mfaUrl("challenge", target) : target);
+  const session = await getServerSessionContext();
+  // Recovery-only sessions skip login email OTP; optional TOTP still needs aal2 before Auth accepts a new password.
+  if (login.mfa === "challenge") {
+    if (session.passwordRecoveryOnly && !session.mfa.enrolled) redirect(target);
+    redirect(mfaUrl("challenge", target));
+  }
+  redirect(target);
 }
 
 /** What Supabase Auth says about a new password. Throws, so the surrounding transaction rolls back. */
@@ -165,7 +171,7 @@ async function endOtherSessions(supabase: Awaited<ReturnType<typeof createSupaba
 
 /** New password after an emailed link. Postgres decides whether this session came from one, and lets it happen once. */
 export async function completePasswordResetAction(newPassword: string, confirmPassword: string): Promise<ActionResult> {
-  const guard = await guardAccountAction("auth.password_reset", ["ok", "setup"]);
+  const guard = await guardAccountAction("auth.password_reset", ["ok", "setup"], { allowPasswordRecoveryChallenge: true });
   if (!guard.ok) return guard.failure;
   const { session } = guard;
   const parsed = resetPasswordSchema.safeParse({ newPassword, confirmPassword });
